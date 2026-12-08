@@ -5,6 +5,12 @@ using VakaVPN;
 
 internal static class PairingUiTest
 {
+    // Pump WPF normally without running the client executable's command-line entry point.
+    private sealed class TestApplication : App
+    {
+        protected override void OnStartup(StartupEventArgs e) { }
+    }
+
     internal static void Run()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
@@ -24,7 +30,7 @@ internal static class PairingUiTest
         var original = Vault.Read();
         if (original.Device != null || Amnezia.Status() != null) throw new Exception("Unexpected existing device");
         var device = VakaVPN.Panel.NewDevice("Test PC", original.Address);
-        var app = new App();
+        var app = new TestApplication();
         app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         Vault.Save(original with { Device = device, AutoInstall = false });
@@ -36,12 +42,20 @@ internal static class PairingUiTest
             var dispatcher = window.Dispatcher;
             var button = (Button)window.FindName("RestartPairing");
             void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            void Respond(bool confirm) {
-                dispatcher.BeginInvoke(() => {
-                    var dialog = app.Windows.OfType<BindingDialog>().Single();
-                    if (confirm) Click((Button)dialog.FindName("ConfirmAction")); else dialog.Close();
-                });
+            bool confirm = false, shown = false;
+            EventManager.RegisterClassHandler(typeof(BindingDialog), FrameworkElement.LoadedEvent,
+                new RoutedEventHandler((sender, _) => {
+                    var dialog = (BindingDialog)sender;
+                    shown = true;
+                    dialog.Dispatcher.BeginInvoke(() => {
+                        if (confirm) Click((Button)dialog.FindName("ConfirmAction")); else dialog.Close();
+                    });
+                }));
+            void Respond(bool accept) {
+                confirm = accept;
+                shown = false;
                 Click(button);
+                if (!shown) throw new Exception("Reset did not present a dialog");
             }
             Respond(false);
             if (Vault.Read().Device?.Challenge != device.Challenge) throw new Exception("Cancellation cleared the device");
