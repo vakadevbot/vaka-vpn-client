@@ -1,0 +1,6 @@
+{
+  "versions": ["1","2","3.1"],
+  "msi": "amneziawg-amd64-3.1.0.msi",
+  "url": "https://github.com/amnezia-vpn/amneziawg-windows-client/releases/download/3.1.0/amneziawg-amd64-3.1.0.msi",
+  "sha256": "a1b48ea8699cd347832a3691d832004574ef8ad65bcf887611ac8acb99b7de8b"
+}

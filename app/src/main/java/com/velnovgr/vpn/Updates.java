@@ -14,12 +14,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 final class Updates {
-    private static final String REPO = "vakadevbot/vpn-panel-android";
+    static final String API = "https://api.github.com/repositories/1488748906";
+    private static final String REPO = "vakadevbot/vaka-vpn-client";
     private static final String TAG = "v[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}";
 
     static String latest(Network net) throws Exception {
         HttpURLConnection c =
-                Panel.open(net, "https://api.github.com/repos/" + REPO + "/releases/latest");
+                Panel.open(net, API + "/releases/latest");
         try {
             if (c.getResponseCode() == 404) return null;
             if (c.getResponseCode() != 200) throw new IOException();

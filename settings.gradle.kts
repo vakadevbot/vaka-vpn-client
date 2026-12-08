@@ -4,7 +4,7 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 plugins { id("com.android.settings") version "8.13.0" }
-rootProject.name = "vpn-panel-android"
+rootProject.name = "vaka-vpn-client"
 include(":app", ":vpn-api", ":amnezia-adapter", ":tunnel")
 project(":tunnel").projectDir = file("engine/tunnel")
 configure<com.android.build.api.dsl.SettingsExtension> {

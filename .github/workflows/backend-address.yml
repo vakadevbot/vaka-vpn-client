@@ -8,6 +8,8 @@ on:
         type: string
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 concurrency: android-backend-channel
 jobs:
   publish:
@@ -17,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Проверить адрес, обновить канал и выпустить конфигурацию
+      - name: Проверить адрес и подготовить pull request
         env:
           NEW_ORIGIN: ${{ inputs.origin }}
           GH_TOKEN: ${{ github.token }}
@@ -25,8 +27,13 @@ jobs:
           python3 scripts/publish-origin.py
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          branch="backend-address-$GITHUB_RUN_ID"
+          git switch -c "$branch"
           git add channel.json
           git commit -m 'Update the Android backend address'
-          git push origin HEAD:main
-          REV=$(jq -r '.revision' channel.json)
-          gh release create "backend-$REV" channel.json --target "$(git rev-parse HEAD)" --latest=false --title "Адрес кабинета · $REV" --notes "Обновление адреса по умолчанию для установленных приложений."
+          git push -u origin "$branch"
+          gh workflow run android.yml --ref "$branch"
+          gh workflow run device.yml --ref "$branch"
+          if ! gh pr create --base main --head "$branch" --title "Сменить адрес кабинета" --body "Проверен ответ мобильного API на новом адресе. После слияния клиенты получат новую ревизию с GitHub."; then
+            echo "[Создать pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"
+          fi

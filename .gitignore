@@ -6,3 +6,9 @@ local.properties
 *.keystore
 *.apk
 app/src/androidTest/assets/tunnel.conf
+
+windows/**/bin/
+windows/**/obj/
+windows/VakaVPN/EnginePackage/
+
+__pycache__/

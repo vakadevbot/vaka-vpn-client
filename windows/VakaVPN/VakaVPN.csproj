@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>brand.ico</ApplicationIcon>
+    <Product>VakaVPN</Product>
+    <AssemblyName>VakaVPN</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.0" />
+    <EmbeddedResource Include="../../channel.json" LogicalName="VakaVPN.channel.json" />
+    <EmbeddedResource Include="../engine.json" LogicalName="VakaVPN.engine.json" />
+    <EmbeddedResource Include="release.cer" LogicalName="VakaVPN.release.cer" />
+    <EmbeddedResource Include="EnginePackage/engine.msi" LogicalName="VakaVPN.engine.msi" />
+    <EmbeddedResource Include="../AMNEZIA-COPYING.txt" LogicalName="VakaVPN.engine-license.txt" />
+    <InternalsVisibleTo Include="VakaVPN.Tests" />
+  </ItemGroup>
+</Project>

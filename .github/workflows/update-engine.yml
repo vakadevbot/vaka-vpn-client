@@ -32,8 +32,6 @@ jobs:
           python3 scripts/engine-versions.py
           git add engine amnezia-adapter/capabilities.json
           if git diff --cached --quiet; then exit 0; fi
-          python3 scripts/bump-version.py
-          git add app/build.gradle.kts
           BRANCH="engine-update-$GITHUB_RUN_ID"
           git switch -c "$BRANCH"
           git config user.name 'github-actions[bot]'

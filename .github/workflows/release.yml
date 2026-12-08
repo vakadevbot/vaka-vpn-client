@@ -1,27 +1,40 @@
-name: Опубликовать подписанный APK
-on: workflow_dispatch
+name: Выпустить VakaVPN
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
-  contents: write
-  actions: read
+  contents: read
 jobs:
+  android:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/android.yml
+  devices:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/device.yml
+  windows:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/windows.yml
   release:
+    needs: [android, devices, windows]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: android-release
+    concurrency: publish-vakavpn
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Проверить обе сборки для публикуемого коммита
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for workflow in android.yml device.yml; do
-            RUN=$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-            test -n "$RUN" || { echo "Для $workflow отсутствует успешная проверка текущего коммита"; exit 1; }
-            if [ "$workflow" = android.yml ]; then gh run download "$RUN" -n unsigned-apk -D unsigned; fi
-          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-apk
+          path: unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: windows-release
       - name: Подписать и опубликовать
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,7 +45,11 @@ jobs:
           umask 077
           tools="$ANDROID_HOME/build-tools/36.0.0"
           test -x "$tools/apksigner"
-          test -n "$KEYSTORE" && test -n "$SIGNING_PASSWORD"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "В main уже есть более свежий коммит"; exit 0; }
+          if [[ -z "$KEYSTORE" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::Добавьте ANDROID_RELEASE_KEYSTORE_BASE64 и ANDROID_RELEASE_PASSWORD в окружение android-release и повторите задание."
+            exit 1
+          fi
           keyfile=$(mktemp)
           trap 'rm -f "$keyfile"' EXIT
           printf '%s' "$KEYSTORE" | base64 -d > "$keyfile"
@@ -41,4 +58,13 @@ jobs:
           grep -Ff release-certificate.txt certificate.txt
           version=$("$tools/aapt" dump badging vpn-panel-android.apk | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "v$version" --target "$GITHUB_SHA" --title "VakaVPN $version" --generate-notes --latest vpn-panel-android.apk
+          if gh release view "v$version" --json isDraft --jq '.isDraft' > existing-version; then
+            test "$(cat existing-version)" = false
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v$version" --jq .sha)" = "$GITHUB_SHA"
+            assets=$(gh release view "v$version" --json assets --jq '.assets[].name')
+            grep -Fxq vpn-panel-android.apk <<< "$assets"
+            grep -Fxq VakaVPN-Windows-x64.exe <<< "$assets"
+            exit 0
+          fi
+          python3 scripts/windows-release-notes.py windows-release/VakaVPN-Windows-x64.exe "$version" "$keyfile" > release-notes.md
+          gh release create "v$version" --target "$GITHUB_SHA" --title "VakaVPN $version" --notes-file release-notes.md --latest vpn-panel-android.apk windows-release/VakaVPN-Windows-x64.exe

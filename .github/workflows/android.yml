@@ -1,5 +1,5 @@
 name: Android
-on: [push, pull_request, workflow_dispatch]
+on: [pull_request, workflow_dispatch, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -10,6 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           submodules: recursive
           persist-credentials: false
       - uses: actions/setup-java@v4
