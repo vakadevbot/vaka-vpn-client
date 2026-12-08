@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">VakaVPN</string>
-    <string name="cabinet_unavailable">Кабинет недоступен</string>
+    <string name="cabinet_unavailable">Панель управления недоступна</string>
     <string name="cabinet_address_advice">Если Вы не знаете новый адрес, пожалуйста, ничего не трогайте. Свяжитесь с администратором или дождитесь обновления</string>
     <string name="check_again">Проверить ещё раз</string>
     <string name="checking_connection">Проверяем связь…</string>
     <string name="change_address">Указать новый адрес</string>
     <item type="id" name="check_connection" />
+    <item type="id" name="orbit_art" />
+    <item type="id" name="orbit_dial" />
+    <item type="id" name="pairing_code" />
+    <color name="brand_violet">#542D99</color>
 </resources>

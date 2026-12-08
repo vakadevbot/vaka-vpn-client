@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => WindowFrame.Apply(this);
         Orbit.Action.Click += Toggle;
         SizeChanged += (_, _) => {
             bool compact = ActualWidth < 630;
@@ -60,14 +61,14 @@ public partial class MainWindow : Window
     {
         bool warning = health is "down" or "trust";
         Warning.Visibility = Visible(warning);
-        WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Кабинет недоступен";
+        WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
         Setup.Visibility = Visible(!warning && state.Device == null);
         Pending.Visibility = Visible(!warning && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
         PairDevice.Text = state.Device?.Name ?? "";
         var status = Amnezia.Status();
-        bool active = status != null;
+        bool active = Amnezia.IsActive(status);
         Connection.Visibility = Visible(profile != null || active);
         Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
@@ -83,9 +84,9 @@ public partial class MainWindow : Window
         DisplayElapsed();
         Protocol.Text = profile == null ? "AmneziaWG" : $"AmneziaWG {profile.Protocol}";
         Route.Text = profile?.Route is { Length: > 0 } route ? string.Join(" → ", route) : "По профилю кабинета";
-        Driver.Visibility = Visible(!engine);
+        if (!engine && profile != null && !active) Duration.Text = "Первое подключение потребует разрешения Windows.";
         Orbit.Action.Content = active ? "Отключить VPN" : "Подключить VPN";
-        Orbit.Action.IsEnabled = !changingTunnel && (active || engine && profile != null);
+        Orbit.Action.IsEnabled = !changingTunnel && (active || profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         Entries.Visibility = Visible(entries.Length > 0);
@@ -141,7 +142,7 @@ public partial class MainWindow : Window
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException) {
             token.ThrowIfCancellationRequested();
             health = "down";
-            if (before != "down" && WindowState == WindowState.Minimized) tray.ShowBalloonTip(5000, "VakaVPN", "Кабинет недоступен", Forms.ToolTipIcon.Warning);
+            if (before != "down" && WindowState == WindowState.Minimized) tray.ShowBalloonTip(5000, "VakaVPN", "Панель управления недоступна", Forms.ToolTipIcon.Warning);
             return;
         }
         if (d == null) return;
@@ -151,12 +152,11 @@ public partial class MainWindow : Window
         var updated = await Panel.Sync(d, token);
         token.ThrowIfCancellationRequested();
         if (updated != d) {
+            if (updated == null && Amnezia.Status() != null)
+                await Task.Run(() => Amnezia.Request("--forget"));
             Save(state with { Device = updated });
             profile = updated?.Envelope is {} env ? Panel.Verify(updated, env) : null;
-            if (updated == null) {
-                Message.Text = "Кабинет подтвердил отзыв доступа.";
-                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
-            }
+            if (updated == null) Message.Text = "Кабинет подтвердил отзыв доступа.";
         }
     }
 
@@ -234,7 +234,7 @@ public partial class MainWindow : Window
             Message.Text = "Сбрасываем привязку…";
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
-                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
+                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
                 Save(state with { Device = null });
                 profile = null;
                 DeviceName.Text = device.Name;
@@ -246,15 +246,6 @@ public partial class MainWindow : Window
             if (Setup.IsVisible) DeviceName.Focus();
         } finally { resetting = false; }
     }
-    private async void Install(object s, RoutedEventArgs e) => await Run(async () => {
-        Driver.IsEnabled = false;
-        Driver.Content = "Устанавливаем движок…";
-        try {
-            await Task.Run(() => Amnezia.Request("--install-engine"));
-            Message.Text = "Движок готов. Теперь можно подключить VPN.";
-        }
-        finally { Driver.IsEnabled = true; Driver.Content = "Установить движок AmneziaWG"; }
-    }, wait: true);
     private void DisplayElapsed()
     {
         if (sessionTime.IsRunning) Duration.Text = sessionTime.Elapsed.ToString(@"hh\:mm\:ss");
@@ -263,13 +254,13 @@ public partial class MainWindow : Window
     private async void Toggle(object s, RoutedEventArgs e)
     {
         if (changingTunnel) return;
-        bool up = Amnezia.Status() != null;
+        bool up = Amnezia.IsActive(Amnezia.Status());
         int index = Math.Max(0, Entries.SelectedIndex);
         changingTunnel = true;
         Draw();
         try {
             await Run(async () => {
-                if ((Amnezia.Status() != null) != up) return;
+                if (Amnezia.IsActive(Amnezia.Status()) != up) return;
                 await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index));
             }, wait: true);
         }

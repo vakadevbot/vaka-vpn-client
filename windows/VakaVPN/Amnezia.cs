@@ -129,8 +129,51 @@ internal static class Amnezia
         VerifyEngine();
     }
 
+    internal static bool IsActive(ServiceControllerStatus? status) =>
+        status.HasValue && status != ServiceControllerStatus.Stopped;
+
+    private static string Fingerprint(string config) =>
+        $"VakaVPN/{Bundle.Sha256}/{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)))}";
+
+    private static string? PreparedProfile => Microsoft.Win32.Registry.GetValue(
+        @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + ServiceName, "Description", null) as string;
+
+    private static string SignedConfiguration(int index)
+    {
+        var device = Vault.Read().Device ?? throw new InvalidDataException("Устройство не привязано.");
+        var profile = Panel.Verify(device, device.Envelope ?? throw new InvalidDataException());
+        if (index < 0 || index > profile.Relays.Length) throw new InvalidDataException("Нет такого входа.");
+        return ForEntry(profile.Config, index == 0 ? null : profile.Relays[index - 1]);
+    }
+
+    // Only the administrator-prepared configuration can be reused by an unelevated caller.
+    internal static void SwitchPrepared(bool start)
+    {
+        using var service = new ServiceController(ServiceName);
+        var target = start ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped;
+        if (service.Status == target) return;
+        if (start) {
+            if (service.Status != ServiceControllerStatus.StartPending) service.Start();
+        } else if (service.Status != ServiceControllerStatus.StopPending) {
+            service.Stop(false);
+        }
+        service.WaitForStatus(target, TimeSpan.FromSeconds(20));
+    }
+
     internal static void Request(string action, int index = 0)
     {
+        string? prepared = PreparedProfile;
+        if (action == "--connect" && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
+            SwitchPrepared(true);
+            return;
+        }
+        if (action == "--disconnect" && prepared?.StartsWith("VakaVPN/", StringComparison.Ordinal) == true) {
+            SwitchPrepared(false);
+            return;
+        }
+        if (action == "--forget" && prepared?.StartsWith("VakaVPN/", StringComparison.Ordinal) == true)
+            SwitchPrepared(false);
+        // An older installation is removed with consent. A new prepared tunnel survives ordinary stops.
         int result = Run(Environment.ProcessPath!, true, action, index.ToString(), WindowsIdentity.GetCurrent().User!.Value);
         if (result != 0) throw new IOException("Windows не применила изменение. Проверьте права администратора и движок.");
     }
@@ -141,13 +184,11 @@ internal static class Amnezia
             !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("Подтвердите действие под той же учётной записью Windows.");
         if (args[0] == "--install-engine") { InstallBundledEngine(); return; }
-        if (args[0] == "--disconnect") { Disconnect(); return; }
-        if (args[0] != "--connect" || !int.TryParse(args[1], out int index) || index < 0)
-            throw new InvalidDataException();
-        var d = Vault.Read().Device ?? throw new InvalidDataException();
-        var p = Panel.Verify(d, d.Envelope ?? throw new InvalidDataException());
-        if (index > p.Relays.Length) throw new InvalidDataException();
-        Apply(ForEntry(p.Config, index == 0 ? null : p.Relays[index - 1]));
+        if (args[0] is "--disconnect" or "--forget") { Disconnect(); return; }
+        if (args[0] != "--connect" || !int.TryParse(args[1], out int index)) throw new InvalidDataException();
+        var config = SignedConfiguration(index);
+        InstallBundledEngine();
+        Apply(config);
     }
 
     private static string Storage()
@@ -179,11 +220,21 @@ internal static class Amnezia
         File.Delete(Storage());
     }
 
-    private static void Start(string path)
+    private static void Start(string path, string? fingerprint)
     {
         if (Run(Engine, false, "/installtunnelservice", path) != 0) throw new IOException("Не удалось создать тоннель.");
         using var s = new ServiceController(ServiceName);
         s.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
+        if (fingerprint == null) return;
+        var sc = Path.Combine(Environment.SystemDirectory, "sc.exe");
+        var sid = WindowsIdentity.GetCurrent().User!.Value;
+        // The owner can query, start and stop this service. Only SYSTEM and administrators can
+        // change its configuration, executable, security descriptor or encrypted profile file.
+        string dacl = $"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;CCLCRPWP;;;{sid})";
+        if (Run(sc, false, "config", ServiceName, "start=", "demand") != 0 ||
+            Run(sc, false, "sdset", ServiceName, dacl) != 0 ||
+            Run(sc, false, "description", ServiceName, fingerprint) != 0)
+            throw new IOException("Не удалось настроить управление службой VakaVPN.");
     }
 
     internal static void Apply(string config)
@@ -192,17 +243,21 @@ internal static class Amnezia
         VerifyEngine();
         string path = Storage(), draft = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
         var previous = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        var previousId = PreparedProfile;
         bool running = Status() == ServiceControllerStatus.Running;
         try
         {
             File.WriteAllBytes(draft, EncryptTunnel(config));
             StopService();
             File.Move(draft, path, true);
-            try { Start(path); }
+            try { Start(path, Fingerprint(config)); }
             catch
             {
                 StopService();
-                if (previous != null) { File.WriteAllBytes(path, previous); if (running) Start(path); }
+                if (previous != null) {
+                    File.WriteAllBytes(path, previous);
+                    if (running) Start(path, previousId);
+                }
                 else File.Delete(path);
                 throw;
             }
