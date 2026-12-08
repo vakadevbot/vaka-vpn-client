@@ -1,31 +1,32 @@
-name: Prepare VakaVPN release
+name: Verify the offline-signed VakaVPN APK
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: Verified commit on main
-        required: true
       build:
-        description: Successful build on that commit
+        description: Build used for the signed APK
         required: true
 permissions:
   contents: write
   actions: read
 jobs:
-  stage:
+  attach:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: vakadevbot/vpn-panel-android
-          SOURCE: ${{ inputs.target }}
           BUILD: ${{ inputs.build }}
         run: |
           set -euo pipefail
-          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BUILD" =~ ^[0-9]+$ ]]
-          test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "$SOURCE"
-          test "$(gh api repos/$GH_REPO/actions/runs/$BUILD --jq '.head_sha + ":" + .conclusion + ":" + .name')" = "$SOURCE:success:Android"
+          test "$(gh release view v0.1.1 --json isDraft --jq .isDraft)" = true
           gh run download "$BUILD" -n unsigned-apk --dir staging
-          mv staging/app-release-unsigned.apk staging/android-build.unsigned
-          gh release create v0.1.1 --draft --target "$SOURCE" --title "VakaVPN 0.1.1" --notes "Приложение переименовано в VakaVPN. Обновлён экран недоступности кабинета и упрощена смена адреса." staging/android-build.unsigned
+          mv staging/app-release-unsigned.apk vpn-panel-android.apk
+          git apply -p2 offline-signature.patch
+          sha256sum --check signed-sha256.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs vpn-panel-android.apk | grep -Ff release-certificate.txt
+          gh release upload v0.1.1 vpn-panel-android.apk
+          gh release delete-asset v0.1.1 android-build.unsigned --yes
