@@ -94,7 +94,7 @@ public final class BackendHealth extends JobService {
                 c.disconnect();
             }
         }
-        throw new IOException("Кабинет недоступен");
+        throw new IOException("Панель управления недоступна");
     }
 
     private static void channel(Panel panel) {

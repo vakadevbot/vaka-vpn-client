@@ -147,13 +147,9 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(header);
-        TextView v = new TextView(this);
-        v.setText("V");
-        v.setTextSize(25);
-        v.setGravity(Gravity.CENTER);
-        v.setTextColor(Color.WHITE);
-        v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        v.setBackground(shape(Color.BLACK, 12));
+        ImageView v = new ImageView(this);
+        v.setImageResource(R.drawable.brand);
+        v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(v, dp(42), dp(42));
         TextView title = label(header, getString(R.string.app_name), 20, Color.WHITE, true);
         title.setPadding(dp(12), 0, 0, 0);
@@ -176,26 +172,39 @@ public final class MainActivity extends Activity {
             if (displayedHealth.equals("down")
                     || displayedHealth.equals("offline")
                     || displayedHealth.equals("rebind")) {
+                orbitHeader();
                 outage(data);
             } else if (profile != null) {
                 connectionScreen(profile);
             } else if (data.has("challenge")) {
-                label(card, "Привязка устройства", 26, Color.WHITE, true);
-                label(card, data.getString("name"), 18, MUTED, false);
-                LinearLayout codeBox = column(14);
-                codeBox.setBackground(shape(BG, 12));
-                card.addView(codeBox);
-                label(codeBox, "Код для сверки в кабинете", 14, MUTED, false);
+                orbitHeader();
+                label(card, "Сверьте код", 30, Color.WHITE, true);
+                label(
+                        card,
+                        "Откройте кабинет и подтвердите привязку устройства «"
+                                + data.getString("name")
+                                + "».",
+                        16,
+                        MUTED,
+                        false);
+                String digits =
+                        data.getString("challenge")
+                                .substring(0, 8)
+                                .toUpperCase(java.util.Locale.ROOT);
                 code =
                         label(
-                                codeBox,
-                                data.getString("challenge")
-                                        .substring(0, 8)
-                                        .toUpperCase(java.util.Locale.ROOT),
-                                32,
+                                card,
+                                digits.substring(0, 4) + "  " + digits.substring(4),
+                                31,
                                 ACCENT,
                                 true);
+                code.setId(R.id.pairing_code);
+                code.setContentDescription("Код для сверки: " + digits);
                 code.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                code.setLetterSpacing(0.06f);
+                code.setGravity(Gravity.CENTER);
+                code.setPadding(dp(6), dp(12), dp(6), dp(12));
+                code.setBackground(shape(BG, 14));
                 button(
                         card,
                         "Открыть кабинет",
@@ -218,7 +227,8 @@ public final class MainActivity extends Activity {
                         false,
                         () -> confirmReset(true, () -> resetBinding(null)));
             } else {
-                label(card, "Новое устройство", 28, Color.WHITE, true);
+                orbitHeader();
+                label(card, "Привязать устройство", 28, Color.WHITE, true);
                 label(card, "Под этим именем телефон появится в кабинете.", 16, MUTED, false);
                 label(card, "Название устройства", 15, Color.WHITE, true);
                 name = field(card, "Например, мой телефон", draftName);
@@ -266,6 +276,21 @@ public final class MainActivity extends Activity {
             button(root, "Установить обновление " + update, false, this::installUpdate);
     }
 
+    private void orbitHeader() {
+        LinearLayout shell = card;
+        shell.setPadding(0, 0, 0, 0);
+        shell.setClipToOutline(true);
+        ImageView art = new ImageView(this);
+        art.setId(R.id.orbit_art);
+        art.setImageResource(R.drawable.orbit_field);
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.setBackgroundColor(0xff17131d);
+        art.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        shell.addView(art, new LinearLayout.LayoutParams(-1, dp(135)));
+        card = column(20);
+        shell.addView(card);
+    }
+
     private void connectionScreen(JSONObject profile) {
         card.setBackgroundColor(BG);
         card.setPadding(0, 0, 0, 0);
@@ -282,6 +307,7 @@ public final class MainActivity extends Activity {
         status = label(card, "", 14, ACCENT, false);
         status.setGravity(Gravity.CENTER);
         orbit = new OrbitDial(this, this::toggle);
+        orbit.setId(R.id.orbit_dial);
         card.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
         connect = orbit.button;
         LinearLayout details = column(16);
@@ -498,6 +524,7 @@ public final class MainActivity extends Activity {
 
     private void settings(boolean addressOnly) {
         LinearLayout box = column(16);
+        if (!addressOnly) label(box, "VakaVPN " + BuildConfig.VERSION_NAME, 14, ACCENT, true);
         label(box, "HTTPS-адрес кабинета", 16, Color.WHITE, true);
         EditText url = field(box, "https://", panel.vault.origin());
         button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));

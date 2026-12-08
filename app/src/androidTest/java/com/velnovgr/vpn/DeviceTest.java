@@ -40,6 +40,21 @@ public class DeviceTest {
         return null;
     }
 
+    private static void saveScreen(String name) throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.waitForIdleSync();
+        var screenshot = instrumentation.getUiAutomation().takeScreenshot();
+        assertNotNull(screenshot);
+        try (var file =
+                instrumentation
+                        .getTargetContext()
+                        .openFileOutput(name + ".png", Context.MODE_PRIVATE)) {
+            assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file));
+        } finally {
+            screenshot.recycle();
+        }
+    }
+
     @Test
     public void showsSystemNameBeforeSharing() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -50,6 +65,7 @@ public class DeviceTest {
             screen.onActivity(
                     a -> {
                         View root = a.getWindow().getDecorView();
+                        assertNotNull(root.findViewById(R.id.orbit_art));
                         EditText name = (EditText) find(root, EditText.class, null);
                         assertEquals("", name.getText().toString());
                         Button suggestion = (Button) find(root, Button.class, "Использовать «");
@@ -58,6 +74,7 @@ public class DeviceTest {
                         suggestion.performClick();
                         assertEquals("Использовать «" + name.getText() + "»", shown);
                     });
+            saveScreen("device-name");
             assertFalse(panel.state().has("secret"));
         }
     }
@@ -70,6 +87,15 @@ public class DeviceTest {
         panel.pair("Test phone");
         String challenge = panel.state().getString("challenge");
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(
+                    a -> {
+                        assertNotNull(a.findViewById(R.id.orbit_art));
+                        android.widget.TextView code = a.findViewById(R.id.pairing_code);
+                        assertEquals(
+                                challenge.substring(0, 8).toUpperCase(java.util.Locale.ROOT),
+                                code.getText().toString().replace(" ", ""));
+                    });
+            saveScreen("pairing");
             for (boolean reset : new boolean[] {false, true}) {
                 screen.onActivity(
                         a ->
@@ -123,6 +149,7 @@ public class DeviceTest {
                         a -> {
                             View root = a.getWindow().getDecorView();
                             assertEquals("VakaVPN", a.getString(R.string.app_name));
+                            assertNotNull(root.findViewById(R.id.orbit_art));
                             assertNotNull(root.findViewById(R.id.check_connection));
                             java.util.ArrayList<View> matches = new java.util.ArrayList<>();
                             root.findViewsWithText(

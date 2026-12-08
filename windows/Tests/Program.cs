@@ -41,10 +41,18 @@ if (args.Contains("--driver")) {
     Amnezia.InstallBundledEngine();
     Amnezia.InstallBundledEngine();
     Require(Amnezia.EngineInstalled, "Private engine installed");
+    var original = Vault.Read();
     try {
-        Amnezia.Apply(conf);
+        Vault.Save(original with { Device = d with { Envelope = env } });
+        Amnezia.Apply(Amnezia.ForEntry(conf, null));
         Require(Amnezia.Status()==ServiceControllerStatus.Running,"Official Windows tunnel service");
-    } finally { Amnezia.Disconnect(); }
+        StandardUser.Run(() => {
+            Amnezia.Request("--disconnect");
+            Require(Amnezia.Status() == ServiceControllerStatus.Stopped, "Standard user stopped prepared tunnel");
+            Amnezia.Request("--connect");
+            Require(Amnezia.Status() == ServiceControllerStatus.Running, "Standard user restarted signed profile");
+        });
+    } finally { Vault.Save(original); Amnezia.Disconnect(); }
     Require(Amnezia.Status()==null,"Service stopped");
 }
 Console.WriteLine("Passed: pairing, profile, DPAPI, adapter, signed updates and selected driver checks.");
