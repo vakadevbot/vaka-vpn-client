@@ -16,4 +16,7 @@ android {
     }
     buildFeatures { buildConfig = true }
 }
-dependencies { implementation(project(":tunnel")) }
+dependencies {
+    implementation(project(":tunnel"))
+    implementation("androidx.core:core:1.13.1")
+}

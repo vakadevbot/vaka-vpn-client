@@ -1,0 +1,148 @@
+package com.velnovgr.vpn;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.net.Network;
+import android.os.IBinder;
+import android.os.SystemClock;
+
+import org.amnezia.awg.backend.GoBackend;
+import org.amnezia.awg.backend.Tunnel;
+import org.json.JSONObject;
+
+import java.net.HttpURLConnection;
+import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+public final class TunnelService extends Service implements Tunnel {
+    private static final String CHANNEL = "tunnel";
+    static volatile boolean running;
+    static volatile String status = "Отключено";
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private Panel panel;
+    private GoBackend engine;
+    private String applied = "";
+    private int index, failures;
+    private long refreshed;
+    private volatile boolean stopping;
+    private static final String[] CHECKS = {"https://connectivitycheck.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204"};
+
+    public String getName() { return "VPN-Panel"; }
+    public void onStateChange(State state) { }
+    public IBinder onBind(Intent intent) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        panel = Panel.get(this);
+        engine = new GoBackend(getApplicationContext());
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, "VPN-соединение", NotificationManager.IMPORTANCE_LOW));
+    }
+
+    private Notification notification(String message) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, TunnelService.class).setAction("stop"),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setContentTitle("VPN Panel").setContentText(message).setOngoing(true).setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, "Отключить", stop).build()).build();
+    }
+
+    private void show(String message) {
+        if (stopping || message.equals(status)) return;
+        status = message;
+        getSystemService(NotificationManager.class).notify(1, notification(message));
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent == null || "stop".equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!running) {
+            running = true;
+            status = "Подключаемся…";
+            startForeground(1, notification(status));
+            worker.scheduleWithFixedDelay(this::check, 0, 12, TimeUnit.SECONDS);
+        }
+        return START_NOT_STICKY;
+    }
+
+    private boolean hasInternet() {
+        Network vpn = panel.network(true);
+        if (vpn == null || engine.getState(this) != State.UP) return false;
+        for (String probe : CHECKS) {
+            HttpURLConnection c = null;
+            try {
+                c = Panel.open(vpn, probe);
+                if (c.getResponseCode() == 204) return true;
+            } catch (Exception ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        }
+        return false;
+    }
+
+    private void check() {
+        try {
+            if (stopping) return;
+            if (!applied.isEmpty() && engine.getState(this) == State.DOWN) {
+                stopSelf();
+                return;
+            }
+            JSONObject profile = panel.state().optJSONObject("profile");
+            long now = SystemClock.elapsedRealtime();
+            if (profile == null || refreshed == 0 || now - refreshed >= 120_000) {
+                refreshed = now;
+                try { profile = panel.refresh(); }
+                catch (Panel.Denied | Panel.Pending revoked) { stopSelf(); return; }
+                catch (Exception offline) { if (profile == null) { show("Панель недоступна"); return; } }
+            }
+            if (stopping) return;
+            List<String> configs = Panel.configs(profile);
+            int retained = configs.indexOf(applied);
+            if (retained >= 0) index = retained;
+            else if (index >= configs.size()) index = 0;
+            if (!configs.get(index).equals(applied)) {
+                engine.setState(this, State.UP, Panel.parse(configs.get(index)));
+                applied = configs.get(index);
+                failures = 0;
+                show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");
+                return;
+            }
+            if (hasInternet()) {
+                failures = 0;
+                show(index == 0 ? "Подключено · основной вход" : "Подключено · резервный вход " + index);
+            } else if (++failures >= 2 && configs.size() > 1 && !stopping) {
+                index = (index + 1) % configs.size();
+                applied = "";
+                failures = 0;
+                show("Меняем вход…");
+            } else {
+                show("Проверяем доступ в интернет…");
+            }
+        } catch (Exception failure) {
+            show("Ошибка подключения · повторяем проверку");
+            index++;
+            applied = "";
+        }
+    }
+
+    @Override public void onDestroy() {
+        stopping = true;
+        worker.execute(() -> {
+            try { engine.setState(this, State.DOWN, null); } catch (Exception ignored) {}
+            running = false;
+            status = "Отключено";
+        });
+        worker.shutdown();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
+    }
+}
