@@ -24,7 +24,8 @@ public final class TunnelService extends Service implements Tunnel {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
     static volatile String status = "Отключено";
-    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private java.util.concurrent.ScheduledFuture<?> task;
     private Panel panel;
     private GoBackend engine;
     private String applied = "";
@@ -70,7 +71,7 @@ public final class TunnelService extends Service implements Tunnel {
             running = true;
             status = "Подключаемся…";
             startForeground(1, notification(status));
-            worker.scheduleWithFixedDelay(this::check, 0, 12, TimeUnit.SECONDS);
+            task = worker.scheduleWithFixedDelay(this::check, 0, 12, TimeUnit.SECONDS);
         }
         return START_NOT_STICKY;
     }
@@ -98,7 +99,7 @@ public final class TunnelService extends Service implements Tunnel {
             }
             JSONObject profile = panel.state().optJSONObject("profile");
             long now = SystemClock.elapsedRealtime();
-            if (profile == null || refreshed == 0 || now - refreshed >= 120_000) {
+            if (profile == null || (!applied.isEmpty() && (refreshed == 0 || now - refreshed >= 120_000))) {
                 refreshed = now;
                 try { profile = panel.refresh(); }
                 catch (Panel.Denied | Panel.Pending revoked) { stopSelf(); return; }
@@ -136,12 +137,12 @@ public final class TunnelService extends Service implements Tunnel {
 
     @Override public void onDestroy() {
         stopping = true;
+        if (task != null) task.cancel(false);
+        running = false;
+        status = "Отключено";
         worker.execute(() -> {
             try { engine.setState(this, State.DOWN, null); } catch (Exception ignored) {}
-            running = false;
-            status = "Отключено";
         });
-        worker.shutdown();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
