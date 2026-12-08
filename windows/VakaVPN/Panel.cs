@@ -63,14 +63,14 @@ internal static class Panel
         return new(name, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Nonce(32), Origin(address), null);
     }
 
-    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&versions={string.Join(",", Amnezia.Versions)}&name={Uri.EscapeDataString(d.Name)}");
+    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&name={Uri.EscapeDataString(d.Name)}");
 
-    internal static async Task<Channel?> ChannelUpdate(long revision)
+    internal static async Task<Channel?> ChannelUpdate(long revision, CancellationToken token = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Repository + "/contents/channel.json?ref=main");
         request.Headers.UserAgent.ParseAdd("VakaVPN-Windows/1");
         request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
-        using var r = await Http.SendAsync(request);
+        using var r = await Http.SendAsync(request, token);
         r.EnsureSuccessStatusCode();
         var c = JsonSerializer.Deserialize<Channel>(await r.Content.ReadAsByteArrayAsync(), Vault.Json);
         return c != null && c.Revision > revision ? c with { Origin = Origin(c.Origin) } : null;
@@ -84,10 +84,10 @@ internal static class Panel
             DSASignatureFormat.Rfc3279DerSequence);
     }
 
-    internal static async Task Check(string address, string? key)
+    internal static async Task Check(string address, string? key, CancellationToken token = default)
     {
         string nonce = Nonce(16);
-        using var r = await Http.GetAsync(Origin(address) + "/api/portal/mobile/health?nonce=" + nonce);
+        using var r = await Http.GetAsync(Origin(address) + "/api/portal/mobile/health?nonce=" + nonce, token);
         r.EnsureSuccessStatusCode();
         var h = JsonSerializer.Deserialize<Health>(await r.Content.ReadAsByteArrayAsync(), Vault.Json);
         if (h == null || h.Service != "vpn-panel" || h.Version != 1 || h.Nonce != nonce || h.Origin != address)
@@ -109,12 +109,12 @@ internal static class Panel
         return p;
     }
 
-    internal static async Task<Identity?> Sync(Identity d)
+    internal static async Task<Identity?> Sync(Identity d, CancellationToken token = default)
     {
         string nonce = Nonce(16);
         using var req = new HttpRequestMessage(HttpMethod.Get, d.Origin + "/api/portal/mobile/profile?nonce=" + nonce);
         req.Headers.Authorization = new("Bearer", d.Secret);
-        using var r = await Http.SendAsync(req);
+        using var r = await Http.SendAsync(req, token);
         if (r.StatusCode == HttpStatusCode.Unauthorized && d.Envelope == null) return d;
         if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Gone && d.Envelope != null)
         {

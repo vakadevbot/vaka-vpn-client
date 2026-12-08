@@ -1,6 +1,10 @@
-"""Fetch the pinned, unmodified vendor MSI for embedding into the portable Windows executable."""
+"""Extract the pinned upstream tunnel engine at build time."""
 from hashlib import sha256
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -15,3 +19,15 @@ if not destination.exists() or sha256(destination.read_bytes()).hexdigest() != e
     destination.parent.mkdir(exist_ok=True)
     destination.write_bytes(data)
 print("Verified", engine["msi"])
+
+runtime = destination.parent / "runtime"
+runtime.mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory() as temp:
+    image = Path(temp)
+    if os.name == "nt":
+        subprocess.run(["msiexec.exe", "/a", str(destination), "/qn", "TARGETDIR=" + str(image)], check=True)
+    else:
+        subprocess.run(["msiextract", "-C", str(image), str(destination)], check=True)
+    for name in ("amneziawg.exe", "wintun.dll"):
+        (source,) = image.rglob(name)
+        shutil.copyfile(source, runtime / name)

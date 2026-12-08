@@ -63,6 +63,51 @@ public class DeviceTest {
     }
 
     @Test
+    public void restartingPairingNeedsConfirmationAndClearsTheOldCode() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Panel panel = Panel.get(ctx);
+        ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
+        panel.pair("Test phone");
+        String challenge = panel.state().getString("challenge");
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            for (boolean reset : new boolean[] {false, true}) {
+                screen.onActivity(
+                        a ->
+                                ((Button)
+                                                find(
+                                                        a.getWindow().getDecorView(),
+                                                        Button.class,
+                                                        "Начать заново"))
+                                        .performClick());
+                screen.onActivity(
+                        a -> {
+                            for (View root :
+                                    android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                                if (root == a.getWindow().getDecorView()) continue;
+                                Button action =
+                                        (Button)
+                                                find(
+                                                        root,
+                                                        Button.class,
+                                                        reset ? "Начать заново" : "Отмена");
+                                if (action != null) {
+                                    action.performClick();
+                                    return;
+                                }
+                            }
+                            fail("Missing confirmation dialog");
+                        });
+                if (!reset) assertEquals(challenge, panel.state().getString("challenge"));
+            }
+            assertFalse(panel.state().has("challenge"));
+            screen.onActivity(
+                    a -> assertNotNull(find(a.getWindow().getDecorView(), EditText.class, null)));
+        } finally {
+            panel.vault.clear();
+        }
+    }
+
+    @Test
     public void unreachableBackendOffersRecoveryAndKeepsTheManualAddress() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);

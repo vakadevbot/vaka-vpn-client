@@ -13,8 +13,12 @@
       <Button x:Name="Suggested" Click="UseSuggested"/><Button Style="{StaticResource Primary}" Content="Продолжить в кабинете" Click="Pair"/>
     </StackPanel></Border>
     <Border x:Name="Pending" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel><TextBlock Text="Привязка устройства" Style="{StaticResource Heading}"/>
-      <TextBlock Text="Сверьте код в браузере" Style="{StaticResource Hint}"/><TextBlock x:Name="PairCode" FontSize="28" FontWeight="Bold" Foreground="#C9B7FF"/>
-      <Button Content="Открыть кабинет" Style="{StaticResource Primary}" Click="Reopen"/><Button Content="Начать заново" Click="Reset"/>
+      <TextBlock x:Name="PairDevice" Style="{StaticResource Hint}"/>
+      <Border CornerRadius="12" Background="#15121D" Padding="15,12" Margin="0,4,0,8"><StackPanel>
+        <TextBlock Text="Код для сверки в кабинете" Foreground="#BCB4C9" FontSize="13"/>
+        <TextBlock x:Name="PairCode" Margin="0,5,0,0" FontFamily="Consolas" FontSize="30" FontWeight="Bold" Foreground="#D4C6FF"/>
+      </StackPanel></Border>
+      <Button Content="Открыть кабинет" Style="{StaticResource Primary}" Click="Reopen"/><Button x:Name="RestartPairing" Content="Начать заново" Click="Reset"/>
     </StackPanel></Border>
     <Border x:Name="Connection" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
       <TextBlock x:Name="Account" Foreground="#C9B7FF"/><TextBlock x:Name="Device" Style="{StaticResource Heading}"/>

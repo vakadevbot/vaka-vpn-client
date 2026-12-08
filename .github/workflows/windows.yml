@@ -29,10 +29,33 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Resolve-Path windows/VakaVPN/EnginePackage/engine.msi).Path
-          $setup = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -PassThru -Wait
+          $setup = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart DO_NOT_LAUNCH=1" -PassThru -Wait
           if ($setup.ExitCode -notin 0,3010) { throw "Engine install failed: $($setup.ExitCode)" }
-          dotnet run --project windows/Tests/Tests.csproj -c Release -- --driver
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Exercise the private engine while an independent vendor tunnel is active.
+          $vendor = Join-Path $env:ProgramFiles "AmneziaWG/amneziawg.exe"
+          $vendorHash = (Get-FileHash $vendor).Hash
+          $tunnel = "CoexistCI"
+          $service = 'AmneziaWGTunnel$' + $tunnel
+          if (Get-Service $service -ErrorAction SilentlyContinue) { throw 'CI tunnel name is already in use' }
+          function TestKey { [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) }
+          $conf = Join-Path $env:RUNNER_TEMP "$tunnel.conf"
+          @("[Interface]", "PrivateKey = $(TestKey)", "Address = 198.51.100.8/32", "[Peer]", "PublicKey = $(TestKey)", "AllowedIPs = 198.51.100.9/32", "Endpoint = 127.0.0.1:51894") | Set-Content -Encoding ascii $conf
+          try {
+            $start = Start-Process $vendor -ArgumentList "/installtunnelservice `"$conf`"" -Wait -PassThru
+            if ($start.ExitCode -ne 0) { throw 'Independent tunnel fixture failed to start' }
+            (Get-Service $service).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
+            $before = Get-CimInstance Win32_Service -Filter "Name='$service'"
+            $configHash = (Get-FileHash $conf).Hash
+            dotnet run --project windows/Tests/Tests.csproj -c Release -- --driver --pairing-ui
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $after = Get-CimInstance Win32_Service -Filter "Name='$service'"
+            if ($after.State -ne 'Running' -or $before.ProcessId -ne $after.ProcessId -or $before.PathName -ne $after.PathName -or (Get-FileHash $vendor).Hash -ne $vendorHash -or (Get-FileHash $conf).Hash -ne $configHash) {
+              throw 'The independent AmneziaWG installation or tunnel changed during the test'
+            }
+          } finally {
+            Start-Process $vendor -ArgumentList "/uninstalltunnelservice $tunnel" -Wait
+            Remove-Item $conf
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64

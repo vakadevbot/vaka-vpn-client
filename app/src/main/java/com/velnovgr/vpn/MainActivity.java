@@ -2,9 +2,11 @@ package com.velnovgr.vpn;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.VpnService;
@@ -181,21 +183,20 @@ public final class MainActivity extends Activity {
             } else if (data.has("challenge")) {
                 label(card, "Привязка устройства", 26, Color.WHITE, true);
                 label(card, data.getString("name"), 18, MUTED, false);
+                LinearLayout codeBox = column(14);
+                codeBox.setBackground(shape(BG, 12));
+                card.addView(codeBox);
+                label(codeBox, "Код для сверки в кабинете", 14, MUTED, false);
                 code =
                         label(
-                                card,
+                                codeBox,
                                 data.getString("challenge")
                                         .substring(0, 8)
                                         .toUpperCase(java.util.Locale.ROOT),
                                 32,
                                 ACCENT,
                                 true);
-                label(
-                        card,
-                        "Сверьте этот код в кабинете и подтвердите подключение.",
-                        16,
-                        MUTED,
-                        false);
+                code.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
                 button(
                         card,
                         "Открыть кабинет",
@@ -216,10 +217,7 @@ public final class MainActivity extends Activity {
                         card,
                         "Начать заново",
                         false,
-                        () -> {
-                            panel.vault.clear();
-                            draw();
-                        });
+                        () -> confirmReset(true, () -> resetBinding(null)));
             } else {
                 label(card, "Новое устройство", 28, Color.WHITE, true);
                 label(card, "Под этим именем телефон появится в кабинете.", 16, MUTED, false);
@@ -263,10 +261,7 @@ public final class MainActivity extends Activity {
                     card,
                     "Привязать заново",
                     true,
-                    () -> {
-                        panel.vault.clear();
-                        draw();
-                    });
+                    () -> confirmReset(false, () -> resetBinding(null)));
         }
         if (update != null)
             button(root, "Установить обновление " + update, false, this::installUpdate);
@@ -304,7 +299,7 @@ public final class MainActivity extends Activity {
                                 ? "Подключитесь к Wi-Fi или мобильной сети."
                                 : rebind
                                         ? "У нового кабинета другой ключ. Подтвердите вход, если"
-                                              + " узнали адрес у администратора."
+                                                + " узнали адрес у администратора."
                                         : getString(R.string.cabinet_address_advice),
                         16,
                         MUTED,
@@ -326,20 +321,7 @@ public final class MainActivity extends Activity {
                     card,
                     "Привязать к новому кабинету",
                     false,
-                    () ->
-                            new AlertDialog.Builder(this)
-                                    .setMessage(
-                                            "Удалить сохранённый профиль с телефона и пройти"
-                                                    + " привязку?")
-                                    .setNegativeButton("Отмена", null)
-                                    .setPositiveButton(
-                                            "Продолжить",
-                                            (d, w) -> {
-                                                stopService(new Intent(this, TunnelService.class));
-                                                panel.vault.clear();
-                                                checkHealth(true);
-                                            })
-                                    .show());
+                    () -> confirmReset(false, () -> resetBinding(null)));
         if (data.has("profile")) {
             status = label(root, TunnelService.status, 16, MUTED, false);
             connect = button(root, "Подключить VPN", false, this::toggle);
@@ -404,6 +386,63 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void resetBinding(Dialog settings) {
+        if (settings != null) settings.dismiss();
+        stopService(new Intent(this, TunnelService.class));
+        synchronized (panel) {
+            panel.vault.clear();
+        }
+        nextPoll = 0;
+        draw();
+        checkHealth(true);
+    }
+
+    private void confirmReset(boolean pending, Runnable confirm) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout body = column(24);
+        body.setBackground(shape(CARD, 20));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_restart);
+        icon.setPadding(dp(10), dp(10), dp(10), dp(10));
+        icon.setBackground(shape(0xff373044, 14));
+        icon.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        body.addView(icon, dp(44), dp(44));
+        String title = pending ? "Начать привязку заново?" : "Сбросить привязку?";
+        dialog.setTitle(title);
+        TextView heading = label(body, title, 23, Color.WHITE, true);
+        heading.setPadding(0, dp(16), 0, dp(6));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        label(
+                body,
+                pending
+                        ? "Текущий код перестанет использоваться. Вы сможете подтвердить новый код"
+                              + " в кабинете."
+                        : "Сохранённый профиль будет удалён с этого устройства. Активный VPN"
+                              + " отключится.",
+                16,
+                MUTED,
+                false);
+        button(
+                body,
+                pending ? "Начать заново" : "Сбросить привязку",
+                true,
+                () -> {
+                    dialog.dismiss();
+                    confirm.run();
+                });
+        button(body, "Отмена", false, dialog::dismiss);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        dialog.setContentView(scroll);
+        android.view.Window window = dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        int width = getWindow().getDecorView().getWidth();
+        window.setLayout(Math.min(dp(392), width - dp(32)), -2);
+    }
+
     private void settings(boolean addressOnly) {
         LinearLayout box = column(16);
         label(box, "HTTPS-адрес кабинета", 16, Color.WHITE, true);
@@ -418,22 +457,6 @@ public final class MainActivity extends Activity {
                         checkHealth(true);
                         checkUpdates(true);
                     });
-            button(
-                    box,
-                    "Сбросить привязку",
-                    false,
-                    () ->
-                            new AlertDialog.Builder(this)
-                                    .setMessage("Удалить сохранённый доступ с этого телефона?")
-                                    .setNegativeButton("Отмена", null)
-                                    .setPositiveButton(
-                                            "Удалить",
-                                            (d, w) -> {
-                                                stopService(new Intent(this, TunnelService.class));
-                                                panel.vault.clear();
-                                                draw();
-                                            })
-                                    .show());
         }
         AlertDialog dialog =
                 new AlertDialog.Builder(this)
@@ -442,6 +465,12 @@ public final class MainActivity extends Activity {
                         .setNegativeButton("Закрыть", null)
                         .setPositiveButton("Сохранить", null)
                         .create();
+        if (!addressOnly)
+            button(
+                    box,
+                    "Сбросить привязку",
+                    false,
+                    () -> confirmReset(false, () -> resetBinding(dialog)));
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(
