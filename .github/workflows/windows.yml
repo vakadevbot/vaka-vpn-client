@@ -58,6 +58,14 @@ jobs:
           }
       - name: Confirm and cancel reset during an active operation
         run: dotnet run --project windows/Tests/Tests.csproj -c Release --no-build -- --pairing-ui
+      - name: Save the Windows connection screenshot
+        shell: pwsh
+        run: Copy-Item ([IO.Path]::Combine([IO.Path]::GetTempPath(), 'windows-connection.png')) windows-connection.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-connection-screen
+          path: windows-connection.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64

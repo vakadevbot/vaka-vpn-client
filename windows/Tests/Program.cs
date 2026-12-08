@@ -35,7 +35,7 @@ Reject(() => Updates.Authenticate(proof with { Payload=B64(Encoding.UTF8.GetByte
 string sample = Path.GetTempFileName();
 try { File.WriteAllBytes(sample,new byte[12]); Reject(() => Updates.VerifyFile(sample,meta)); }
 finally { File.Delete(sample); }
-if (args.Contains("--pairing-ui")) PairingUiTest.Run();
+if (args.Contains("--pairing-ui")) PairingUiTest.Run(d with { Envelope = env });
 if (args.Contains("--driver")) {
     Require(Amnezia.Status()==null,"Disposable CI needs an unused tunnel name.");
     Amnezia.InstallBundledEngine();

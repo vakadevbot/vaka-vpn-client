@@ -1,7 +1,7 @@
 <Window x:Class="VakaVPN.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:VakaVPN" Title="VakaVPN" Icon="/VakaVPN;component/brand.ico" Width="380" Height="680" MinWidth="360" MinHeight="410" WindowStartupLocation="CenterScreen" Background="#121018" FontFamily="Segoe UI" FontSize="15">
   <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="24" MaxWidth="1040">
-    <DockPanel><Image DockPanel.Dock="Left" Width="36" Height="36" Source="/VakaVPN;component/brand.ico"/>
+    <DockPanel><Image DockPanel.Dock="Left" x:Name="Brand" Width="36" Height="36" Source="{StaticResource BrandMark}"/>
       <Button DockPanel.Dock="Right" Content="Настройки" Click="OpenSettings" Padding="12,7" Margin="8,0,0,0"/>
       <TextBlock Text="VakaVPN" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="22" FontWeight="Bold"/></DockPanel>
     <Border x:Name="Warning" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
