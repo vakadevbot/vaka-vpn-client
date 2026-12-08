@@ -44,8 +44,10 @@ jobs:
             adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
             adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
             ./gradlew :app:connectedDebugAndroidTest
-            adb exec-out run-as com.velnovgr.vpn.debug cat files/device-name.png > device-name.png
-            adb exec-out run-as com.velnovgr.vpn.debug cat files/pairing.png > pairing.png
+            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/device-name.png > device-name.png
+            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/pairing.png > pairing.png
+            file device-name.png | grep -q "PNG image data"
+            file pairing.png | grep -q "PNG image data"
       - uses: actions/upload-artifact@v4
         with:
           name: android-pairing-ui-${{ matrix.api }}

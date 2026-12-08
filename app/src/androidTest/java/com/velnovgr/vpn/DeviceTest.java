@@ -45,11 +45,21 @@ public class DeviceTest {
         instrumentation.waitForIdleSync();
         var screenshot = instrumentation.getUiAutomation().takeScreenshot();
         assertNotNull(screenshot);
-        try (var file =
-                instrumentation
-                        .getTargetContext()
-                        .openFileOutput(name + ".png", Context.MODE_PRIVATE)) {
+        var resolver = instrumentation.getTargetContext().getContentResolver();
+        var values = new android.content.ContentValues();
+        var images = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
+        values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+        values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/VakaVPN-Test");
+        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
+        var uri = resolver.insert(images, values);
+        assertNotNull(uri);
+        try (var file = resolver.openOutputStream(uri)) {
+            assertNotNull(file);
             assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file));
+            values.clear();
+            values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
         } finally {
             screenshot.recycle();
         }
