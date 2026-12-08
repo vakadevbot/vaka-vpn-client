@@ -133,9 +133,10 @@ internal static class Updates
         VerifyFile(source,expected);
         try {
             using var previous = Process.GetProcessById(pid);
-            if (!string.Equals(previous.MainModule?.FileName,target,StringComparison.OrdinalIgnoreCase) || !previous.WaitForExit(30000))
+            if (!previous.HasExited && (!string.Equals(previous.MainModule?.FileName,target,StringComparison.OrdinalIgnoreCase) || !previous.WaitForExit(30000)))
                 throw new IOException("Закройте предыдущую версию VakaVPN.");
         } catch (ArgumentException) { /* Already closed. */ }
+        catch (InvalidOperationException) { /* Exited between lookup and inspection. */ }
         string draft = Path.Combine(Path.GetDirectoryName(target)!,Path.GetRandomFileName()), backup = draft + ".bak";
         try {
             File.Copy(source,draft); VerifyFile(draft,expected);

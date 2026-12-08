@@ -15,12 +15,10 @@ import java.util.Arrays;
 
 final class Updates {
     static final String API = "https://api.github.com/repositories/1488748906";
-    private static final String REPO = "vakadevbot/vaka-vpn-client";
     private static final String TAG = "v[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}";
 
     static String latest(Network net) throws Exception {
-        HttpURLConnection c =
-                Panel.open(net, API + "/releases/latest");
+        HttpURLConnection c = Panel.open(net, API + "/releases/latest");
         try {
             if (c.getResponseCode() == 404) return null;
             if (c.getResponseCode() != 200) throw new IOException();
@@ -47,13 +45,32 @@ final class Updates {
 
     static File download(Context context, Network net, String version) throws Exception {
         if (!version.matches(TAG)) throw new SecurityException();
-        URI uri =
-                URI.create(
-                        "https://github.com/"
-                                + REPO
-                                + "/releases/download/"
-                                + version
-                                + "/vpn-panel-android.apk");
+        URI uri = null;
+        HttpURLConnection metadata = Panel.open(net, API + "/releases/tags/" + version);
+        try {
+            if (metadata.getResponseCode() != 200) throw new IOException();
+            JSONObject release =
+                    new JSONObject(
+                            new String(
+                                    Panel.read(metadata.getInputStream(), 262144),
+                                    StandardCharsets.UTF_8));
+            if (!version.equals(release.getString("tag_name"))) throw new SecurityException();
+            org.json.JSONArray assets = release.getJSONArray("assets");
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.getJSONObject(i);
+                if ("vpn-panel-android.apk".equals(asset.getString("name"))) {
+                    uri = URI.create(asset.getString("browser_download_url"));
+                    break;
+                }
+            }
+        } finally {
+            metadata.disconnect();
+        }
+        if (uri == null
+                || !"https".equals(uri.getScheme())
+                || !"github.com".equals(uri.getHost())
+                || uri.getRawUserInfo() != null
+                || uri.getPort() != -1) throw new SecurityException();
         for (int hop = 0; hop < 4; hop++) {
             HttpURLConnection c = Panel.open(net, uri.toString());
             try {

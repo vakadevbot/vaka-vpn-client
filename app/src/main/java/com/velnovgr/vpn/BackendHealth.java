@@ -98,8 +98,7 @@ public final class BackendHealth extends JobService {
     }
 
     private static void channel(Panel panel) {
-        String path =
-                Updates.API + "/contents/channel.json?ref=main";
+        String path = Updates.API + "/contents/channel.json?ref=main";
         for (Network n : new Network[] {panel.network(false), panel.network(true)}) {
             HttpURLConnection c = null;
             try {
@@ -189,7 +188,7 @@ public final class BackendHealth extends JobService {
                             .setContentTitle(c.getString(R.string.cabinet_unavailable))
                             .setContentText(
                                     "Откройте приложение, чтобы проверить связь или указать новый"
-                                        + " адрес.")
+                                            + " адрес.")
                             .setContentIntent(intent)
                             .setAutoCancel(true)
                             .build());

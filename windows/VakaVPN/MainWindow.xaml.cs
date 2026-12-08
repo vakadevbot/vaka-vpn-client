@@ -14,7 +14,7 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
     private bool busy;
     private string health = "checking";
-    private DateTime nextCheck, nextChannel, nextUpdate;
+    private DateTime nextCheck, nextChannel, nextUpdate, retryAutoInstall;
     private Release? available;
     private bool checkingUpdate, installingUpdate;
     private const string Advice = "Если Вы не знаете новый адрес, пожалуйста, ничего не трогайте. Свяжитесь с администратором или дождитесь обновления";
@@ -32,6 +32,8 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => { timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         timer.Tick += async (_, _) => {
             if (DateTime.UtcNow >= nextUpdate) await CheckUpdates(false);
+            if (state.AutoInstall && available != null && !busy && !installingUpdate && DateTime.UtcNow >= retryAutoInstall)
+                await ApplyUpdate();
             if (DateTime.UtcNow >= nextCheck) await Refresh(); else if (!busy) Draw();
         };
         Draw();
@@ -173,6 +175,7 @@ public partial class MainWindow : Window
     {
         if (available == null || installingUpdate) return;
         installingUpdate = true; InstallUpdateButton.IsEnabled = false;
+        retryAutoInstall = DateTime.UtcNow.AddHours(4);
         try {
             Message.Text = "Скачиваем и проверяем обновление…";
             await VakaVPN.Updates.Begin(available);
