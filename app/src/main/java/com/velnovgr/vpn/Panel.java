@@ -7,10 +7,8 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.util.Base64;
 
-
 import org.json.JSONArray;
 import org.json.JSONObject;
-
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -30,7 +28,9 @@ import java.util.Locale;
 
 final class Panel {
     static final class Denied extends IOException {}
+
     static final class Pending extends IOException {}
+
     private static Panel instance;
     final Vault vault;
     private final ConnectivityManager networks;
@@ -47,9 +47,12 @@ final class Panel {
 
     static String origin(String value) throws Exception {
         URI u = new URI(value.trim()).parseServerAuthority();
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null || u.getUserInfo() != null
+        if (!"https".equalsIgnoreCase(u.getScheme())
+                || u.getHost() == null
+                || u.getUserInfo() != null
                 || (u.getPort() != -1 && (u.getPort() < 1 || u.getPort() > 65535))
-                || u.getQuery() != null || u.getFragment() != null
+                || u.getQuery() != null
+                || u.getFragment() != null
                 || !(u.getPath().isEmpty() || u.getPath().equals("/")))
             throw new IllegalArgumentException("Укажите HTTPS-адрес без пути");
         return "https://" + u.getRawAuthority().toLowerCase(Locale.ROOT);
@@ -66,39 +69,52 @@ final class Panel {
     }
 
     synchronized boolean adopt(String target, JSONObject proof) throws Exception {
-        if (!target.equals(proof.getString("origin")) || !proof.getString("nonce").matches("[a-f0-9]{32}"))
+        if (!target.equals(proof.getString("origin"))
+                || !proof.getString("nonce").matches("[a-f0-9]{32}"))
             throw new SecurityException("Ответ относится к другому адресу");
         JSONObject data = state();
         if (!data.has("origin") || target.equals(data.getString("origin"))) return true;
         if (!data.has("key")) return false;
-        Signature sig = Signature.getInstance("SHA256withECDSA");
-        sig.initVerify(KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(
-                Base64.decode(data.getString("key"), Base64.DEFAULT))));
         String message = "vpn-panel-health/v1\n" + target + "\n" + proof.getString("nonce");
-        sig.update(message.getBytes(StandardCharsets.UTF_8));
-        if (!sig.verify(Base64.decode(proof.getString("signature"),Base64.DEFAULT))) return false;
+        if (!signed(
+                data.getString("key"),
+                message.getBytes(StandardCharsets.UTF_8),
+                proof.getString("signature"))) return false;
         vault.save(data.put("origin", target));
         return true;
     }
 
     synchronized Uri pair(String name) throws Exception {
-        if (name.trim().isEmpty() || name.trim().length() > 100) throw new IllegalArgumentException("Введите название устройства");
+        if (name.trim().isEmpty() || name.trim().length() > 100)
+            throw new IllegalArgumentException("Введите название устройства");
         byte[] nonce = new byte[32];
         new SecureRandom().nextBytes(nonce);
         String secret = hex(nonce);
-        String challenge = hex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.US_ASCII)));
+        String challenge =
+                hex(
+                        MessageDigest.getInstance("SHA-256")
+                                .digest(secret.getBytes(StandardCharsets.US_ASCII)));
         long now = System.currentTimeMillis() / 1000;
-        JSONObject data = new JSONObject().put("name", name.trim()).put("origin", vault.origin())
-                .put("secret", secret).put("challenge", challenge).put("created", now);
+        JSONObject data =
+                new JSONObject()
+                        .put("name", name.trim())
+                        .put("origin", vault.origin())
+                        .put("secret", secret)
+                        .put("challenge", challenge)
+                        .put("created", now);
         vault.save(data);
         return pairUri(data);
     }
 
     static Uri pairUri(JSONObject data) throws Exception {
-        String fragment = new Uri.Builder().appendQueryParameter("pair", data.getString("challenge"))
-                .appendQueryParameter("time", String.valueOf(data.getLong("created")))
-                .appendQueryParameter("versions",String.join(",",Engines.vpn.versions()))
-                .appendQueryParameter("name", data.getString("name")).build().getEncodedQuery();
+        String fragment =
+                new Uri.Builder()
+                        .appendQueryParameter("pair", data.getString("challenge"))
+                        .appendQueryParameter("time", String.valueOf(data.getLong("created")))
+                        .appendQueryParameter("versions", String.join(",", Engines.vpn.versions()))
+                        .appendQueryParameter("name", data.getString("name"))
+                        .build()
+                        .getEncodedQuery();
         return Uri.parse(data.getString("origin") + "/#" + fragment);
     }
 
@@ -111,13 +127,15 @@ final class Panel {
 
     private boolean matches(Network n, boolean vpn) {
         NetworkCapabilities caps = n == null ? null : networks.getNetworkCapabilities(n);
-        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return caps != null
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == vpn;
     }
 
     static HttpURLConnection open(Network net, String address) throws Exception {
         URL url = new URL(address);
-        HttpURLConnection c = (HttpURLConnection)(net == null ? url.openConnection() : net.openConnection(url));
+        HttpURLConnection c =
+                (HttpURLConnection) (net == null ? url.openConnection() : net.openConnection(url));
         c.setConnectTimeout(5000);
         c.setReadTimeout(7000);
         c.setInstanceFollowRedirects(false);
@@ -126,7 +144,8 @@ final class Panel {
     }
 
     static byte[] read(InputStream stream, int limit) throws IOException {
-        try (InputStream input = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        try (InputStream input = stream;
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
             int len;
             while ((len = input.read(buf)) >= 0) {
@@ -139,8 +158,10 @@ final class Panel {
 
     JSONObject refresh() throws Exception {
         JSONObject data = state();
-        if (!vault.origin().equals(data.getString("origin"))) throw new IOException("Ожидаем подтверждения адреса");
-        String address = data.getString("origin") + "/api/portal/mobile/profile";
+        if (!vault.origin().equals(data.getString("origin")))
+            throw new IOException("Ожидаем подтверждения адреса");
+        String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
+        String address = data.getString("origin") + "/api/portal/mobile/profile?nonce=" + nonce;
         List<Network> paths = new ArrayList<>();
         Network underlying = network(false), vpn = network(true);
         if (underlying != null) paths.add(underlying);
@@ -154,41 +175,79 @@ final class Panel {
                 int status = c.getResponseCode();
                 if (status == 401 || status == 410) {
                     if (status == 401 && !data.has("profile")) throw new Pending();
+                    if (data.has("profile")) {
+                        String proof = c.getHeaderField("X-Panel-Access-Proof");
+                        String message =
+                                "vpn-panel-access/v1\n"
+                                        + data.getString("origin")
+                                        + "\n"
+                                        + data.getString("challenge")
+                                        + "\n"
+                                        + nonce
+                                        + "\n"
+                                        + status;
+                        if (proof == null
+                                || !signed(
+                                        data.getString("key"),
+                                        message.getBytes(StandardCharsets.UTF_8),
+                                        proof))
+                            throw new IOException("Панель не подтвердила отзыв");
+                    }
                     synchronized (this) {
-                        if (data.getString("challenge").equals(state().optString("challenge"))) vault.clear();
+                        if (data.getString("challenge").equals(state().optString("challenge")))
+                            vault.clear();
                     }
                     throw new Denied();
                 }
                 if (status != 200) throw new IOException("Панель вернула " + status);
-                return verifyAndSave(data, new JSONObject(new String(read(c.getInputStream(), 262144), StandardCharsets.UTF_8)));
+                return verifyAndSave(
+                        data,
+                        new JSONObject(
+                                new String(
+                                        read(c.getInputStream(), 262144), StandardCharsets.UTF_8)));
             } catch (Pending | Denied e) {
                 throw e;
             } catch (IOException e) {
                 last = e;
-            } finally { c.disconnect(); }
+            } finally {
+                c.disconnect();
+            }
         }
         throw last;
     }
 
-    private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope) throws Exception {
+    private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope)
+            throws Exception {
         JSONObject data = state();
         String challenge = data.getString("challenge");
         String key = envelope.getString("key");
-        if (!vault.origin().equals(data.getString("origin")) || !data.getString("origin").equals(requested.getString("origin"))
-                || !challenge.equals(requested.getString("challenge")) || !data.optString("key", key).equals(key))
+        if (!vault.origin().equals(data.getString("origin"))
+                || !data.getString("origin").equals(requested.getString("origin"))
+                || !challenge.equals(requested.getString("challenge"))
+                || !data.optString("key", key).equals(key))
             throw new SecurityException("Изменилась привязка устройства");
         byte[] payload = Base64.decode(envelope.getString("payload"), Base64.DEFAULT);
-        Signature sig = Signature.getInstance("SHA256withECDSA");
-        sig.initVerify(KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(Base64.decode(key, Base64.DEFAULT))));
-        sig.update(payload);
-        if (!sig.verify(Base64.decode(envelope.getString("signature"), Base64.DEFAULT))) throw new SecurityException("Подпись отклонена");
+        if (!signed(key, payload, envelope.getString("signature")))
+            throw new SecurityException("Подпись отклонена");
         JSONObject profile = new JSONObject(new String(payload, StandardCharsets.UTF_8));
         JSONObject old = data.optJSONObject("profile");
-        if (profile.getInt("version") != 1 || !challenge.equals(profile.getString("challenge"))
-                || (old != null && profile.getLong("issued") < old.getLong("issued"))) throw new SecurityException("Профиль устарел");
+        if (profile.getInt("version") != 1
+                || !challenge.equals(profile.getString("challenge"))
+                || (old != null && profile.getLong("issued") < old.getLong("issued")))
+            throw new SecurityException("Профиль устарел");
         configs(profile);
         vault.save(data.put("profile", profile).put("key", key));
         return profile;
+    }
+
+    private static boolean signed(String key, byte[] payload, String signature) throws Exception {
+        Signature verifier = Signature.getInstance("SHA256withECDSA");
+        verifier.initVerify(
+                KeyFactory.getInstance("EC")
+                        .generatePublic(
+                                new X509EncodedKeySpec(Base64.decode(key, Base64.DEFAULT))));
+        verifier.update(payload);
+        return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
     }
 
     static List<String> configs(JSONObject profile) throws Exception {
@@ -198,6 +257,6 @@ final class Panel {
         JSONArray relays = profile.getJSONArray("relays");
         List<String> addresses = new ArrayList<>();
         for (int i = 0; i < relays.length(); i++) addresses.add(relays.getString(i));
-        return Engines.vpn.candidates(profile.getString("config"),addresses);
+        return Engines.vpn.candidates(profile.getString("config"), addresses);
     }
 }

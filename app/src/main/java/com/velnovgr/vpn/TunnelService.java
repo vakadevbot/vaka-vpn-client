@@ -11,19 +11,21 @@ import android.os.IBinder;
 import android.os.SystemClock;
 
 import com.velnovgr.vpn.api.VpnEngine;
+
 import org.json.JSONObject;
 
 import java.net.HttpURLConnection;
 import java.util.List;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public final class TunnelService extends Service {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
     static volatile String status = "Отключено";
-    private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private static final ScheduledExecutorService worker =
+            Executors.newSingleThreadScheduledExecutor();
     private java.util.concurrent.ScheduledFuture<?> task;
     private Panel panel;
     private VpnEngine engine;
@@ -31,26 +33,47 @@ public final class TunnelService extends Service {
     private int index, failures;
     private long refreshed, lastHealthCheck;
     private volatile boolean stopping;
-    private static final String[] CHECKS = {"https://connectivitycheck.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204"};
+    private static final String[] CHECKS = {
+        "https://connectivitycheck.gstatic.com/generate_204",
+        "https://cp.cloudflare.com/generate_204"
+    };
 
-    public IBinder onBind(Intent intent) { return null; }
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
 
-    @Override public void onCreate() {
+    @Override
+    public void onCreate() {
         super.onCreate();
         panel = Panel.get(this);
         engine = Engines.vpn.create(this);
-        getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, "VPN-соединение", NotificationManager.IMPORTANCE_LOW));
+        getSystemService(NotificationManager.class)
+                .createNotificationChannel(
+                        new NotificationChannel(
+                                CHANNEL, "VPN-соединение", NotificationManager.IMPORTANCE_LOW));
     }
 
     private Notification notification(String message) {
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, TunnelService.class).setAction("stop"),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle("VPN Panel").setContentText(message).setOngoing(true).setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Отключить", stop).build()).build();
+        PendingIntent open =
+                PendingIntent.getActivity(
+                        this,
+                        0,
+                        new Intent(this, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent stop =
+                PendingIntent.getService(
+                        this,
+                        1,
+                        new Intent(this, TunnelService.class).setAction("stop"),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setContentTitle("VPN Panel")
+                .setContentText(message)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, "Отключить", stop).build())
+                .build();
     }
 
     private void show(String message) {
@@ -59,7 +82,8 @@ public final class TunnelService extends Service {
         getSystemService(NotificationManager.class).notify(1, notification(message));
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int id) {
+    @Override
+    public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || "stop".equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
@@ -82,7 +106,9 @@ public final class TunnelService extends Service {
                 c = Panel.open(vpn, probe);
                 if (c.getResponseCode() == 204) return true;
             } catch (Exception ignored) {
-            } finally { if (c != null) c.disconnect(); }
+            } finally {
+                if (c != null) c.disconnect();
+            }
         }
         return false;
     }
@@ -98,13 +124,23 @@ public final class TunnelService extends Service {
             long now = SystemClock.elapsedRealtime();
             if (now - lastHealthCheck >= 60_000 || lastHealthCheck == 0) {
                 lastHealthCheck = now;
-                BackendHealth.worker.execute(() -> BackendHealth.check(getApplicationContext(),false));
+                BackendHealth.worker.execute(
+                        () -> BackendHealth.check(getApplicationContext(), false));
             }
-            if (profile == null || (!applied.isEmpty() && (refreshed == 0 || now - refreshed >= 120_000))) {
+            if (profile == null
+                    || (!applied.isEmpty() && (refreshed == 0 || now - refreshed >= 120_000))) {
                 refreshed = now;
-                try { profile = panel.refresh(); }
-                catch (Panel.Denied | Panel.Pending revoked) { stopSelf(); return; }
-                catch (Exception offline) { if (profile == null) { show("Панель недоступна"); return; } }
+                try {
+                    profile = panel.refresh();
+                } catch (Panel.Denied | Panel.Pending revoked) {
+                    stopSelf();
+                    return;
+                } catch (Exception offline) {
+                    if (profile == null) {
+                        show("Панель недоступна");
+                        return;
+                    }
+                }
             }
             if (stopping) return;
             List<String> configs = Panel.configs(profile);
@@ -120,7 +156,10 @@ public final class TunnelService extends Service {
             }
             if (hasInternet()) {
                 failures = 0;
-                show(index == 0 ? "Подключено · основной вход" : "Подключено · резервный вход " + index);
+                show(
+                        index == 0
+                                ? "Подключено · основной вход"
+                                : "Подключено · резервный вход " + index);
             } else if (++failures >= 2 && configs.size() > 1 && !stopping) {
                 index = (index + 1) % configs.size();
                 applied = "";
@@ -136,14 +175,19 @@ public final class TunnelService extends Service {
         }
     }
 
-    @Override public void onDestroy() {
+    @Override
+    public void onDestroy() {
         stopping = true;
         if (task != null) task.cancel(false);
         running = false;
         status = "Отключено";
-        worker.execute(() -> {
-            try { engine.disconnect(); } catch (Exception ignored) {}
-        });
+        worker.execute(
+                () -> {
+                    try {
+                        engine.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                });
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

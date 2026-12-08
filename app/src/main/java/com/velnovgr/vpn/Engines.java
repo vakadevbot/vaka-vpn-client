@@ -5,5 +5,6 @@ import com.velnovgr.vpn.api.VpnEngine;
 
 final class Engines {
     static final VpnEngine.Factory vpn = new AmneziaEngine.Factory();
+
     private Engines() {}
 }

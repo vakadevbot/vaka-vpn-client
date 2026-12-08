@@ -5,6 +5,10 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
     timeout-minutes: 30
     env:
       ANDROID_PACKAGE_NAME: com.velnovgr.vpn
@@ -31,15 +35,16 @@ jobs:
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: ${{ matrix.api }}
           arch: x86_64
           disable-animations: true
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
+            adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
             ./gradlew :app:connectedDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: instrumentation-results
+          name: instrumentation-results-${{ matrix.api }}
           path: app/build/reports/androidTests/
