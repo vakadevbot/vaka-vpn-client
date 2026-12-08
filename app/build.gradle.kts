@@ -4,6 +4,11 @@ plugins { alias(libs.plugins.android.application) }
 
 val channel = JsonSlurper().parse(rootProject.file("channel.json")) as Map<*, *>
 
+val clientVersion = providers.exec {
+    workingDir = rootDir
+    commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3", "scripts/client-version.py")
+}.standardOutput.asText.get().trim()
+
 android {
     namespace = "com.velnovgr.vpn"
     compileOptions {
@@ -15,8 +20,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 1 + clientVersion.substringAfterLast('.').toInt()
+        versionName = clientVersion
         buildConfigField("String", "PANEL_ORIGIN", "\"" + channel["origin"] + "\"")
         buildConfigField("long", "PANEL_REVISION", channel["revision"].toString() + "L")
     }

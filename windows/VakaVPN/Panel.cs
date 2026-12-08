@@ -1,0 +1,133 @@
+namespace VakaVPN;
+
+internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
+    string Account, string Device, string Config, string[] Relays);
+internal sealed record Envelope(string Key, string Payload, string Signature);
+internal sealed record Channel(long Revision, string Origin);
+internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope)
+{
+    internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
+}
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false)
+{
+    internal string Address => Override ?? Channel.Origin;
+}
+
+internal static class Vault
+{
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VakaVPN");
+    private static readonly string FileName = Path.Combine(Folder, "device.bin");
+
+    internal static Saved Read()
+    {
+        if (File.Exists(FileName))
+            return JsonSerializer.Deserialize<Saved>(ProtectedData.Unprotect(File.ReadAllBytes(FileName), null,
+                DataProtectionScope.CurrentUser), Json) ?? throw new InvalidDataException();
+        using var embedded = typeof(Vault).Assembly.GetManifestResourceStream("VakaVPN.channel.json")!;
+        return new Saved(JsonSerializer.Deserialize<Channel>(embedded, Json)!);
+    }
+
+    internal static void Save(Saved state)
+    {
+        var encrypted = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(state, Json), null, DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(Folder);
+        var temp = Path.Combine(Folder, Path.GetRandomFileName());
+        try { File.WriteAllBytes(temp, encrypted); File.Move(temp, FileName, true); }
+        finally { File.Delete(temp); }
+    }
+}
+
+internal sealed record Health(string Service, int Version, string Origin, string Nonce, string Signature);
+
+internal static class Panel
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 262144 };
+    internal const string Repository = "https://api.github.com/repositories/1488748906";
+
+    internal static string Origin(string text)
+    {
+        if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out var u) || u.Scheme != "https" ||
+            u.UserInfo.Length != 0 || u.AbsolutePath != "/" || u.Query.Length != 0 || u.Fragment.Length != 0)
+            throw new InvalidDataException("Укажите HTTPS-адрес кабинета без пути.");
+        return u.GetLeftPart(UriPartial.Authority);
+    }
+
+    private static string Nonce(int bytes) => Convert.ToHexString(RandomNumberGenerator.GetBytes(bytes)).ToLowerInvariant();
+    internal static Identity NewDevice(string name, string address)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 100 || name.Any(char.IsControl))
+            throw new InvalidDataException("Введите название устройства (до 100 символов).");
+        return new(name, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Nonce(32), Origin(address), null);
+    }
+
+    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&versions={string.Join(",", Amnezia.Versions)}&name={Uri.EscapeDataString(d.Name)}");
+
+    internal static async Task<Channel?> ChannelUpdate(long revision)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, Repository + "/contents/channel.json?ref=main");
+        request.Headers.UserAgent.ParseAdd("VakaVPN-Windows/1");
+        request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
+        using var r = await Http.SendAsync(request);
+        r.EnsureSuccessStatusCode();
+        var c = JsonSerializer.Deserialize<Channel>(await r.Content.ReadAsByteArrayAsync(), Vault.Json);
+        return c != null && c.Revision > revision ? c with { Origin = Origin(c.Origin) } : null;
+    }
+
+    internal static bool Signed(string key, byte[] payload, string signature)
+    {
+        using var e = ECDsa.Create();
+        e.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key), out _);
+        return e.KeySize == 256 && e.VerifyData(payload, Convert.FromBase64String(signature), HashAlgorithmName.SHA256,
+            DSASignatureFormat.Rfc3279DerSequence);
+    }
+
+    internal static async Task Check(string address, string? key)
+    {
+        string nonce = Nonce(16);
+        using var r = await Http.GetAsync(Origin(address) + "/api/portal/mobile/health?nonce=" + nonce);
+        r.EnsureSuccessStatusCode();
+        var h = JsonSerializer.Deserialize<Health>(await r.Content.ReadAsByteArrayAsync(), Vault.Json);
+        if (h == null || h.Service != "vpn-panel" || h.Version != 1 || h.Nonce != nonce || h.Origin != address)
+            throw new InvalidDataException("Ответ кабинета не распознан.");
+        if (key != null && !Signed(key, Encoding.UTF8.GetBytes($"vpn-panel-health/v1\n{address}\n{nonce}"), h.Signature))
+            throw new CryptographicException("Ключ кабинета изменился. Проверьте адрес у администратора.");
+    }
+
+    internal static Profile Verify(Identity d, Envelope e)
+    {
+        var bytes = Convert.FromBase64String(e.Payload);
+        if ((d.Envelope != null && e.Key != d.Envelope.Key) || !Signed(e.Key, bytes, e.Signature))
+            throw new CryptographicException("Не удалось подтвердить подпись профиля.");
+        var p = JsonSerializer.Deserialize<Profile>(bytes, Vault.Json) ?? throw new InvalidDataException();
+        if (p.Version != 1 || p.Challenge != d.Challenge || p.Format != "amneziawg-conf" ||
+            !Amnezia.Versions.Contains(p.Protocol) || p.Relays == null)
+            throw new InvalidDataException("Профиль несовместим с этим клиентом.");
+        Amnezia.Validate(p.Config);
+        return p;
+    }
+
+    internal static async Task<Identity?> Sync(Identity d)
+    {
+        string nonce = Nonce(16);
+        using var req = new HttpRequestMessage(HttpMethod.Get, d.Origin + "/api/portal/mobile/profile?nonce=" + nonce);
+        req.Headers.Authorization = new("Bearer", d.Secret);
+        using var r = await Http.SendAsync(req);
+        if (r.StatusCode == HttpStatusCode.Unauthorized && d.Envelope == null) return d;
+        if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Gone && d.Envelope != null)
+        {
+            string proof = $"vpn-panel-access/v1\n{d.Origin}\n{d.Challenge}\n{nonce}\n{(int)r.StatusCode}";
+            if (r.Headers.TryGetValues("X-Panel-Access-Proof", out var values) &&
+                Signed(d.Envelope.Key, Encoding.UTF8.GetBytes(proof), values.Single())) return null;
+        }
+        r.EnsureSuccessStatusCode();
+        var e = JsonSerializer.Deserialize<Envelope>(await r.Content.ReadAsByteArrayAsync(), Vault.Json)
+            ?? throw new InvalidDataException();
+        var next = Verify(d, e);
+        if (d.Envelope != null && next.Issued < Verify(d, d.Envelope).Issued)
+            throw new InvalidDataException("Получен устаревший профиль.");
+        return d with { Envelope = e };
+    }
+}

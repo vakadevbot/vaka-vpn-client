@@ -1,0 +1,203 @@
+using System.ComponentModel;
+using System.ServiceProcess;
+using System.Windows;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+
+namespace VakaVPN;
+
+public partial class MainWindow : Window
+{
+    private Saved state = Vault.Read();
+    private Profile? profile;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
+    private bool busy;
+    private string health = "checking";
+    private DateTime nextCheck, nextChannel, nextUpdate, retryAutoInstall;
+    private Release? available;
+    private bool checkingUpdate, installingUpdate;
+    private const string Advice = "Если Вы не знаете новый адрес, пожалуйста, ничего не трогайте. Свяжитесь с администратором или дождитесь обновления";
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
+        Suggested.Content = $"Использовать «{Environment.MachineName}»";
+        tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
+        tray.DoubleClick += (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
+        Closed += (_, _) => { timer.Stop(); tray.Dispose(); };
+        Auto.IsChecked = state.AutoInstall;
+        Loaded += async (_, _) => { timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
+        timer.Tick += async (_, _) => {
+            if (DateTime.UtcNow >= nextUpdate) await CheckUpdates(false);
+            if (state.AutoInstall && available != null && !busy && !installingUpdate && DateTime.UtcNow >= retryAutoInstall)
+                await ApplyUpdate();
+            if (DateTime.UtcNow >= nextCheck) await Refresh(); else if (!busy) Draw();
+        };
+        Draw();
+    }
+
+    private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+    private void Save(Saved next) { Vault.Save(next); state = next; }
+    private void Draw()
+    {
+        bool warning = health is "down" or "trust";
+        Warning.Visibility = Visible(warning);
+        WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Кабинет недоступен";
+        WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
+        Setup.Visibility = Visible(!warning && state.Device == null);
+        Pending.Visibility = Visible(!warning && state.Device != null && profile == null);
+        if (state.Device != null) PairCode.Text = state.Device.Challenge[..8].ToUpperInvariant();
+        var status = Amnezia.Status();
+        bool active = status != null;
+        Connection.Visibility = Visible(profile != null || active);
+        Account.Text = profile?.Account ?? "";
+        Device.Text = profile?.Device ?? "Подключение Windows";
+        bool engine = File.Exists(Amnezia.Engine);
+        ConnectionStatus.Text = status == ServiceControllerStatus.Running ? "Тоннель включён" :
+            status != null ? "Служба тоннеля · " + status : profile != null ? $"AmneziaWG {profile.Protocol} · отключено" : "Отключено";
+        Driver.Visibility = Visible(!engine);
+        Connect.Content = active ? "Отключить VPN" : "Подключить VPN";
+        Connect.IsEnabled = !busy && engine && (profile != null || active);
+        ResetBinding.Visibility = Visible(state.Device != null);
+        var entries = profile?.Relays ?? [];
+        Entries.Visibility = Visible(entries.Length > 0);
+        Entries.IsEnabled = !busy && !active;
+        string[] labels = ["Основной вход", .. entries.Select((_, i) => $"Резервный вход {i + 1}")];
+        if (!Entries.Items.Cast<string>().SequenceEqual(labels)) {
+            int index = Math.Clamp(Entries.SelectedIndex, 0, labels.Length - 1);
+            Entries.ItemsSource = labels; Entries.SelectedIndex = index;
+        }
+    }
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy || installingUpdate) return;
+        busy = true;
+        try { Message.Text = ""; await action(); }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { Message.Text = "Действие отменено."; }
+        catch (Exception e) { Message.Text = e is InvalidDataException or IOException or CryptographicException ? e.Message : "Не удалось выполнить действие. Повторите попытку."; }
+        finally { busy = false; Draw(); }
+    }
+
+    private async Task Refresh() => await Run(async () => {
+        var before = health;
+        nextCheck = DateTime.UtcNow.AddSeconds(state.Device is { Envelope: null } ? 5 : 60);
+        if (DateTime.UtcNow >= nextChannel) {
+            nextChannel = DateTime.UtcNow.AddMinutes(5);
+            try { if (await Panel.ChannelUpdate(state.Channel.Revision) is {} channel) Save(state with { Channel = channel }); }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or InvalidDataException) { }
+        }
+        var d = state.Device;
+        try {
+            await Panel.Check(state.Address, d?.Envelope?.Key);
+            if (d != null && d.Origin != state.Address) {
+                if (d.Envelope == null) d = null;
+                else d = d with { Origin = state.Address };
+                Save(state with { Device = d });
+            }
+            health = "up";
+        }
+        catch (CryptographicException) { health = "trust"; return; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException) {
+            health = "down";
+            if (before != "down" && WindowState == WindowState.Minimized) tray.ShowBalloonTip(5000, "VakaVPN", "Кабинет недоступен", Forms.ToolTipIcon.Warning);
+            return;
+        }
+        if (d == null) return;
+        if (d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
+            Save(state with { Device = null }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
+        }
+        var updated = await Panel.Sync(d);
+        if (updated != d) {
+            Save(state with { Device = updated });
+            profile = updated?.Envelope is {} env ? Panel.Verify(updated, env) : null;
+            if (updated == null) {
+                Message.Text = "Кабинет подтвердил отзыв доступа.";
+                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
+            }
+        }
+    });
+
+    private static void Browse(Uri link) => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
+    private void UseSuggested(object s, RoutedEventArgs e) => DeviceName.Text = Environment.MachineName;
+    private async void Pair(object s, RoutedEventArgs e) => await Run(() => {
+        var d = Panel.NewDevice(DeviceName.Text, state.Address);
+        Save(state with { Device = d }); Browse(Panel.Pairing(d)); nextCheck = DateTime.MinValue; return Task.CompletedTask;
+    });
+    private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
+    private async void Retry(object s, RoutedEventArgs e) => await Refresh();
+    private void OpenSettings(object s, RoutedEventArgs e) {
+        Settings.Visibility = Visible(Settings.Visibility != Visibility.Visible); Address.Text = state.Address;
+        if (Settings.Visibility == Visibility.Visible) Address.Focus();
+    }
+    private async void SetAddress(string? custom)
+    {
+        await Run(async () => {
+            var url = custom == null ? state.Channel.Origin : Panel.Origin(custom);
+            await Panel.Check(url, state.Device?.Envelope?.Key);
+            if (state.Device is { Envelope: null } d && url != d.Origin) Save(state with { Device = null });
+            Save(state with { Override = custom == null ? null : url }); Settings.Visibility = Visibility.Collapsed; nextCheck = DateTime.MinValue;
+        });
+        if (nextCheck == DateTime.MinValue) await Refresh();
+    }
+    private void ChangeAddress(object s, RoutedEventArgs e) => SetAddress(Address.Text);
+    private void DefaultAddress(object s, RoutedEventArgs e) => SetAddress(null);
+    private async void ManualUpdate(object s, RoutedEventArgs e) => await CheckUpdates(true);
+    private void AutoChanged(object s, RoutedEventArgs e)
+    {
+        Save(state with { AutoInstall = Auto.IsChecked == true });
+        nextUpdate = DateTime.MinValue;
+    }
+
+    private async Task CheckUpdates(bool manual)
+    {
+        if (checkingUpdate || installingUpdate) return;
+        checkingUpdate = true; nextUpdate = DateTime.UtcNow.AddHours(4);
+        try {
+            if (manual) UpdateNote.Text = "Проверяем GitHub…";
+            VakaVPN.Updates.Cleanup();
+            available = await VakaVPN.Updates.Latest();
+            InstallUpdateButton.Visibility = Visible(available != null);
+            UpdateNote.Text = available == null ? "Установлена последняя версия." : "Обновление готово к загрузке.";
+            if (available != null) {
+                InstallUpdateButton.Content = "Установить VakaVPN " + available.Asset.Version;
+                if (state.AutoInstall && !busy) await ApplyUpdate();
+            }
+        } catch { if (manual) UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
+        finally { checkingUpdate = false; }
+    }
+
+    private async void InstallUpdate(object s, RoutedEventArgs e) => await ApplyUpdate();
+    private async Task ApplyUpdate()
+    {
+        if (available == null || installingUpdate) return;
+        installingUpdate = true; InstallUpdateButton.IsEnabled = false;
+        retryAutoInstall = DateTime.UtcNow.AddHours(4);
+        try {
+            Message.Text = "Скачиваем и проверяем обновление…";
+            await VakaVPN.Updates.Begin(available);
+            Close();
+        } catch (UnauthorizedAccessException) { Message.Text = "Запустите VakaVPN без повышения прав из доступной для записи папки."; }
+        catch { Message.Text = "Установка обновления не завершена. Повторите попытку."; }
+        finally { installingUpdate = false; InstallUpdateButton.IsEnabled = true; }
+    }
+    private async void Reset(object s, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("Удалить сохранённую привязку с этого компьютера?", "VakaVPN", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        await Run(async () => {
+            if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
+            Save(state with { Device = null }); profile = null; nextCheck = DateTime.MinValue;
+        });
+    }
+    private async void Install(object s, RoutedEventArgs e) => await Run(() => Task.Run(Amnezia.Install));
+    private async void Toggle(object s, RoutedEventArgs e) => await Run(async () => {
+        bool up = Amnezia.Status() != null;
+        int index = Math.Max(0, Entries.SelectedIndex);
+        Message.Text = up ? "Отключаем VPN…" : "Подключаем VPN…";
+        await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index));
+        Message.Text = "";
+    });
+}

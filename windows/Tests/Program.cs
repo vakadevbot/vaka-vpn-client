@@ -1,0 +1,45 @@
+using System.Security.Cryptography;
+using System.ServiceProcess;
+using System.Text;
+using System.Text.Json;
+using VakaVPN;
+
+static void Require(bool value, string name) { if (!value) throw new Exception(name); }
+static void Reject(Action action) {
+    try { action(); } catch (Exception e) when (e is CryptographicException or InvalidDataException) { return; }
+    throw new Exception("Invalid input accepted.");
+}
+static string B64(byte[] data) => Convert.ToBase64String(data);
+static string Key() => B64(RandomNumberGenerator.GetBytes(32));
+var d = Panel.NewDevice("Office", "https://panel.example/");
+Require(d.Challenge.Length == 64 && !Panel.Pairing(d).AbsoluteUri.Contains(d.Secret), "Pairing secret");
+string conf = $"[Interface]\nPrivateKey = {Key()}\nAddress = 192.0.2.200/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs = 192.0.2.201/32\nEndpoint = 127.0.0.1:51892";
+using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+var p = new Profile(1,"amneziawg-conf","3.1",d.Challenge,1234,"Ada","Office",conf,["127.0.0.1:51893"]);
+var content = JsonSerializer.SerializeToUtf8Bytes(p,Vault.Json);
+var env = new Envelope(B64(signer.ExportSubjectPublicKeyInfo()),B64(content),B64(signer.SignData(content, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
+Require(Panel.Verify(d,env).Device == "Office","Signed profile");
+Reject(() => Panel.Verify(d with { Secret = new string('0',64) },env));
+Reject(() => Amnezia.Validate(conf.Replace("Address =", "PreUp =")));
+Reject(() => Amnezia.ForEntry(conf,"good.example:443\nBad = value"));
+Require(Amnezia.ForEntry(conf,p.Relays[0]).Contains("Endpoint = 127.0.0.1:51893"), "Reserve endpoint");
+byte[] sealedData = ProtectedData.Protect(content,null,DataProtectionScope.CurrentUser);
+Require(ProtectedData.Unprotect(sealedData,null,DataProtectionScope.CurrentUser).SequenceEqual(content),"DPAPI");
+using var rsa = RSA.Create(3072);
+var meta = new WindowsAsset("VakaVPN-Windows-x64","0.1.3",Updates.AssetName,12,new string('0',64));
+var bytes = JsonSerializer.SerializeToUtf8Bytes(meta,Vault.Json);
+var proof = new UpdateProof(B64(bytes),B64(rsa.SignData(bytes,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1)));
+Require(Updates.Authenticate(proof,rsa)==meta,"Trusted update");
+Reject(() => Updates.Authenticate(proof with { Payload=B64(Encoding.UTF8.GetBytes("{}")) },rsa));
+string sample = Path.GetTempFileName();
+try { File.WriteAllBytes(sample,new byte[12]); Reject(() => Updates.VerifyFile(sample,meta)); }
+finally { File.Delete(sample); }
+if (args.Contains("--driver")) {
+    Require(Amnezia.Status()==null,"Disposable CI needs an unused tunnel name.");
+    try {
+        Amnezia.Apply(conf);
+        Require(Amnezia.Status()==ServiceControllerStatus.Running,"Official Windows tunnel service");
+    } finally { Amnezia.Disconnect(); }
+    Require(Amnezia.Status()==null,"Service stopped");
+}
+Console.WriteLine("Passed: pairing, profile, DPAPI, adapter, signed updates and selected driver checks.");

@@ -1,0 +1,40 @@
+name: Windows client
+on: [pull_request, workflow_dispatch, workflow_call]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build self-contained Windows x64 executable
+        shell: pwsh
+        run: |
+          python scripts/windows-engine.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = python scripts/client-version.py
+          dotnet publish windows/VakaVPN/VakaVPN.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:Version=$version -o "$env:RUNNER_TEMP/portable"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory windows-output
+          Copy-Item "$env:RUNNER_TEMP/portable/VakaVPN.exe" windows-output/VakaVPN-Windows-x64.exe
+          if ((Get-Item windows-output/VakaVPN-Windows-x64.exe).VersionInfo.ProductVersion.Split('+')[0] -ne $version) { throw 'Incorrect file version' }
+      - name: Exercise Windows DPAPI, signed updates and the real tunnel driver
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path windows/VakaVPN/EnginePackage/engine.msi).Path
+          $setup = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -PassThru -Wait
+          if ($setup.ExitCode -notin 0,3010) { throw "Engine install failed: $($setup.ExitCode)" }
+          dotnet run --project windows/Tests/Tests.csproj -c Release -- --driver
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: windows-output/VakaVPN-Windows-x64.exe
+          if-no-files-found: error

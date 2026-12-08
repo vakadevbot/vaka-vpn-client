@@ -1,0 +1,34 @@
+<Window x:Class="VakaVPN.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="VakaVPN" Width="470" Height="580" MinWidth="360" MinHeight="410" WindowStartupLocation="CenterScreen" Background="#121018" FontFamily="Segoe UI" FontSize="15">
+  <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="24" MaxWidth="580">
+    <DockPanel><Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="9" Background="#050509"><TextBlock Text="V" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" FontSize="24"/></Border>
+      <Button DockPanel.Dock="Right" Content="Настройки" Click="OpenSettings" Padding="12,7" Margin="8,0,0,0"/>
+      <TextBlock Text="VakaVPN" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="22" FontWeight="Bold"/></DockPanel>
+    <Border x:Name="Warning" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
+      <TextBlock x:Name="WarningTitle" Style="{StaticResource Heading}"/><TextBlock x:Name="WarningBody" Style="{StaticResource Hint}"/>
+      <Button Content="Проверить ещё раз" Style="{StaticResource Primary}" Click="Retry"/><Button Content="Указать новый адрес" Click="OpenSettings"/>
+    </StackPanel></Border>
+    <Border x:Name="Setup" Style="{StaticResource Card}"><StackPanel><TextBlock Text="Новое устройство" Style="{StaticResource Heading}"/>
+      <TextBlock Text="Название компьютера"/><TextBox x:Name="DeviceName" MaxLength="100" AutomationProperties.Name="Название компьютера"/>
+      <Button x:Name="Suggested" Click="UseSuggested"/><Button Style="{StaticResource Primary}" Content="Продолжить в кабинете" Click="Pair"/>
+    </StackPanel></Border>
+    <Border x:Name="Pending" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel><TextBlock Text="Привязка устройства" Style="{StaticResource Heading}"/>
+      <TextBlock Text="Сверьте код в браузере" Style="{StaticResource Hint}"/><TextBlock x:Name="PairCode" FontSize="28" FontWeight="Bold" Foreground="#C9B7FF"/>
+      <Button Content="Открыть кабинет" Style="{StaticResource Primary}" Click="Reopen"/><Button Content="Начать заново" Click="Reset"/>
+    </StackPanel></Border>
+    <Border x:Name="Connection" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
+      <TextBlock x:Name="Account" Foreground="#C9B7FF"/><TextBlock x:Name="Device" Style="{StaticResource Heading}"/>
+      <TextBlock x:Name="ConnectionStatus" Style="{StaticResource Hint}"/><ComboBox x:Name="Entries" Margin="0,4,0,6" Padding="8" AutomationProperties.Name="Вход VPN"/>
+      <Button x:Name="Connect" Style="{StaticResource Primary}" Click="Toggle"/><Button x:Name="Driver" Content="Установить движок AmneziaWG" Click="Install"/>
+    </StackPanel></Border>
+    <Border x:Name="Settings" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel><TextBlock Text="Адрес кабинета" Style="{StaticResource Heading}"/>
+      <TextBox x:Name="Address" AutomationProperties.Name="HTTPS-адрес кабинета"/><Button Content="Сохранить адрес" Style="{StaticResource Primary}" Click="ChangeAddress"/>
+      <Button Content="Адрес разработчиков" Click="DefaultAddress"/><Button Content="Проверить обновления" Click="ManualUpdate"/>
+      <CheckBox x:Name="Auto" Content="Устанавливать обновления автоматически" Foreground="#E8E3F4" Margin="4,12,0,4" Click="AutoChanged"/>
+      <TextBlock x:Name="UpdateNote" Style="{StaticResource Hint}"/>
+      <Button x:Name="ResetBinding" Content="Сбросить привязку" Click="Reset"/>
+    </StackPanel></Border>
+    <Button x:Name="InstallUpdateButton" Visibility="Collapsed" Style="{StaticResource Primary}" Click="InstallUpdate"/>
+    <TextBlock x:Name="Message" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+  </StackPanel></ScrollViewer>
+</Window>

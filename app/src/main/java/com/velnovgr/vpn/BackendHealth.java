@@ -98,12 +98,12 @@ public final class BackendHealth extends JobService {
     }
 
     private static void channel(Panel panel) {
-        String path =
-                "https://raw.githubusercontent.com/vakadevbot/vpn-panel-android/main/channel.json";
+        String path = Updates.API + "/contents/channel.json?ref=main";
         for (Network n : new Network[] {panel.network(false), panel.network(true)}) {
             HttpURLConnection c = null;
             try {
                 c = Panel.open(n, path);
+                c.setRequestProperty("Accept", "application/vnd.github.raw+json");
                 c.setConnectTimeout(3500);
                 c.setReadTimeout(3500);
                 if (c.getResponseCode() != 200) continue;
@@ -188,7 +188,7 @@ public final class BackendHealth extends JobService {
                             .setContentTitle(c.getString(R.string.cabinet_unavailable))
                             .setContentText(
                                     "Откройте приложение, чтобы проверить связь или указать новый"
-                                        + " адрес.")
+                                            + " адрес.")
                             .setContentIntent(intent)
                             .setAutoCancel(true)
                             .build());
