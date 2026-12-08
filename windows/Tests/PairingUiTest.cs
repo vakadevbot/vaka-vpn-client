@@ -5,12 +5,6 @@ using VakaVPN;
 
 internal static class PairingUiTest
 {
-    // Pump WPF normally without running the client executable's command-line entry point.
-    private sealed class TestApplication : App
-    {
-        protected override void OnStartup(StartupEventArgs e) { }
-    }
-
     internal static void Run()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
@@ -30,9 +24,8 @@ internal static class PairingUiTest
         var original = Vault.Read();
         if (original.Device != null || Amnezia.Status() != null) throw new Exception("Unexpected existing device");
         var device = VakaVPN.Panel.NewDevice("Test PC", original.Address);
-        var app = new TestApplication();
-        app.InitializeComponent();
-        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources = new ResourceDictionary { Source = new Uri("/VakaVPN;component/Theme.xaml", UriKind.Relative) };
         Vault.Save(original with { Device = device, AutoInstall = false });
         try {
             var window = new MainWindow();
