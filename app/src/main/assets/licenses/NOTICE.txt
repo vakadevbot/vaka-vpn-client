@@ -1,0 +1,2 @@
+This app contains the AmneziaWG Android tunnel library by the Amnezia project, derived from WireGuard Android, Copyright © WireGuard LLC and contributors. License texts are included alongside this notice. The pinned engine submodule includes the native AmneziaWG tools, amneziawg-go build recipe, upstream notices and the exact source references for the packaged native binaries.
+https://github.com/amnezia-vpn/amneziawg-android
