@@ -41,4 +41,4 @@ jobs:
           grep -Ff release-certificate.txt certificate.txt
           version=$("$tools/aapt" dump badging vpn-panel-android.apk | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "v$version" --target "$GITHUB_SHA" --title "VPN Panel Android $version" --generate-notes --latest vpn-panel-android.apk
+          gh release create "v$version" --target "$GITHUB_SHA" --title "VakaVPN $version" --generate-notes --latest vpn-panel-android.apk

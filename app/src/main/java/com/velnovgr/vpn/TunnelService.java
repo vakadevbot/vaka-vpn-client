@@ -68,7 +68,7 @@ public final class TunnelService extends Service {
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle("VPN Panel")
+                .setContentTitle(getString(R.string.app_name))
                 .setContentText(message)
                 .setOngoing(true)
                 .setContentIntent(open)

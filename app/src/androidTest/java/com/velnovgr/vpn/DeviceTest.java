@@ -77,7 +77,17 @@ public class DeviceTest {
                 screen.onActivity(
                         a -> {
                             View root = a.getWindow().getDecorView();
-                            assertNotNull(find(root, Button.class, "Проверить ещё раз"));
+                            assertEquals("VakaVPN", a.getString(R.string.app_name));
+                            assertNotNull(root.findViewById(R.id.check_connection));
+                            java.util.ArrayList<View> matches = new java.util.ArrayList<>();
+                            root.findViewsWithText(
+                                    matches,
+                                    a.getString(R.string.cabinet_address_advice),
+                                    View.FIND_VIEWS_WITH_TEXT);
+                            assertEquals(1, matches.size());
+                            matches.clear();
+                            root.findViewsWithText(matches, origin, View.FIND_VIEWS_WITH_TEXT);
+                            assertTrue(matches.isEmpty());
                             assertNotNull(find(root, Button.class, "Указать новый адрес"));
                         });
             }
