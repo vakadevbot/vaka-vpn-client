@@ -1,7 +1,7 @@
 namespace VakaVPN;
 
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
-    string Account, string Device, string Config, string[] Relays);
+    string Account, string Device, string Config, string[] Relays, string[]? Route = null);
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
 internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope)
