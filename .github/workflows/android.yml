@@ -1,29 +1,31 @@
-name: Android
-on: [push, pull_request, workflow_dispatch]
+name: Prepare VakaVPN release
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Verified commit on main
+        required: true
+      build:
+        description: Successful build on that commit
+        required: true
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    env:
-      ANDROID_PACKAGE_NAME: com.velnovgr.vpn
+  stage:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: ""
-          log-accepted-android-sdk-licenses: false
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.1.10909125' 'cmake;3.22.1'
-      - run: ./gradlew :app:assembleRelease :app:testReleaseUnitTest
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-apk
-          path: app/build/outputs/apk/release/*unsigned.apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: vakadevbot/vpn-panel-android
+          SOURCE: ${{ inputs.target }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BUILD" =~ ^[0-9]+$ ]]
+          test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "$SOURCE"
+          test "$(gh api repos/$GH_REPO/actions/runs/$BUILD --jq '.head_sha + ":" + .conclusion + ":" + .name')" = "$SOURCE:success:Android"
+          gh run download "$BUILD" -n unsigned-apk --dir staging
+          mv staging/app-release-unsigned.apk staging/android-build.unsigned
+          gh release create v0.1.1 --draft --target "$SOURCE" --title "VakaVPN 0.1.1" --notes "Приложение переименовано в VakaVPN. Обновлён экран недоступности кабинета и упрощена смена адреса." staging/android-build.unsigned

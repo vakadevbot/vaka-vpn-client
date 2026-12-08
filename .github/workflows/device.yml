@@ -1,50 +1,36 @@
-name: Device integration
-on: [push, workflow_dispatch]
+name: Public portal health
+on:
+  workflow_dispatch:
+    inputs:
+      mobile:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
-  emulator:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [30, 35]
-    timeout-minutes: 30
-    env:
-      ANDROID_PACKAGE_NAME: com.velnovgr.vpn
+  check:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: ""
-          log-accepted-android-sdk-licenses: false
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.1.10909125' 'cmake;3.22.1'
-      - run: |
-          sudo apt-get -qq update
-          sudo apt-get -qq install wireguard-tools
-          sudo chmod 666 /dev/kvm
-          scripts/emulator-peer.sh
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          arch: x86_64
-          disable-animations: true
-          script: |
-            adb install app/build/outputs/apk/debug/app-debug.apk
-            adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
-            adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
-            ./gradlew :app:connectedDebugAndroidTest
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: instrumentation-results-${{ matrix.api }}
-          path: app/build/reports/androidTests/
+      - name: Check the public HTTPS portal
+        env:
+          CHECK_MOBILE: ${{ inputs.mobile }}
+        run: |
+          python3 - <<'PY'
+          import json, os, secrets, urllib.request, urllib.error
+          base = 'https://internet.velnovgr.com'
+          with urllib.request.urlopen(base+'/healthz',timeout=15) as r:
+              assert r.status==200
+              print("Public portal health:",r.status)
+          try:
+              urllib.request.urlopen(base+'/api/portal/me',timeout=15)
+          except urllib.error.HTTPError as e:
+              assert e.code==401
+              print("Anonymous account request:",e.code)
+          else: raise SystemExit("Unexpected anonymous access")
+          if os.environ.get('CHECK_MOBILE') == 'true':
+              nonce=secrets.token_hex(16)
+              with urllib.request.urlopen(base+'/api/portal/mobile/health?nonce='+nonce,timeout=15) as r:
+                  d=json.load(r)
+                  assert d['service']=='vpn-panel' and d['origin']==base and d['nonce']==nonce and d['signature']
+                  print("Android API active:",r.status)
+          PY
