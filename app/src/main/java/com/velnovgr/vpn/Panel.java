@@ -111,6 +111,7 @@ final class Panel {
                 new Uri.Builder()
                         .appendQueryParameter("pair", data.getString("challenge"))
                         .appendQueryParameter("time", String.valueOf(data.getLong("created")))
+                        .appendQueryParameter("platform", "android")
                         .appendQueryParameter("versions", String.join(",", Engines.vpn.versions()))
                         .appendQueryParameter("name", data.getString("name"))
                         .build()

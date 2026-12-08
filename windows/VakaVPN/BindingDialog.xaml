@@ -1,0 +1,20 @@
+<Window x:Class="VakaVPN.BindingDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Привязка VakaVPN" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+    ResizeMode="NoResize" ShowInTaskbar="False" SizeToContent="Height" Width="392" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="15" FocusManager.FocusedElement="{Binding ElementName=CancelAction}">
+  <Border Margin="8" Padding="24" CornerRadius="19" Background="#211E2B" BorderBrush="#52485E" BorderThickness="1">
+    <StackPanel>
+      <Border Width="44" Height="44" CornerRadius="14" Background="#373044" HorizontalAlignment="Left">
+        <Path Data="M 4,10 A 8,8 0 1 1 5,18 M 4,3 L 4,10 L 11,10"
+              Width="22" Height="22" Stretch="Uniform" Stroke="#CEBCFF" StrokeThickness="2" StrokeLineJoin="Round"/>
+      </Border>
+      <TextBlock x:Name="Heading" Margin="0,16,0,6" FontSize="23" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Explanation" Foreground="#C3BBCF" TextWrapping="Wrap" LineHeight="22"/>
+      <Grid Margin="0,17,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="1.25*"/></Grid.ColumnDefinitions>
+        <Button x:Name="CancelAction" Content="Отмена" IsCancel="True"/>
+        <Button Grid.Column="2" x:Name="ConfirmAction" Click="Confirm" Style="{StaticResource Primary}"/>
+      </Grid>
+    </StackPanel>
+  </Border>
+</Window>

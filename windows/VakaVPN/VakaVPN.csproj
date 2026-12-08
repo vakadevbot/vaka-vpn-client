@@ -16,7 +16,7 @@
     <EmbeddedResource Include="../../channel.json" LogicalName="VakaVPN.channel.json" />
     <EmbeddedResource Include="../engine.json" LogicalName="VakaVPN.engine.json" />
     <EmbeddedResource Include="release.cer" LogicalName="VakaVPN.release.cer" />
-    <EmbeddedResource Include="EnginePackage/engine.msi" LogicalName="VakaVPN.engine.msi" />
+    <EmbeddedResource Include="EnginePackage/runtime/amneziawg.exe;EnginePackage/runtime/wintun.dll" LogicalName="VakaVPN.engine.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../AMNEZIA-COPYING.txt" LogicalName="VakaVPN.engine-license.txt" />
     <InternalsVisibleTo Include="VakaVPN.Tests" />
   </ItemGroup>

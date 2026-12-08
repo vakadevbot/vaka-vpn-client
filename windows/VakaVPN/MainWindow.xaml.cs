@@ -12,7 +12,9 @@ public partial class MainWindow : Window
     private Profile? profile;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
-    private bool busy;
+    private readonly SemaphoreSlim operation = new(1, 1);
+    private CancellationTokenSource? polling;
+    private bool busy, resetting;
     private string health = "checking";
     private DateTime nextCheck, nextChannel, nextUpdate, retryAutoInstall;
     private Release? available;
@@ -31,6 +33,7 @@ public partial class MainWindow : Window
         Auto.IsChecked = state.AutoInstall;
         Loaded += async (_, _) => { timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         timer.Tick += async (_, _) => {
+            if (resetting) return;
             if (DateTime.UtcNow >= nextUpdate) await CheckUpdates(false);
             if (state.AutoInstall && available != null && !busy && !installingUpdate && DateTime.UtcNow >= retryAutoInstall)
                 await ApplyUpdate();
@@ -49,13 +52,14 @@ public partial class MainWindow : Window
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
         Setup.Visibility = Visible(!warning && state.Device == null);
         Pending.Visibility = Visible(!warning && state.Device != null && profile == null);
-        if (state.Device != null) PairCode.Text = state.Device.Challenge[..8].ToUpperInvariant();
+        PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
+        PairDevice.Text = state.Device?.Name ?? "";
         var status = Amnezia.Status();
         bool active = status != null;
         Connection.Visibility = Visible(profile != null || active);
         Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
-        bool engine = File.Exists(Amnezia.Engine);
+        bool engine = Amnezia.EngineInstalled;
         ConnectionStatus.Text = status == ServiceControllerStatus.Running ? "Тоннель включён" :
             status != null ? "Служба тоннеля · " + status : profile != null ? $"AmneziaWG {profile.Protocol} · отключено" : "Отключено";
         Driver.Visibility = Visible(!engine);
@@ -72,27 +76,39 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task Run(Func<Task> action)
+    internal async Task Run(Func<Task> action, bool wait = false)
     {
-        if (busy || installingUpdate) return;
+        if (installingUpdate) return;
+        if (wait) await operation.WaitAsync();
+        else if (!operation.Wait(0)) return;
         busy = true;
         try { Message.Text = ""; await action(); }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { Message.Text = "Действие отменено."; }
         catch (Exception e) { Message.Text = e is InvalidDataException or IOException or CryptographicException ? e.Message : "Не удалось выполнить действие. Повторите попытку."; }
-        finally { busy = false; Draw(); }
+        finally { busy = false; operation.Release(); Draw(); }
     }
 
     private async Task Refresh() => await Run(async () => {
+        using var source = new CancellationTokenSource();
+        polling = source;
+        try { await Refresh(source.Token); }
+        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+        finally { polling = null; }
+    });
+
+    private async Task Refresh(CancellationToken token) {
         var before = health;
         nextCheck = DateTime.UtcNow.AddSeconds(state.Device is { Envelope: null } ? 5 : 60);
         if (DateTime.UtcNow >= nextChannel) {
             nextChannel = DateTime.UtcNow.AddMinutes(5);
-            try { if (await Panel.ChannelUpdate(state.Channel.Revision) is {} channel) Save(state with { Channel = channel }); }
+            try { if (await Panel.ChannelUpdate(state.Channel.Revision, token) is {} channel) Save(state with { Channel = channel }); }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or InvalidDataException) { }
         }
+        token.ThrowIfCancellationRequested();
         var d = state.Device;
         try {
-            await Panel.Check(state.Address, d?.Envelope?.Key);
+            await Panel.Check(state.Address, d?.Envelope?.Key, token);
+            token.ThrowIfCancellationRequested();
             if (d != null && d.Origin != state.Address) {
                 if (d.Envelope == null) d = null;
                 else d = d with { Origin = state.Address };
@@ -102,6 +118,7 @@ public partial class MainWindow : Window
         }
         catch (CryptographicException) { health = "trust"; return; }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException) {
+            token.ThrowIfCancellationRequested();
             health = "down";
             if (before != "down" && WindowState == WindowState.Minimized) tray.ShowBalloonTip(5000, "VakaVPN", "Кабинет недоступен", Forms.ToolTipIcon.Warning);
             return;
@@ -110,7 +127,8 @@ public partial class MainWindow : Window
         if (d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
             Save(state with { Device = null }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
         }
-        var updated = await Panel.Sync(d);
+        var updated = await Panel.Sync(d, token);
+        token.ThrowIfCancellationRequested();
         if (updated != d) {
             Save(state with { Device = updated });
             profile = updated?.Envelope is {} env ? Panel.Verify(updated, env) : null;
@@ -119,14 +137,15 @@ public partial class MainWindow : Window
                 if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
             }
         }
-    });
+    }
 
     private static void Browse(Uri link) => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
     private void UseSuggested(object s, RoutedEventArgs e) => DeviceName.Text = Environment.MachineName;
     private async void Pair(object s, RoutedEventArgs e) => await Run(() => {
+        if (state.Device != null) return Task.CompletedTask;
         var d = Panel.NewDevice(DeviceName.Text, state.Address);
         Save(state with { Device = d }); Browse(Panel.Pairing(d)); nextCheck = DateTime.MinValue; return Task.CompletedTask;
-    });
+    }, wait: true);
     private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
     private async void Retry(object s, RoutedEventArgs e) => await Refresh();
     private void OpenSettings(object s, RoutedEventArgs e) {
@@ -173,7 +192,7 @@ public partial class MainWindow : Window
     private async void InstallUpdate(object s, RoutedEventArgs e) => await ApplyUpdate();
     private async Task ApplyUpdate()
     {
-        if (available == null || installingUpdate) return;
+        if (available == null || installingUpdate || resetting) return;
         installingUpdate = true; InstallUpdateButton.IsEnabled = false;
         retryAutoInstall = DateTime.UtcNow.AddHours(4);
         try {
@@ -186,13 +205,35 @@ public partial class MainWindow : Window
     }
     private async void Reset(object s, RoutedEventArgs e)
     {
-        if (MessageBox.Show("Удалить сохранённую привязку с этого компьютера?", "VakaVPN", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        await Run(async () => {
-            if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
-            Save(state with { Device = null }); profile = null; nextCheck = DateTime.MinValue;
-        });
+        if (state.Device is not {} device || resetting || installingUpdate) return;
+        resetting = true;
+        try {
+            if (new BindingDialog(this, device.Name, device.Envelope == null).ShowDialog() != true) return;
+            polling?.Cancel();
+            Message.Text = "Сбрасываем привязку…";
+            await Run(async () => {
+                if (state.Device?.Challenge != device.Challenge) return;
+                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--disconnect"));
+                Save(state with { Device = null });
+                profile = null;
+                DeviceName.Text = device.Name;
+                Settings.Visibility = Visibility.Collapsed;
+                health = "checking";
+                nextCheck = DateTime.MinValue;
+                Message.Text = "Привязка сброшена. Подтвердите имя устройства для нового кода.";
+            }, wait: true);
+            if (Setup.IsVisible) DeviceName.Focus();
+        } finally { resetting = false; }
     }
-    private async void Install(object s, RoutedEventArgs e) => await Run(() => Task.Run(Amnezia.Install));
+    private async void Install(object s, RoutedEventArgs e) => await Run(async () => {
+        Driver.IsEnabled = false;
+        Driver.Content = "Устанавливаем движок…";
+        try {
+            await Task.Run(() => Amnezia.Request("--install-engine"));
+            Message.Text = "Движок готов. Теперь можно подключить VPN.";
+        }
+        finally { Driver.IsEnabled = true; Driver.Content = "Установить движок AmneziaWG"; }
+    }, wait: true);
     private async void Toggle(object s, RoutedEventArgs e) => await Run(async () => {
         bool up = Amnezia.Status() != null;
         int index = Math.Max(0, Entries.SelectedIndex);

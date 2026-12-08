@@ -11,14 +11,16 @@ internal static class Amnezia
     private sealed record Package(string[] Versions, string Msi, string Sha256);
     private static readonly Package Bundle = ReadBundle();
     internal static string[] Versions => Bundle.Versions;
-    internal static string Msi => Bundle.Msi;
     private static Package ReadBundle()
     {
         using var file = typeof(Amnezia).Assembly.GetManifestResourceStream("VakaVPN.engine.json")!;
         return JsonSerializer.Deserialize<Package>(file, Vault.Json)!;
     }
     internal static readonly string ProgramFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-    internal static readonly string Engine = Path.Combine(ProgramFiles, "AmneziaWG", "amneziawg.exe");
+    private static readonly string EngineFolder = Path.Combine(ProgramFiles, "VakaVPN-Engine-" + Bundle.Sha256[..16]);
+    private static readonly string Engine = Path.Combine(EngineFolder, "amneziawg.exe");
+    private static readonly string[] EngineFiles = ["amneziawg.exe", "wintun.dll"];
+    internal static bool EngineInstalled => EngineFiles.All(name => File.Exists(Path.Combine(EngineFolder, name)));
     internal static string Name => "VakaVPN-" + Convert.ToHexString(SHA256.HashData(
         Encoding.ASCII.GetBytes(WindowsIdentity.GetCurrent().User!.Value)))[..12];
     private static string ServiceName => "AmneziaWGTunnel$" + Name;
@@ -89,21 +91,42 @@ internal static class Amnezia
         return p.ExitCode;
     }
 
-    internal static void Install()
-    {
-        var dir = Directory.CreateTempSubdirectory("VakaVPN-MSI-");
-        string path = Path.Combine(dir.FullName, Msi);
-        try {
-            using (var vendor = typeof(Amnezia).Assembly.GetManifestResourceStream("VakaVPN.engine.msi")!)
-            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) vendor.CopyTo(file);
-            using var msi = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (!Convert.ToHexString(SHA256.HashData(msi)).Equals(Bundle.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Контрольная сумма установщика движка не совпала.");
-            int code = Run(Path.Combine(Environment.SystemDirectory,"msiexec.exe"), true, "/i", path);
-            if (code != 0 && code != 3010) throw new IOException("Установка движка не завершена.");
-        }
-        finally { if (File.Exists(path)) File.Delete(path); dir.Delete(); }
+    private static Stream EmbeddedEngine(string name) =>
+        typeof(Amnezia).Assembly.GetManifestResourceStream("VakaVPN.engine." + name)
+            ?? throw new InvalidDataException("В сборке отсутствует файл движка.");
 
+    private static void VerifyEngine()
+    {
+        if ((File.GetAttributes(EngineFolder) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Недопустимый каталог движка VakaVPN.");
+        foreach (var name in EngineFiles) {
+            var path = Path.Combine(EngineFolder, name);
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Недопустимый файл движка VakaVPN.");
+            using var installed = File.OpenRead(path);
+            using var embedded = EmbeddedEngine(name);
+            if (!SHA256.HashData(installed).SequenceEqual(SHA256.HashData(embedded)))
+                throw new InvalidDataException("Проверка файлов движка VakaVPN не прошла.");
+        }
+    }
+
+    internal static void InstallBundledEngine()
+    {
+        if (!Directory.Exists(EngineFolder)) {
+            var stage = new DirectoryInfo(Path.Combine(ProgramFiles, "VakaVPN-Stage-" + Guid.NewGuid().ToString("N")));
+            stage.Create();
+            try {
+                foreach (var name in EngineFiles) {
+                    using var input = EmbeddedEngine(name);
+                    using var output = new FileStream(Path.Combine(stage.FullName, name), FileMode.CreateNew);
+                    input.CopyTo(output);
+                }
+                try { Directory.Move(stage.FullName, EngineFolder); }
+                catch (IOException) when (Directory.Exists(EngineFolder)) { /* Another install finished first. */ }
+            }
+            finally { if (Directory.Exists(stage.FullName)) Directory.Delete(stage.FullName, true); }
+        }
+        VerifyEngine();
     }
 
     internal static void Request(string action, int index = 0)
@@ -117,6 +140,7 @@ internal static class Amnezia
         if (args.Length != 3 || args[2] != WindowsIdentity.GetCurrent().User!.Value ||
             !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("Подтвердите действие под той же учётной записью Windows.");
+        if (args[0] == "--install-engine") { InstallBundledEngine(); return; }
         if (args[0] == "--disconnect") { Disconnect(); return; }
         if (args[0] != "--connect" || !int.TryParse(args[1], out int index) || index < 0)
             throw new InvalidDataException();
@@ -143,6 +167,7 @@ internal static class Amnezia
     private static void StopService()
     {
         if (Status() == null) return;
+        InstallBundledEngine(); // Also handles tunnels created by an earlier release of VakaVPN.
         if (Run(Engine, false, "/uninstalltunnelservice", Name) != 0) throw new IOException("Не удалось отключить тоннель.");
         for (int i = 0; i < 50 && Status() != null; i++) Thread.Sleep(100);
         if (Status() != null) throw new IOException("Служба ещё завершает работу.");
@@ -164,7 +189,7 @@ internal static class Amnezia
     internal static void Apply(string config)
     {
         Validate(config);
-        if (!File.Exists(Engine)) throw new FileNotFoundException("Установите движок AmneziaWG.");
+        VerifyEngine();
         string path = Storage(), draft = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
         var previous = File.Exists(path) ? File.ReadAllBytes(path) : null;
         bool running = Status() == ServiceControllerStatus.Running;
