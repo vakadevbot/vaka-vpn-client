@@ -37,7 +37,7 @@ public final class MainActivity extends Activity {
     private boolean resumed, checking, checkingHealth;
     private String displayedHealth = "";
     private long nextHealth;
-    private TextView healthNote;
+    private Button retryConnection;
     private String update, draftName = "";
     private long nextPoll;
 
@@ -118,7 +118,7 @@ public final class MainActivity extends Activity {
     private void draw() {
         if (name != null) draftName = name.getText().toString();
         displayedHealth = BackendHealth.status(this);
-        healthNote = null;
+        retryConnection = null;
         status = null;
         connect = null;
         name = null;
@@ -149,14 +149,15 @@ public final class MainActivity extends Activity {
         v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         v.setBackground(shape(Color.BLACK, 12));
         header.addView(v, dp(42), dp(42));
-        TextView title = label(header, "   Личный кабинет", 20, Color.WHITE, true);
+        TextView title = label(header, getString(R.string.app_name), 20, Color.WHITE, true);
+        title.setPadding(dp(12), 0, 0, 0);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button settings = new Button(this);
         settings.setText("⚙");
         settings.setTextSize(22);
         settings.setContentDescription("Настройки");
         settings.setBackground(shape(CARD, 14));
-        settings.setOnClickListener(w -> settings());
+        settings.setOnClickListener(w -> settings(false));
         header.addView(settings, dp(52), dp(48));
         card = column(22);
         card.setBackground(shape(CARD, 22));
@@ -274,40 +275,52 @@ public final class MainActivity extends Activity {
     private void outage(JSONObject data) {
         boolean offline = displayedHealth.equals("offline"),
                 rebind = displayedHealth.equals("rebind");
-        TextView mark = label(card, "!", 30, 0xffffcc83, true);
-        mark.setGravity(Gravity.CENTER);
-        mark.setPadding(0, 0, 0, 0);
-        mark.setBackground(shape(0xff3b2b26, 18));
-        mark.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(54)));
-        label(
-                card,
-                offline
-                        ? "Нет подключения к сети"
-                        : rebind ? "Подтвердите новый кабинет" : "Кабинет временно недоступен",
-                28,
-                Color.WHITE,
-                true);
-        label(card, panel.vault.origin(), 15, ACCENT, true);
-        String explanation =
-                offline
-                        ? "Подключитесь к Wi-Fi или мобильной сети. Мы повторим проверку."
-                        : rebind
-                                ? "По этому адресу отвечает другая панель. Для неё понадобится"
-                                      + " отдельный вход."
-                                : "Не удалось связаться с сервером панели. Новый адрес можно"
-                                      + " указать, если его прислал администратор.";
-        label(card, explanation, 17, Color.WHITE, false);
-        if (!offline)
-            label(
-                    card,
-                    "Не знаете новый адрес? Оставьте текущий. Приложение проверит обновление от"
-                        + " разработчиков.",
-                    16,
-                    MUTED,
-                    false);
-        healthNote = label(card, "", 14, MUTED, false);
-        button(card, "Проверить ещё раз", true, () -> checkHealth(true));
-        button(card, "Указать новый адрес", false, this::settings);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(heading);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.connection_off);
+        mark.setBackground(shape(0xff30283f, 16));
+        mark.setPadding(dp(9), dp(9), dp(9), dp(9));
+        mark.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        heading.addView(mark, dp(44), dp(44));
+        TextView title =
+                label(
+                        heading,
+                        offline
+                                ? "Нет сети"
+                                : rebind
+                                        ? "Подтвердите кабинет"
+                                        : getString(R.string.cabinet_unavailable),
+                        24,
+                        Color.WHITE,
+                        true);
+        title.setPadding(dp(12), 0, 0, 0);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        TextView advice =
+                label(
+                        card,
+                        offline
+                                ? "Подключитесь к Wi-Fi или мобильной сети."
+                                : rebind
+                                        ? "У нового кабинета другой ключ. Подтвердите вход, если"
+                                              + " узнали адрес у администратора."
+                                        : getString(R.string.cabinet_address_advice),
+                        16,
+                        MUTED,
+                        false);
+        advice.setPadding(0, dp(16), 0, dp(8));
+        advice.setLineSpacing(dp(2), 1f);
+        retryConnection =
+                button(card, getString(R.string.check_again), true, () -> checkHealth(true));
+        retryConnection.setId(R.id.check_connection);
+        showCheckState();
+        Button address =
+                button(card, getString(R.string.change_address), false, () -> settings(true));
+        address.setTextColor(ACCENT);
+        android.util.TypedValue selectable = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
+        address.setBackgroundResource(selectable.resourceId);
         if (rebind)
             button(
                     card,
@@ -317,7 +330,7 @@ public final class MainActivity extends Activity {
                             new AlertDialog.Builder(this)
                                     .setMessage(
                                             "Удалить сохранённый профиль с телефона и пройти"
-                                                + " привязку?")
+                                                    + " привязку?")
                                     .setNegativeButton("Отмена", null)
                                     .setPositiveButton(
                                             "Продолжить",
@@ -334,10 +347,17 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void showCheckState() {
+        if (retryConnection == null) return;
+        retryConnection.setText(
+                checkingHealth ? R.string.checking_connection : R.string.check_again);
+        retryConnection.setEnabled(!checkingHealth);
+    }
+
     private void checkHealth(boolean force) {
         if (checkingHealth) return;
         checkingHealth = true;
-        if (healthNote != null) healthNote.setText("Проверяем связь…");
+        showCheckState();
         BackendHealth.worker.execute(
                 () -> {
                     BackendHealth.check(this, force);
@@ -346,12 +366,7 @@ public final class MainActivity extends Activity {
                                 checkingHealth = false;
                                 if (isDestroyed()) return;
                                 if (!BackendHealth.status(this).equals(displayedHealth)) draw();
-                                else if (healthNote != null)
-                                    healthNote.setText(
-                                            "Последняя проверка · "
-                                                    + java.text.DateFormat.getTimeInstance(
-                                                                    java.text.DateFormat.SHORT)
-                                                            .format(new java.util.Date()));
+                                else showCheckState();
                             });
                 });
     }
@@ -389,39 +404,40 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void settings() {
+    private void settings(boolean addressOnly) {
         LinearLayout box = column(16);
-        label(box, "Адрес кабинета панели", 16, Color.WHITE, true);
+        label(box, "HTTPS-адрес кабинета", 16, Color.WHITE, true);
         EditText url = field(box, "https://", panel.vault.origin());
-        label(box, "При смене адреса понадобится привязать устройство заново.", 14, MUTED, false);
         button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));
-        button(
-                box,
-                "Проверить обновления",
-                false,
-                () -> {
-                    checkHealth(true);
-                    checkUpdates(true);
-                });
-        button(
-                box,
-                "Сбросить привязку",
-                false,
-                () ->
-                        new AlertDialog.Builder(this)
-                                .setMessage("Удалить сохранённый доступ с этого телефона?")
-                                .setNegativeButton("Отмена", null)
-                                .setPositiveButton(
-                                        "Удалить",
-                                        (d, w) -> {
-                                            stopService(new Intent(this, TunnelService.class));
-                                            panel.vault.clear();
-                                            draw();
-                                        })
-                                .show());
+        if (!addressOnly) {
+            button(
+                    box,
+                    "Проверить обновления",
+                    false,
+                    () -> {
+                        checkHealth(true);
+                        checkUpdates(true);
+                    });
+            button(
+                    box,
+                    "Сбросить привязку",
+                    false,
+                    () ->
+                            new AlertDialog.Builder(this)
+                                    .setMessage("Удалить сохранённый доступ с этого телефона?")
+                                    .setNegativeButton("Отмена", null)
+                                    .setPositiveButton(
+                                            "Удалить",
+                                            (d, w) -> {
+                                                stopService(new Intent(this, TunnelService.class));
+                                                panel.vault.clear();
+                                                draw();
+                                            })
+                                    .show());
+        }
         AlertDialog dialog =
                 new AlertDialog.Builder(this)
-                        .setTitle("Настройки")
+                        .setTitle(addressOnly ? "Новый адрес" : "Настройки")
                         .setView(box)
                         .setNegativeButton("Закрыть", null)
                         .setPositiveButton("Сохранить", null)
@@ -460,7 +476,7 @@ public final class MainActivity extends Activity {
                                                             if (!isDestroyed()) {
                                                                 url.setError(
                                                                         "Панель по этому адресу не"
-                                                                            + " ответила");
+                                                                                + " ответила");
                                                                 dialog.getButton(
                                                                                 AlertDialog
                                                                                         .BUTTON_POSITIVE)

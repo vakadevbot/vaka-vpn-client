@@ -185,7 +185,7 @@ public final class BackendHealth extends JobService {
                     NOTICE,
                     new Notification.Builder(c, CHANNEL)
                             .setSmallIcon(android.R.drawable.stat_notify_error)
-                            .setContentTitle("Кабинет VPN временно недоступен")
+                            .setContentTitle(c.getString(R.string.cabinet_unavailable))
                             .setContentText(
                                     "Откройте приложение, чтобы проверить связь или указать новый"
                                         + " адрес.")

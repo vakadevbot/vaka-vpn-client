@@ -24,7 +24,7 @@ public final class AmneziaEngine implements VpnEngine, Tunnel {
 
     @Override
     public String getName() {
-        return "VPN-Panel";
+        return "VakaVPN";
     }
 
     @Override
