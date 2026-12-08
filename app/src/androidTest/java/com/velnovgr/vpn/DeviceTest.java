@@ -38,6 +38,7 @@ public class DeviceTest {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);
         panel.vault.clear();
+        ctx.getSharedPreferences("health",Context.MODE_PRIVATE).edit().clear().commit();
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
             screen.onActivity(a -> {
                 View root = a.getWindow().getDecorView();
@@ -53,6 +54,51 @@ public class DeviceTest {
         }
     }
 
+    @Test public void unreachableBackendOffersRecoveryAndKeepsTheManualAddress() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Panel panel = Panel.get(ctx);
+        String origin = "https://127.0.0.1:1";
+        panel.vault.clear();
+        panel.vault.setOrigin(origin);
+        try {
+            BackendHealth.check(ctx,true);
+            assertEquals("down", BackendHealth.status(ctx));
+            try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+                screen.onActivity(a -> {
+                    View root = a.getWindow().getDecorView();
+                    assertNotNull(find(root,Button.class,"Проверить ещё раз"));
+                    assertNotNull(find(root,Button.class,"Указать новый адрес"));
+                });
+            }
+            assertEquals(origin,panel.vault.origin());
+        } finally {
+            panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
+            ctx.getSharedPreferences("health",Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
+    @Test public void newOriginMustProveItHasThePinnedSigningKey() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Panel panel = Panel.get(ctx);
+        String next = "https://moved.example", nonce = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        java.security.KeyPairGenerator gen = java.security.KeyPairGenerator.getInstance("EC");
+        gen.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        java.security.KeyPair original = gen.generateKeyPair(), other = gen.generateKeyPair();
+        panel.pair("Migration");
+        panel.vault.save(panel.state().put("key",android.util.Base64.encodeToString(original.getPublic().getEncoded(),2)));
+        JSONObject proof = new JSONObject().put("origin",next).put("nonce",nonce);
+        try {
+            for (java.security.KeyPair candidate : new java.security.KeyPair[]{other,original}) {
+                java.security.Signature signer = java.security.Signature.getInstance("SHA256withECDSA");
+                signer.initSign(candidate.getPrivate());
+                signer.update(("vpn-panel-health/v1\n"+next+"\n"+nonce).getBytes(StandardCharsets.UTF_8));
+                proof.put("signature",android.util.Base64.encodeToString(signer.sign(),2));
+                assertEquals(candidate == original,panel.adopt(next,proof));
+                assertEquals(candidate == original,next.equals(panel.state().getString("origin")));
+            }
+        } finally { panel.vault.clear(); }
+    }
+
     @Test public void cachedBackupCarriesTrafficAfterPrimaryFails() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Context fixture = InstrumentationRegistry.getInstrumentation().getContext();
@@ -60,7 +106,7 @@ public class DeviceTest {
         Panel panel = Panel.get(ctx);
         panel.vault.setOrigin("https://127.0.0.1:1");
         panel.pair("Emulator");
-        JSONObject profile = new JSONObject().put("config",config).put("device","Emulator")
+        JSONObject profile = new JSONObject().put("format","amneziawg-conf").put("protocol","1").put("config",config).put("device","Emulator")
                 .put("account","Test").put("relays",new JSONArray().put("10.0.2.2:51820"));
         panel.vault.save(panel.state().put("profile",profile));
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {

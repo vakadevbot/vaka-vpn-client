@@ -7,11 +7,11 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.util.Base64;
 
-import org.amnezia.awg.config.Config;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,12 +62,23 @@ final class Panel {
     }
 
     synchronized JSONObject state() throws Exception {
-        JSONObject data = vault.read();
-        if (data.has("origin") && !vault.origin().equals(data.getString("origin"))) {
-            vault.clear();
-            return new JSONObject();
-        }
-        return data;
+        return vault.read();
+    }
+
+    synchronized boolean adopt(String target, JSONObject proof) throws Exception {
+        if (!target.equals(proof.getString("origin")) || !proof.getString("nonce").matches("[a-f0-9]{32}"))
+            throw new SecurityException("Ответ относится к другому адресу");
+        JSONObject data = state();
+        if (!data.has("origin") || target.equals(data.getString("origin"))) return true;
+        if (!data.has("key")) return false;
+        Signature sig = Signature.getInstance("SHA256withECDSA");
+        sig.initVerify(KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(
+                Base64.decode(data.getString("key"), Base64.DEFAULT))));
+        String message = "vpn-panel-health/v1\n" + target + "\n" + proof.getString("nonce");
+        sig.update(message.getBytes(StandardCharsets.UTF_8));
+        if (!sig.verify(Base64.decode(proof.getString("signature"),Base64.DEFAULT))) return false;
+        vault.save(data.put("origin", target));
+        return true;
     }
 
     synchronized Uri pair(String name) throws Exception {
@@ -86,6 +97,7 @@ final class Panel {
     static Uri pairUri(JSONObject data) throws Exception {
         String fragment = new Uri.Builder().appendQueryParameter("pair", data.getString("challenge"))
                 .appendQueryParameter("time", String.valueOf(data.getLong("created")))
+                .appendQueryParameter("versions",String.join(",",Engines.vpn.versions()))
                 .appendQueryParameter("name", data.getString("name")).build().getEncodedQuery();
         return Uri.parse(data.getString("origin") + "/#" + fragment);
     }
@@ -127,6 +139,7 @@ final class Panel {
 
     JSONObject refresh() throws Exception {
         JSONObject data = state();
+        if (!vault.origin().equals(data.getString("origin"))) throw new IOException("Ожидаем подтверждения адреса");
         String address = data.getString("origin") + "/api/portal/mobile/profile";
         List<Network> paths = new ArrayList<>();
         Network underlying = network(false), vpn = network(true);
@@ -161,7 +174,8 @@ final class Panel {
         JSONObject data = state();
         String challenge = data.getString("challenge");
         String key = envelope.getString("key");
-        if (!challenge.equals(requested.getString("challenge")) || !data.optString("key", key).equals(key))
+        if (!vault.origin().equals(data.getString("origin")) || !data.getString("origin").equals(requested.getString("origin"))
+                || !challenge.equals(requested.getString("challenge")) || !data.optString("key", key).equals(key))
             throw new SecurityException("Изменилась привязка устройства");
         byte[] payload = Base64.decode(envelope.getString("payload"), Base64.DEFAULT);
         Signature sig = Signature.getInstance("SHA256withECDSA");
@@ -172,24 +186,18 @@ final class Panel {
         JSONObject old = data.optJSONObject("profile");
         if (profile.getInt("version") != 1 || !challenge.equals(profile.getString("challenge"))
                 || (old != null && profile.getLong("issued") < old.getLong("issued"))) throw new SecurityException("Профиль устарел");
-        for (String config : configs(profile)) parse(config);
+        configs(profile);
         vault.save(data.put("profile", profile).put("key", key));
         return profile;
     }
 
     static List<String> configs(JSONObject profile) throws Exception {
-        List<String> result = new ArrayList<>();
-        String primary = profile.getString("config");
-        result.add(primary);
+        if (!Engines.vpn.format().equals(profile.getString("format"))
+                || !Engines.vpn.versions().contains(profile.getString("protocol")))
+            throw new IOException("Для этого протокола требуется обновление приложения");
         JSONArray relays = profile.getJSONArray("relays");
-        for (int i = 0; i < relays.length(); i++) {
-            String backup = primary.replaceFirst("(?m)^Endpoint = [^\\r\\n]+", java.util.regex.Matcher.quoteReplacement("Endpoint = " + relays.getString(i)));
-            if (!result.contains(backup)) result.add(backup);
-        }
-        return result;
-    }
-
-    static Config parse(String text) throws Exception {
-        return Config.parse(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        List<String> addresses = new ArrayList<>();
+        for (int i = 0; i < relays.length(); i++) addresses.add(relays.getString(i));
+        return Engines.vpn.candidates(profile.getString("config"),addresses);
     }
 }

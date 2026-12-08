@@ -10,8 +10,7 @@ import android.net.Network;
 import android.os.IBinder;
 import android.os.SystemClock;
 
-import org.amnezia.awg.backend.GoBackend;
-import org.amnezia.awg.backend.Tunnel;
+import com.velnovgr.vpn.api.VpnEngine;
 import org.json.JSONObject;
 
 import java.net.HttpURLConnection;
@@ -20,28 +19,26 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-public final class TunnelService extends Service implements Tunnel {
+public final class TunnelService extends Service {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
     static volatile String status = "Отключено";
     private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private java.util.concurrent.ScheduledFuture<?> task;
     private Panel panel;
-    private GoBackend engine;
+    private VpnEngine engine;
     private String applied = "";
     private int index, failures;
-    private long refreshed;
+    private long refreshed, lastHealthCheck;
     private volatile boolean stopping;
     private static final String[] CHECKS = {"https://connectivitycheck.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204"};
 
-    public String getName() { return "VPN-Panel"; }
-    public void onStateChange(State state) { }
     public IBinder onBind(Intent intent) { return null; }
 
     @Override public void onCreate() {
         super.onCreate();
         panel = Panel.get(this);
-        engine = new GoBackend(getApplicationContext());
+        engine = Engines.vpn.create(this);
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "VPN-соединение", NotificationManager.IMPORTANCE_LOW));
     }
@@ -78,7 +75,7 @@ public final class TunnelService extends Service implements Tunnel {
 
     private boolean hasInternet() {
         Network vpn = panel.network(true);
-        if (vpn == null || engine.getState(this) != State.UP) return false;
+        if (vpn == null || !engine.active()) return false;
         for (String probe : CHECKS) {
             HttpURLConnection c = null;
             try {
@@ -93,12 +90,16 @@ public final class TunnelService extends Service implements Tunnel {
     private void check() {
         try {
             if (stopping) return;
-            if (!applied.isEmpty() && engine.getState(this) == State.DOWN) {
+            if (!applied.isEmpty() && !engine.active()) {
                 stopSelf();
                 return;
             }
             JSONObject profile = panel.state().optJSONObject("profile");
             long now = SystemClock.elapsedRealtime();
+            if (now - lastHealthCheck >= 60_000 || lastHealthCheck == 0) {
+                lastHealthCheck = now;
+                BackendHealth.worker.execute(() -> BackendHealth.check(getApplicationContext(),false));
+            }
             if (profile == null || (!applied.isEmpty() && (refreshed == 0 || now - refreshed >= 120_000))) {
                 refreshed = now;
                 try { profile = panel.refresh(); }
@@ -111,7 +112,7 @@ public final class TunnelService extends Service implements Tunnel {
             if (retained >= 0) index = retained;
             else if (index >= configs.size()) index = 0;
             if (!configs.get(index).equals(applied)) {
-                engine.setState(this, State.UP, Panel.parse(configs.get(index)));
+                engine.connect(configs.get(index));
                 applied = configs.get(index);
                 failures = 0;
                 show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");
@@ -141,7 +142,7 @@ public final class TunnelService extends Service implements Tunnel {
         running = false;
         status = "Отключено";
         worker.execute(() -> {
-            try { engine.setState(this, State.DOWN, null); } catch (Exception ignored) {}
+            try { engine.disconnect(); } catch (Exception ignored) {}
         });
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

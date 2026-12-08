@@ -1,0 +1,44 @@
+name: Опубликовать подписанный APK
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Проверить обе сборки для публикуемого коммита
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for workflow in android.yml device.yml; do
+            RUN=$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+            test -n "$RUN" || { echo "Для $workflow отсутствует успешная проверка текущего коммита"; exit 1; }
+            if [ "$workflow" = android.yml ]; then gh run download "$RUN" -n unsigned-apk -D unsigned; fi
+          done
+      - name: Подписать и опубликовать
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test -x "$tools/apksigner"
+          test -n "$KEYSTORE" && test -n "$SIGNING_PASSWORD"
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE" | base64 -d > "$keyfile"
+          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias panel --ks-pass env:SIGNING_PASSWORD --out vpn-panel-android.apk unsigned/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs vpn-panel-android.apk | tee certificate.txt
+          grep -Ff release-certificate.txt certificate.txt
+          version=$("$tools/aapt" dump badging vpn-panel-android.apk | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "v$version" --target "$GITHUB_SHA" --title "VPN Panel Android $version" --generate-notes --latest vpn-panel-android.apk

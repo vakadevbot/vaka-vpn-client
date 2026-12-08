@@ -1,0 +1,43 @@
+name: Обновить движок AmneziaWG
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Тег официального amnezia-vpn/amneziawg-android
+        required: true
+      versions:
+        description: Поддерживаемые версии протокола через запятую (пусто — сохранить список)
+        required: false
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - env:
+          TAG: ${{ inputs.upstream_tag }}
+          VERSIONS: ${{ inputs.versions }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v?[0-9][a-zA-Z0-9._-]{0,80}$ ]]
+          git -C engine fetch --no-tags origin "refs/tags/$TAG"
+          git -C engine checkout --detach FETCH_HEAD
+          python3 scripts/engine-versions.py
+          git add engine amnezia-adapter/capabilities.json
+          if git diff --cached --quiet; then exit 0; fi
+          BRANCH="engine-update-$GITHUB_RUN_ID"
+          git switch -c "$BRANCH"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update upstream AmneziaWG to $TAG"
+          git push -u origin "$BRANCH"
+          gh workflow run android.yml --ref "$BRANCH"
+          gh workflow run device.yml --ref "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "AmneziaWG $TAG" --body 'Обновление закреплённого upstream-движка. Перед слиянием проверьте сборку и Device integration для этого коммита.'

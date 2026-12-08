@@ -1,0 +1,32 @@
+name: Сменить адрес панели
+on:
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: Новый HTTPS-адрес публичного кабинета
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency: android-backend-channel
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Проверить адрес, обновить канал и выпустить конфигурацию
+        env:
+          NEW_ORIGIN: ${{ inputs.origin }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/publish-origin.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add channel.json
+          git commit -m 'Update the Android backend address'
+          git push origin HEAD:main
+          REV=$(jq -r '.revision' channel.json)
+          gh release create "backend-$REV" channel.json --target "$(git rev-parse HEAD)" --latest=false --title "Адрес кабинета · $REV" --notes "Обновление адреса по умолчанию для установленных приложений."

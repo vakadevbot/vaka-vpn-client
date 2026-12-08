@@ -57,12 +57,20 @@ final class Vault {
             throw new java.io.IOException("Не удалось сохранить доступ устройства");
     }
 
-    String origin() {
-        return preferences.getString("server", BuildConfig.PANEL_ORIGIN);
+    String recommended() {
+        return preferences.getLong("channelRevision", 0) > BuildConfig.PANEL_REVISION
+                ? preferences.getString("channelOrigin", BuildConfig.PANEL_ORIGIN) : BuildConfig.PANEL_ORIGIN;
+    }
+
+    String origin() { return preferences.getString("server", recommended()); }
+
+    void updateChannel(String origin, long revision) {
+        if (revision > Math.max(BuildConfig.PANEL_REVISION, preferences.getLong("channelRevision",0)))
+            preferences.edit().putString("channelOrigin", origin).putLong("channelRevision",revision).commit();
     }
 
     void setOrigin(String value) {
-        preferences.edit().putString("server", value.equals(BuildConfig.PANEL_ORIGIN) ? null : value).apply();
+        preferences.edit().putString("server", value.equals(recommended()) ? null : value).commit();
     }
 
     synchronized void clear() {

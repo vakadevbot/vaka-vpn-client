@@ -32,7 +32,10 @@ public final class MainActivity extends Activity {
     private TextView status, code;
     private Button connect;
     private EditText name;
-    private boolean resumed, checking;
+    private boolean resumed, checking, checkingHealth;
+    private String displayedHealth = "";
+    private long nextHealth;
+    private TextView healthNote;
     private String update;
     private long nextPoll;
 
@@ -41,8 +44,13 @@ public final class MainActivity extends Activity {
         panel = Panel.get(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        BackendHealth.schedule(this);
         draw();
         checkUpdates(false);
+        if (Build.VERSION.SDK_INT >= 33 && !getPreferences(MODE_PRIVATE).getBoolean("askedAlerts",false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("askedAlerts",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},12);
+        }
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -84,6 +92,9 @@ public final class MainActivity extends Activity {
     }
 
     private void draw() {
+        String draftName = name == null ? "" : name.getText().toString();
+        displayedHealth = BackendHealth.status(this);
+        healthNote = null;
         status = null; connect = null; name = null; code = null;
         ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
         root = column(22); scroll.addView(root); setContentView(scroll);
@@ -109,7 +120,9 @@ public final class MainActivity extends Activity {
         try {
             JSONObject data = panel.state();
             JSONObject profile = data.optJSONObject("profile");
-            if (profile != null) {
+            if (displayedHealth.equals("down") || displayedHealth.equals("offline") || displayedHealth.equals("rebind")) {
+                outage(data);
+            } else if (profile != null) {
                 label(card, profile.getString("account"), 15, ACCENT, true);
                 label(card, profile.getString("device"), 30, Color.WHITE, true);
                 label(card, "AmneziaWG", 15, MUTED, false);
@@ -133,7 +146,7 @@ public final class MainActivity extends Activity {
                 label(card, "Новое устройство", 28, Color.WHITE, true);
                 label(card, "Под этим именем телефон появится в кабинете.", 16, MUTED, false);
                 label(card, "Название устройства", 15, Color.WHITE, true);
-                name = field(card, "Например, мой телефон", "");
+                name = field(card, "Например, мой телефон", draftName);
                 name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
                 String system = Settings.Global.getString(getContentResolver(), "device_name");
                 String suggested = system == null || system.trim().isEmpty() ? Build.MODEL : system.trim();
@@ -152,6 +165,48 @@ public final class MainActivity extends Activity {
             button(card, "Привязать заново", true, () -> { panel.vault.clear(); draw(); });
         }
         if (update != null) button(root, "Установить обновление " + update, false, this::installUpdate);
+    }
+
+    private void outage(JSONObject data) {
+        boolean offline = displayedHealth.equals("offline"), rebind = displayedHealth.equals("rebind");
+        TextView mark = label(card, "!", 30, 0xffffcc83, true);
+        mark.setGravity(Gravity.CENTER); mark.setPadding(0,0,0,0);
+        mark.setBackground(shape(0xff3b2b26, 18)); mark.setLayoutParams(new LinearLayout.LayoutParams(dp(54),dp(54)));
+        label(card, offline ? "Нет подключения к сети" : rebind ? "Подтвердите новый кабинет" : "Кабинет временно недоступен", 28, Color.WHITE, true);
+        label(card, panel.vault.origin(), 15, ACCENT, true);
+        String explanation = offline ? "Подключитесь к Wi-Fi или мобильной сети. Мы повторим проверку."
+                : rebind ? "По этому адресу отвечает другая панель. Для неё понадобится отдельный вход."
+                : "Не удалось связаться с сервером панели. Новый адрес можно указать, если его прислал администратор.";
+        label(card, explanation, 17, Color.WHITE, false);
+        if (!offline) label(card, "Не знаете новый адрес? Оставьте текущий. Приложение проверит обновление от разработчиков.", 16, MUTED, false);
+        healthNote = label(card, "", 14, MUTED, false);
+        button(card, "Проверить ещё раз", true, () -> checkHealth(true));
+        button(card, "Указать новый адрес", false, this::settings);
+        if (rebind) button(card, "Привязать к новому кабинету", false, () ->
+                new AlertDialog.Builder(this).setMessage("Удалить сохранённый профиль с телефона и пройти привязку?")
+                        .setNegativeButton("Отмена",null).setPositiveButton("Продолжить",(d,w)->{
+                            stopService(new Intent(this,TunnelService.class)); panel.vault.clear(); checkHealth(true);
+                        }).show());
+        if (data.has("profile")) {
+            status = label(root,TunnelService.status,16,MUTED,false);
+            connect = button(root,"Подключить VPN",false,this::toggle); showStatus();
+        }
+    }
+
+    private void checkHealth(boolean force) {
+        if (checkingHealth) return;
+        checkingHealth = true;
+        if (healthNote != null) healthNote.setText("Проверяем связь…");
+        BackendHealth.worker.execute(()->{
+            BackendHealth.check(this,force);
+            runOnUiThread(()->{
+                checkingHealth = false;
+                if (isDestroyed()) return;
+                if (!BackendHealth.status(this).equals(displayedHealth)) draw();
+                else if (healthNote != null) healthNote.setText("Последняя проверка · " +
+                        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new java.util.Date()));
+            });
+        });
     }
 
     private void browse(Uri uri) { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
@@ -176,7 +231,8 @@ public final class MainActivity extends Activity {
         label(box, "Адрес кабинета панели", 16, Color.WHITE, true);
         EditText url = field(box, "https://", panel.vault.origin());
         label(box, "При смене адреса понадобится привязать устройство заново.", 14, MUTED, false);
-        button(box, "Проверить обновления", false, () -> checkUpdates(true));
+        button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));
+        button(box, "Проверить обновления", false, () -> { checkHealth(true); checkUpdates(true); });
         button(box, "Сбросить привязку", false, () -> new AlertDialog.Builder(this)
                 .setMessage("Удалить сохранённый доступ с этого телефона?")
                 .setNegativeButton("Отмена", null).setPositiveButton("Удалить", (d,w)->{
@@ -188,11 +244,23 @@ public final class MainActivity extends Activity {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
                 String address = Panel.origin(url.getText().toString());
-                if (!address.equals(panel.vault.origin())) {
-                    stopService(new Intent(this,TunnelService.class));
-                    panel.vault.setOrigin(address); panel.vault.clear();
-                }
-                dialog.dismiss(); draw();
+                if (address.equals(panel.vault.origin())) { dialog.dismiss(); checkHealth(true); return; }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+                BackendHealth.worker.execute(()->{
+                    try {
+                        JSONObject proof = BackendHealth.probe(panel,address);
+                        synchronized(panel) {
+                            panel.vault.setOrigin(address);
+                            panel.adopt(address,proof);
+                        }
+                        runOnUiThread(()->{ if (!isDestroyed()) { dialog.dismiss(); checkHealth(true); } });
+                    } catch (Exception e) {
+                        runOnUiThread(()->{ if (!isDestroyed()) {
+                            url.setError("Панель по этому адресу не ответила");
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                        } });
+                    }
+                });
             } catch (Exception e) { url.setError("Введите HTTPS-адрес кабинета"); }
         });
     }
@@ -231,6 +299,11 @@ public final class MainActivity extends Activity {
             if (!resumed) return;
             showStatus();
             long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= nextHealth) {
+                nextHealth = now + 60_000;
+                checkHealth(false);
+            }
+            if (!BackendHealth.status(MainActivity.this).equals(displayedHealth)) draw();
             if (!checking && (code != null || connect != null) && !TunnelService.running && now >= nextPoll) {
                 checking = true; nextPoll = now + (code != null ? 4000 : 120000);
                 worker.execute(()->{
@@ -245,7 +318,7 @@ public final class MainActivity extends Activity {
             ui.postDelayed(this, 1000);
         }
     };
-    @Override protected void onResume() { super.onResume(); resumed=true; nextPoll=0; ui.post(tick); }
+    @Override protected void onResume() { super.onResume(); resumed=true; nextPoll=0; nextHealth=android.os.SystemClock.elapsedRealtime()+60_000; checkHealth(true); ui.post(tick); }
     @Override protected void onPause() { resumed=false; ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() { worker.shutdownNow(); super.onDestroy(); }
 }
