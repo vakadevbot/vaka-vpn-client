@@ -35,6 +35,8 @@ public final class MainActivity extends Activity {
     private LinearLayout root, card;
     private TextView status, code;
     private Button connect;
+    private OrbitDial orbit;
+    private TextView tunnelTitle;
     private EditText name;
     private boolean resumed, checking, checkingHealth;
     private String displayedHealth = "";
@@ -121,6 +123,8 @@ public final class MainActivity extends Activity {
         if (name != null) draftName = name.getText().toString();
         displayedHealth = BackendHealth.status(this);
         retryConnection = null;
+        orbit = null;
+        tunnelTitle = null;
         status = null;
         connect = null;
         name = null;
@@ -174,12 +178,7 @@ public final class MainActivity extends Activity {
                     || displayedHealth.equals("rebind")) {
                 outage(data);
             } else if (profile != null) {
-                label(card, profile.getString("account"), 15, ACCENT, true);
-                label(card, profile.getString("device"), 30, Color.WHITE, true);
-                label(card, "AmneziaWG", 15, MUTED, false);
-                status = label(card, TunnelService.status, 20, Color.WHITE, false);
-                connect = button(card, "", true, this::toggle);
-                showStatus();
+                connectionScreen(profile);
             } else if (data.has("challenge")) {
                 label(card, "Привязка устройства", 26, Color.WHITE, true);
                 label(card, data.getString("name"), 18, MUTED, false);
@@ -267,6 +266,43 @@ public final class MainActivity extends Activity {
             button(root, "Установить обновление " + update, false, this::installUpdate);
     }
 
+    private void connectionScreen(JSONObject profile) {
+        card.setBackgroundColor(BG);
+        card.setPadding(0, 0, 0, 0);
+        TextView device =
+                label(
+                        card,
+                        profile.optString("device") + "  ·  " + profile.optString("account"),
+                        14,
+                        MUTED,
+                        false);
+        device.setGravity(Gravity.CENTER);
+        tunnelTitle = label(card, "", 31, Color.WHITE, true);
+        tunnelTitle.setGravity(Gravity.CENTER);
+        status = label(card, "", 14, ACCENT, false);
+        status.setGravity(Gravity.CENTER);
+        orbit = new OrbitDial(this, this::toggle);
+        card.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
+        connect = orbit.button;
+        LinearLayout details = column(16);
+        details.setBackground(shape(CARD, 16));
+        card.addView(details);
+        label(details, "Маршрут", 12, MUTED, false);
+        org.json.JSONArray route = profile.optJSONArray("route");
+        java.util.List<String> hops = new java.util.ArrayList<>();
+        if (route != null) {
+            for (int i = 0; i < route.length(); i++) hops.add(route.optString(i));
+        }
+        label(
+                details,
+                hops.isEmpty() ? "По профилю кабинета" : String.join(" → ", hops),
+                16,
+                Color.WHITE,
+                true);
+        label(details, "Протокол  ·  AmneziaWG " + profile.optString("protocol"), 14, MUTED, false);
+        showStatus();
+    }
+
     private void outage(JSONObject data) {
         boolean offline = displayedHealth.equals("offline"),
                 rebind = displayedHealth.equals("rebind");
@@ -322,10 +358,11 @@ public final class MainActivity extends Activity {
                     "Привязать к новому кабинету",
                     false,
                     () -> confirmReset(false, () -> resetBinding(null)));
-        if (data.has("profile")) {
-            status = label(root, TunnelService.status, 16, MUTED, false);
-            connect = button(root, "Подключить VPN", false, this::toggle);
-            showStatus();
+        JSONObject cached = data.optJSONObject("profile");
+        if (cached != null) {
+            card = column(0);
+            root.addView(card);
+            connectionScreen(cached);
         }
     }
 
@@ -381,7 +418,23 @@ public final class MainActivity extends Activity {
 
     private void showStatus() {
         if (connect != null) {
-            status.setText(TunnelService.status);
+            boolean active = TunnelService.running;
+            long since = TunnelService.connectedSince;
+            boolean verified = active && since > 0;
+            if (orbit != null) {
+                orbit.state(active, verified);
+                tunnelTitle.setText(
+                        verified ? "VPN подключён" : active ? "Подключение VPN" : "VPN выключен");
+            }
+            if (verified && orbit != null) {
+                long seconds = (android.os.SystemClock.elapsedRealtime() - since) / 1000;
+                status.setText(
+                        android.text.format.DateUtils.formatElapsedTime(seconds)
+                                + "  ·  "
+                                + TunnelService.status);
+            } else
+                status.setText(
+                        !active && orbit != null ? "Готов к подключению" : TunnelService.status);
             connect.setText(TunnelService.running ? "Отключить VPN" : "Подключить VPN");
         }
     }
@@ -417,9 +470,9 @@ public final class MainActivity extends Activity {
                 body,
                 pending
                         ? "Текущий код перестанет использоваться. Вы сможете подтвердить новый код"
-                              + " в кабинете."
+                                + " в кабинете."
                         : "Сохранённый профиль будет удалён с этого устройства. Активный VPN"
-                              + " отключится.",
+                                + " отключится.",
                 16,
                 MUTED,
                 false);

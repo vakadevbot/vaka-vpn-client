@@ -14,7 +14,9 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
     private readonly SemaphoreSlim operation = new(1, 1);
     private CancellationTokenSource? polling;
-    private bool busy, resetting;
+    private bool busy, resetting, changingTunnel;
+    private readonly Stopwatch sessionTime = new();
+    private readonly DispatcherTimer seconds = new() { Interval = TimeSpan.FromSeconds(1) };
     private string health = "checking";
     private DateTime nextCheck, nextChannel, nextUpdate, retryAutoInstall;
     private Release? available;
@@ -24,12 +26,22 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Orbit.Action.Click += Toggle;
+        SizeChanged += (_, _) => {
+            bool compact = ActualWidth < 630;
+            System.Windows.Controls.Grid.SetColumn(Orbit, compact ? 0 : 1);
+            System.Windows.Controls.Grid.SetColumnSpan(Orbit, compact ? 2 : 1);
+            System.Windows.Controls.Grid.SetColumnSpan(Copy, compact ? 2 : 1);
+            System.Windows.Controls.Grid.SetRow(Orbit, compact ? 1 : 0);
+            Orbit.Height = compact ? 220 : 318;
+        };
+        seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
         Suggested.Content = $"Использовать «{Environment.MachineName}»";
         tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
         tray.DoubleClick += (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
-        Closed += (_, _) => { timer.Stop(); tray.Dispose(); };
+        Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
         Auto.IsChecked = state.AutoInstall;
         Loaded += async (_, _) => { timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         timer.Tick += async (_, _) => {
@@ -60,11 +72,20 @@ public partial class MainWindow : Window
         Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
         bool engine = Amnezia.EngineInstalled;
-        ConnectionStatus.Text = status == ServiceControllerStatus.Running ? "Тоннель включён" :
-            status != null ? "Служба тоннеля · " + status : profile != null ? $"AmneziaWG {profile.Protocol} · отключено" : "Отключено";
+        bool on = status == ServiceControllerStatus.Running && !changingTunnel;
+        bool transition = changingTunnel || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
+        Orbit.Update(transition, on);
+        ConnectionStatus.Text = transition ? (active ? "Переключение VPN" : "Подключение VPN")
+            : on ? "VPN подключён" : "VPN выключен";
+        if (!on) { sessionTime.Reset(); seconds.Stop(); }
+        Duration.Text = on ? "Туннель активен" : transition ? "Ожидаем службу туннеля"
+            : active ? $"Состояние службы · {status}" : "Готов к подключению";
+        DisplayElapsed();
+        Protocol.Text = profile == null ? "AmneziaWG" : $"AmneziaWG {profile.Protocol}";
+        Route.Text = profile?.Route is { Length: > 0 } route ? string.Join(" → ", route) : "По профилю кабинета";
         Driver.Visibility = Visible(!engine);
-        Connect.Content = active ? "Отключить VPN" : "Подключить VPN";
-        Connect.IsEnabled = !busy && engine && (profile != null || active);
+        Orbit.Action.Content = active ? "Отключить VPN" : "Подключить VPN";
+        Orbit.Action.IsEnabled = !changingTunnel && (active || engine && profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         Entries.Visibility = Visible(entries.Length > 0);
@@ -234,11 +255,32 @@ public partial class MainWindow : Window
         }
         finally { Driver.IsEnabled = true; Driver.Content = "Установить движок AmneziaWG"; }
     }, wait: true);
-    private async void Toggle(object s, RoutedEventArgs e) => await Run(async () => {
+    private void DisplayElapsed()
+    {
+        if (sessionTime.IsRunning) Duration.Text = sessionTime.Elapsed.ToString(@"hh\:mm\:ss");
+    }
+
+    private async void Toggle(object s, RoutedEventArgs e)
+    {
+        if (changingTunnel) return;
         bool up = Amnezia.Status() != null;
         int index = Math.Max(0, Entries.SelectedIndex);
-        Message.Text = up ? "Отключаем VPN…" : "Подключаем VPN…";
-        await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index));
-        Message.Text = "";
-    });
+        changingTunnel = true;
+        Draw();
+        try {
+            await Run(async () => {
+                if ((Amnezia.Status() != null) != up) return;
+                await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index));
+            }, wait: true);
+        }
+        finally {
+            changingTunnel = false;
+            Draw();
+            if (!up && Amnezia.Status() == ServiceControllerStatus.Running) {
+                sessionTime.Restart();
+                seconds.Start();
+                DisplayElapsed();
+            }
+        }
+    }
 }

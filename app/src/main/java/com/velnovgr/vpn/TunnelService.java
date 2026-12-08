@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 public final class TunnelService extends Service {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
+    static volatile long connectedSince;
     static volatile String status = "Отключено";
     private static final ScheduledExecutorService worker =
             Executors.newSingleThreadScheduledExecutor();
@@ -77,7 +78,14 @@ public final class TunnelService extends Service {
     }
 
     private void show(String message) {
-        if (stopping || message.equals(status)) return;
+        show(message, false);
+    }
+
+    private void show(String message, boolean verified) {
+        if (stopping) return;
+        if (!verified) connectedSince = 0;
+        else if (connectedSince == 0) connectedSince = SystemClock.elapsedRealtime();
+        if (message.equals(status)) return;
         status = message;
         getSystemService(NotificationManager.class).notify(1, notification(message));
     }
@@ -159,7 +167,8 @@ public final class TunnelService extends Service {
                 show(
                         index == 0
                                 ? "Подключено · основной вход"
-                                : "Подключено · резервный вход " + index);
+                                : "Подключено · резервный вход " + index,
+                        true);
             } else if (++failures >= 2 && configs.size() > 1 && !stopping) {
                 index = (index + 1) % configs.size();
                 applied = "";
@@ -179,6 +188,7 @@ public final class TunnelService extends Service {
     public void onDestroy() {
         stopping = true;
         if (task != null) task.cancel(false);
+        connectedSince = 0;
         running = false;
         status = "Отключено";
         worker.execute(
