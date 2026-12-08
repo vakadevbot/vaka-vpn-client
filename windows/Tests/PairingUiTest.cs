@@ -1,17 +1,19 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using VakaVPN;
 
 internal static class PairingUiTest
 {
-    internal static void Run()
+    internal static void Run(Identity paired)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             throw new InvalidOperationException("Run the pairing UI test in a disposable Actions job.");
         Exception? error = null;
         var thread = new Thread(() => {
-            try { Exercise(); } catch (Exception e) { error = e; }
+            try { Exercise(paired); } catch (Exception e) { error = e; }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
@@ -19,7 +21,7 @@ internal static class PairingUiTest
         if (error != null) throw new Exception("Reset UI regression", error);
     }
 
-    private static void Exercise()
+    private static void Exercise(Identity paired)
     {
         var original = Vault.Read();
         if (original.Device != null || Amnezia.Status() != null) throw new Exception("Unexpected existing device");
@@ -69,7 +71,40 @@ internal static class PairingUiTest
             if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible || name.Text != device.Name)
                 throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, prefilled={name.Text == device.Name}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
             window.Close();
+            Vault.Save(original with { Device = paired, AutoInstall = false });
+            CheckDialLayout();
         }
         finally { Vault.Save(original); app.Shutdown(); }
     }
+    private static void CheckDialLayout()
+    {
+        var window = new MainWindow();
+        var pending = new TaskCompletionSource();
+        _ = window.Run(() => pending.Task);
+        try {
+            window.Show();
+            foreach (var width in new[] { 380, 360, 820 }) {
+                window.Width = width;
+                window.UpdateLayout();
+                var dial = (OrbitDial)window.FindName("Orbit");
+                var bounds = dial.Action.TransformToAncestor(dial).TransformBounds(new Rect(dial.Action.RenderSize));
+                if (!dial.IsVisible || bounds.Width < 185 || Math.Abs(bounds.Width - bounds.Height) > 1
+                    || !new Rect(dial.RenderSize).Contains(bounds))
+                    throw new Exception($"VPN button size at window width {width}: {bounds}");
+                if (((Image)window.FindName("Brand")).Source is not DrawingImage)
+                    throw new Exception("The header logo must stay vector at every DPI.");
+                if (width == 380) {
+                    var view = (FrameworkElement)window.Content;
+                    var png = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth * 1.5),
+                        (int)Math.Ceiling(view.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+                    png.Render(view);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(png));
+                    using var file = System.IO.File.Create(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "windows-connection.png"));
+                    encoder.Save(file);
+                }
+            }
+        } finally { pending.SetResult(); window.Close(); }
+    }
+
 }

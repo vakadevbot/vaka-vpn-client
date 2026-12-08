@@ -1,7 +1,9 @@
 <UserControl x:Class="VakaVPN.OrbitDial" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Viewbox Stretch="Uniform" StretchDirection="Both">
-    <Grid Width="520" Height="320">
-      <Image Source="/VakaVPN;component/Artwork/orbit.png" Stretch="Fill" IsHitTestVisible="False"/>
+  <Grid ClipToBounds="True"><Viewbox Stretch="Uniform" StretchDirection="Both">
+    <Grid Width="236" Height="236">
+      <Canvas IsHitTestVisible="False">
+        <Image Source="/VakaVPN;component/Artwork/orbit.png" Width="520" Height="320" Canvas.Left="-142" Canvas.Top="-42" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+      </Canvas>
       <Ellipse x:Name="Halo" Width="242" Height="242" Opacity="0" IsHitTestVisible="False">
         <Ellipse.Fill><RadialGradientBrush>
           <GradientStop Offset="0.69" Color="#00CBA1FF"/><GradientStop Offset=".73" Color="#50CBA1FF"/><GradientStop Offset="1" Color="#00CBA1FF"/>
@@ -12,7 +14,7 @@
         <Path Data="M 14.1,151.3 A 102,102 0 1 1 207,105" Stroke="#C7A6DD" StrokeThickness="1.35"/>
         <Ellipse Canvas.Left="204.5" Canvas.Top="102.5" Width="5" Height="5" Fill="#F2DFFF"/>
       </Canvas>
-      <Button x:Name="Action" Width="172" Height="172" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Background="Transparent" Foreground="#F0E5FF" Cursor="Hand">
+      <Button x:Name="Action" Width="172" Height="172" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Background="Transparent" Foreground="#F0E5FF" Cursor="Hand">
         <Button.Template><ControlTemplate TargetType="Button"><Grid>
           <Ellipse x:Name="Hit" Fill="Transparent"/>
           <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,62,0,0"/>
@@ -23,5 +25,5 @@
         </ControlTemplate.Triggers></ControlTemplate></Button.Template>
       </Button>
     </Grid>
-  </Viewbox>
+  </Viewbox></Grid>
 </UserControl>

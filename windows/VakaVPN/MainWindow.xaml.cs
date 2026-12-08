@@ -34,7 +34,7 @@ public partial class MainWindow : Window
             System.Windows.Controls.Grid.SetColumnSpan(Orbit, compact ? 2 : 1);
             System.Windows.Controls.Grid.SetColumnSpan(Copy, compact ? 2 : 1);
             System.Windows.Controls.Grid.SetRow(Orbit, compact ? 1 : 0);
-            Orbit.Height = compact ? 220 : 318;
+            Orbit.Height = compact ? 276 : 318;
         };
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
