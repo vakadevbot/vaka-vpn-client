@@ -18,6 +18,9 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+          log-accepted-android-sdk-licenses: false
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.1.10909125' 'cmake;3.22.1'
       - run: ./gradlew :app:assembleRelease :app:testReleaseUnitTest
       - uses: actions/upload-artifact@v4
