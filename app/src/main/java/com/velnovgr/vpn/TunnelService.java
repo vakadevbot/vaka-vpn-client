@@ -145,7 +145,7 @@ public final class TunnelService extends Service {
                     return;
                 } catch (Exception offline) {
                     if (profile == null) {
-                        show("Панель недоступна");
+                        show("Ожидаем профиль подключения…");
                         return;
                     }
                 }

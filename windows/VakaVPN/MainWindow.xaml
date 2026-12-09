@@ -43,7 +43,9 @@
       </Grid></Border>
       <ComboBox x:Name="Entries" Margin="0,8,0,2" Padding="8" AutomationProperties.Name="Вход VPN"/>
     </StackPanel>
-    <Border x:Name="Settings" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel><TextBlock Text="Адрес кабинета" Style="{StaticResource Heading}"/>
+    <Border x:Name="Settings" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel><TextBlock Text="Настройки" Style="{StaticResource Heading}"/>
+      <TextBlock x:Name="InstalledVersion" Style="{StaticResource Hint}"/>
+      <TextBlock Text="Адрес панели управления" Margin="0,10,0,4"/>
       <TextBox x:Name="Address" AutomationProperties.Name="HTTPS-адрес кабинета"/><Button Content="Сохранить адрес" Style="{StaticResource Primary}" Click="ChangeAddress"/>
       <Button Content="Адрес разработчиков" Click="DefaultAddress"/><Button Content="Проверить обновления" Click="ManualUpdate"/>
       <CheckBox x:Name="Auto" Content="Устанавливать обновления автоматически" Foreground="#E8E3F4" Margin="4,12,0,4" Click="AutoChanged"/>

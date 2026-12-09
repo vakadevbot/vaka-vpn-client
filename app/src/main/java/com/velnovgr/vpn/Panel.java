@@ -26,6 +26,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+
 final class Panel {
     static final class Denied extends IOException {}
 
@@ -33,6 +36,7 @@ final class Panel {
 
     private static Panel instance;
     final Vault vault;
+    private final Context context;
     private final ConnectivityManager networks;
 
     static synchronized Panel get(Context c) {
@@ -41,6 +45,7 @@ final class Panel {
     }
 
     private Panel(Context context) {
+        this.context = context;
         vault = new Vault(context);
         networks = context.getSystemService(ConnectivityManager.class);
     }
@@ -126,6 +131,17 @@ final class Panel {
         return null;
     }
 
+    boolean hasInternet() {
+        for (Network n : networks.getAllNetworks()) {
+            NetworkCapabilities caps = networks.getNetworkCapabilities(n);
+            if (caps != null
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                return true;
+        }
+        return false;
+    }
+
     private boolean matches(Network n, boolean vpn) {
         NetworkCapabilities caps = n == null ? null : networks.getNetworkCapabilities(n);
         return caps != null
@@ -133,7 +149,7 @@ final class Panel {
                 && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == vpn;
     }
 
-    static HttpURLConnection open(Network net, String address) throws Exception {
+    static HttpURLConnection open(Network net, String address) throws IOException {
         URL url = new URL(address);
         HttpURLConnection c =
                 (HttpURLConnection) (net == null ? url.openConnection() : net.openConnection(url));
@@ -157,64 +173,101 @@ final class Panel {
         }
     }
 
+    record Reply(int status, byte[] body, String accessProof, String retryAfter) {}
+
+    interface GetAttempt {
+        Reply run(int attempt) throws IOException;
+    }
+
+    static Reply retryGet(GetAttempt request, long baseDelayMs)
+            throws IOException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            long delay = baseDelayMs << attempt;
+            try {
+                Reply reply = request.run(attempt);
+                int status = reply.status();
+                if (attempt == 2
+                        || !(status == 408 || status == 429 || status >= 500 && status <= 599))
+                    return reply;
+                if (reply.retryAfter() != null) {
+                    // Let the next polling round handle a longer server-requested cooldown.
+                    String seconds = reply.retryAfter().trim();
+                    if (!seconds.matches("[0-3]")) return reply;
+                    delay = Math.max(delay, Integer.parseInt(seconds) * 1000L);
+                }
+            } catch (SSLHandshakeException | SSLPeerUnverifiedException e) {
+                throw e;
+            } catch (IOException e) {
+                if (attempt == 2) throw e;
+            }
+            Thread.sleep(delay);
+        }
+    }
+
+    Reply get(String address, String bearer, int limit) throws IOException, InterruptedException {
+        return retryGet(
+                attempt -> {
+                    Network path = null;
+                    if (attempt == 1) {
+                        Network active = networks.getActiveNetwork();
+                        path = network(!matches(active, true));
+                    }
+                    HttpURLConnection c = open(path, address);
+                    try {
+                        if (bearer != null)
+                            c.setRequestProperty("Authorization", "Bearer " + bearer);
+                        int status = c.getResponseCode();
+                        return new Reply(
+                                status,
+                                status == 200 ? read(c.getInputStream(), limit) : null,
+                                c.getHeaderField("X-Panel-Access-Proof"),
+                                c.getHeaderField("Retry-After"));
+                    } finally {
+                        c.disconnect();
+                    }
+                },
+                700);
+    }
+
     JSONObject refresh() throws Exception {
         JSONObject data = state();
         if (!vault.origin().equals(data.getString("origin")))
             throw new IOException("Ожидаем подтверждения адреса");
         String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
         String address = data.getString("origin") + "/api/portal/mobile/profile?nonce=" + nonce;
-        List<Network> paths = new ArrayList<>();
-        Network underlying = network(false), vpn = network(true);
-        if (underlying != null) paths.add(underlying);
-        if (vpn != null) paths.add(vpn);
-        if (paths.isEmpty()) paths.add(null);
-        IOException last = new IOException("Панель недоступна");
-        for (Network n : paths) {
-            HttpURLConnection c = open(n, address);
-            try {
-                c.setRequestProperty("Authorization", "Bearer " + data.getString("secret"));
-                int status = c.getResponseCode();
-                if (status == 401 || status == 410) {
-                    if (status == 401 && !data.has("profile")) throw new Pending();
-                    if (data.has("profile")) {
-                        String proof = c.getHeaderField("X-Panel-Access-Proof");
-                        String message =
-                                "vpn-panel-access/v1\n"
-                                        + data.getString("origin")
-                                        + "\n"
-                                        + data.getString("challenge")
-                                        + "\n"
-                                        + nonce
-                                        + "\n"
-                                        + status;
-                        if (proof == null
-                                || !signed(
-                                        data.getString("key"),
-                                        message.getBytes(StandardCharsets.UTF_8),
-                                        proof))
-                            throw new IOException("Панель не подтвердила отзыв");
-                    }
-                    synchronized (this) {
-                        if (data.getString("challenge").equals(state().optString("challenge")))
-                            vault.clear();
-                    }
-                    throw new Denied();
-                }
-                if (status != 200) throw new IOException("Панель вернула " + status);
-                return verifyAndSave(
-                        data,
-                        new JSONObject(
-                                new String(
-                                        read(c.getInputStream(), 262144), StandardCharsets.UTF_8)));
-            } catch (Pending | Denied e) {
-                throw e;
-            } catch (IOException e) {
-                last = e;
-            } finally {
-                c.disconnect();
+        Reply reply = get(address, data.getString("secret"), 262144);
+        int status = reply.status();
+        if (status == 401 || status == 410) {
+            if (status == 401 && !data.has("profile")) throw new Pending();
+            if (data.has("profile")) {
+                String message =
+                        "vpn-panel-access/v1\n"
+                                + data.getString("origin")
+                                + "\n"
+                                + data.getString("challenge")
+                                + "\n"
+                                + nonce
+                                + "\n"
+                                + status;
+                if (reply.accessProof() == null
+                        || !signed(
+                                data.getString("key"),
+                                message.getBytes(StandardCharsets.UTF_8),
+                                reply.accessProof()))
+                    throw new IOException("Панель не подтвердила отзыв");
             }
+            synchronized (this) {
+                if (data.getString("challenge").equals(state().optString("challenge")))
+                    vault.clear();
+            }
+            throw new Denied();
         }
-        throw last;
+        if (status != 200) throw new IOException("Панель вернула " + status);
+        JSONObject profile =
+                verifyAndSave(
+                        data, new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)));
+        BackendHealth.reachable(context, data.getString("origin"));
+        return profile;
     }
 
     private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope)
