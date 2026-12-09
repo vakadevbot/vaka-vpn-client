@@ -23,7 +23,7 @@ jobs:
         run: |
           python scripts/windows-engine.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/traffic-engine.py windows
+          python scripts/traffic-engine.py windows --test-windows
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $version = python scripts/client-version.py
           dotnet publish windows/VakaVPN/VakaVPN.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:Version=$version -o "$env:RUNNER_TEMP/portable"

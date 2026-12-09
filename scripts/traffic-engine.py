@@ -1,5 +1,6 @@
 """Build the standalone traffic router from a fixed upstream tree and go.sum."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,7 @@ def build():
     parser.add_argument("platform", choices=["android", "windows"])
     parser.add_argument("--abi", choices=ABIS, action="append")
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--test-windows", action="store_true")
     opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "engine"
@@ -29,6 +31,11 @@ def build():
             subprocess.run(["git", "-C", source, "fetch", "--quiet", "--depth=1", UPSTREAM, REV], check=True)
         subprocess.run(["git", "-C", source, "checkout", "--quiet", "--detach", REV], check=True)
         dest = source / "vakatraffic"
+        if opts.platform == "windows":
+            # Use the same Windows Filtering Platform declarations as the pinned TUN driver.
+            dependency = json.loads(subprocess.check_output(
+                ["go","mod","download","-json","github.com/metacubex/sing-tun"],cwd=source))
+            shutil.copytree(Path(dependency["Dir"])/"internal"/"winsys", dest/"winsys")
         for folder in ["host", "route"]:
             shutil.copytree(ROOT / "traffic" / folder, dest / folder)
         for abi in (opts.abi or ABIS) if opts.platform == "android" else ["x86_64"]:
@@ -46,6 +53,11 @@ def build():
                 output = ROOT / "windows/VakaVPN/EnginePackage/runtime/vaka-traffic.exe"
             output.parent.mkdir(exist_ok=True, parents=True)
             subprocess.run([*arguments,"-o",str(output),"./vakatraffic/host"], cwd=source, env=env, check=True)
+            if opts.test_windows:
+                test_exe=output.parent/"traffic-test.exe"
+                subprocess.run(["go","test","-c","-ldflags=-checklinkname=0","-o",str(test_exe),"./vakatraffic/host"],cwd=source,env=env,check=True)
+                if sys.platform=="win32":
+                    subprocess.run([str(test_exe),"-test.v","-test.timeout=120s"],cwd=output.parent,check=True)
 
 
 if __name__ == "__main__":

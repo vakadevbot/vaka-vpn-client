@@ -5,3 +5,5 @@
 На Windows выполните `python scripts/traffic-engine.py windows`. Для Android установите Android NDK 26.1.10909125, укажите его путь в ANDROID_NDK_HOME и выполните `python3 scripts/traffic-engine.py android` из Linux. Для одной архитектуры добавьте, например, `--abi x86_64`. Для сборки требуется Go 1.26.11 или совместимая более новая версия.
 
 Исходники upstream доступны по адресу https://github.com/MetaCubeX/mihomo/tree/0455d0d28c4526937380505153e65a843d8612e8.
+
+В каталоге traffic команда `go test ./route` проверяет компиляцию правил. Если переменная VAKA_TRAFFIC_TEST_ENGINE указывает на исполняемый файл mihomo закреплённой версии, интеграционный тест также отправляет запросы через SOCKS к локальным тестовым узлам.

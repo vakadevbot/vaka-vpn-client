@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"golang.org/x/sys/windows/registry"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,9 +22,13 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-type service struct{ home string }
+type service struct {
+	home         string
+	guard        *guard
+	guardedIndex int
+}
 
-func (s service) load() error {
+func (s *service) load() error {
 	b, e := os.ReadFile(filepath.Join(s.home, "traffic.dpapi"))
 	if e != nil {
 		return e
@@ -50,6 +55,24 @@ func (s service) load() error {
 	if e := apply(s.home, "windows", req, 0); e != nil {
 		return e
 	}
+	if req.Policy.KillSwitch {
+		nic, e := net.InterfaceByName("VakaVPN-Traffic")
+		if e != nil {
+			return e
+		}
+		if s.guard == nil || s.guardedIndex != nic.Index {
+			next, e := installGuard(nic.Index)
+			if e != nil {
+				return e
+			}
+			s.guard.close()
+			s.guard = next
+			s.guardedIndex = nic.Index
+		}
+	} else {
+		s.guard.close()
+		s.guard = nil
+	}
 	sum := sha256.Sum256(b)
 	ack := filepath.Join(s.home, "applied")
 	if e := os.WriteFile(ack+".tmp", []byte(hex.EncodeToString(sum[:])), 0600); e != nil {
@@ -58,12 +81,12 @@ func (s service) load() error {
 	return os.Rename(ack+".tmp", ack)
 }
 
-func (s service) Execute(_ []string, controls <-chan svc.ChangeRequest, report chan<- svc.Status) (bool, uint32) {
+func (s *service) Execute(_ []string, controls <-chan svc.ChangeRequest, report chan<- svc.Status) (bool, uint32) {
 	report <- svc.Status{State: svc.StartPending, WaitHint: 20000}
 	if s.load() != nil {
 		return true, 1
 	}
-	defer executor.Shutdown()
+	defer func() { s.guard.close(); executor.Shutdown() }()
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -117,7 +140,7 @@ func main() {
 	// The service binary and the sibling per-user settings directory are installed
 	// under Program Files. Unprivileged callers can only start/stop the service.
 	home := filepath.Join(filepath.Dir(filepath.Dir(install)), "VakaVPN-Tunnels", os.Args[1])
-	if e = svc.Run("VakaTraffic-"+os.Args[1], service{home}); e != nil {
+	if e = svc.Run("VakaTraffic-"+os.Args[1], &service{home: home}); e != nil {
 		os.Exit(1)
 	}
 }

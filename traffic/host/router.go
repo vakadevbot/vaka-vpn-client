@@ -1,3 +1,5 @@
+//go:build windows || android
+
 // SPDX-License-Identifier: GPL-3.0-only
 // This executable is built inside the pinned mihomo module. Platform clients
 // communicate with it through a private socket or a protected service file.

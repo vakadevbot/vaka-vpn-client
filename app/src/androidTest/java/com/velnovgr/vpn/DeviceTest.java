@@ -220,6 +220,19 @@ public class DeviceTest {
                             throw new AssertionError(ex);
                         }
                     });
+            var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+            long until = android.os.SystemClock.elapsedRealtime() + 5000;
+            boolean visible = false;
+            do {
+                var active = automation.getRootInActiveWindow();
+                visible =
+                        active != null
+                                && !active.findAccessibilityNodeInfosByText("Выберите маршрут")
+                                        .isEmpty();
+                if (!visible) Thread.sleep(100);
+            } while (!visible && android.os.SystemClock.elapsedRealtime() < until);
+            assertTrue("The route sheet did not reach the active window", visible);
+            automation.waitForIdle(250, 3000);
             saveScreen("create-connection");
             screen.onActivity(
                     a -> {
@@ -484,6 +497,14 @@ public class DeviceTest {
         }
     }
 
+    private static void stopTunnel(Context ctx) throws Exception {
+        ctx.stopService(new Intent(ctx, TunnelService.class));
+        long until = android.os.SystemClock.elapsedRealtime() + 10000;
+        while ((TunnelService.running || Panel.get(ctx).network(true) != null)
+                && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100);
+        assertFalse("VPN still running after stop", TunnelService.running);
+    }
+
     private static int trafficByte(String host) {
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress(host, 8082), 1600);
@@ -556,7 +577,7 @@ public class DeviceTest {
             ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
             waitForTraffic("10.77.0.1", 'T', 45);
         } finally {
-            ctx.stopService(new Intent(ctx, TunnelService.class));
+            stopTunnel(ctx);
             prefs.edit().putString("rules", previous).commit();
             panel.vault.clear();
             panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
@@ -566,6 +587,7 @@ public class DeviceTest {
     @Test
     public void cachedBackupCarriesTrafficAfterPrimaryFails() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        stopTunnel(ctx);
         Context fixture = InstrumentationRegistry.getInstrumentation().getContext();
         String config =
                 new String(
@@ -618,7 +640,7 @@ public class DeviceTest {
             }
             assertTrue("No response from the private peer through standby", received);
         } finally {
-            ctx.stopService(new Intent(ctx, TunnelService.class));
+            stopTunnel(ctx);
             panel.vault.clear();
             panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
         }
