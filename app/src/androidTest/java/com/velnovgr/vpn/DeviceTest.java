@@ -208,7 +208,7 @@ public class DeviceTest {
                                 find(
                                                 a.getWindow().getDecorView(),
                                                 Button.class,
-                                                "Создать подключение")
+                                                "＋ Новое подключение")
                                         .isShown());
                     });
         } finally {
