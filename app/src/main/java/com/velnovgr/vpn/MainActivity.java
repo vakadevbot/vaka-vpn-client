@@ -117,13 +117,39 @@ public final class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(title);
         b.setAllCaps(false);
-        b.setMinHeight(dp(50));
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setTextSize(15);
+        b.setStateListAnimator(null);
         b.setTextColor(primary ? INK : Color.WHITE);
         b.setBackground(shape(primary ? ACCENT : CARD, 14));
         b.setOnClickListener(v -> fn.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(10);
         parent.addView(b, lp);
+        return b;
+    }
+
+    void segment(Button chip, boolean selected) {
+        chip.setPadding(dp(4), 0, dp(4), 0);
+        chip.setTextSize(13);
+        chip.setMinimumHeight(0);
+        chip.setMinHeight(0);
+        chip.setTextColor(selected ? 0xfff7e6ff : MUTED);
+        chip.setSelected(selected);
+        chip.setBackground(shape(selected ? 0xff493952 : 0xff1a171f, 9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1);
+        lp.setMargins(dp(1), dp(5), dp(1), dp(5));
+        chip.setLayoutParams(lp);
+    }
+
+    Button compactAction(LinearLayout parent, String title, Runnable action) {
+        Button b = button(parent, title, false, action);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setTextSize(13);
+        b.setPadding(dp(9), 0, dp(9), 0);
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(38)));
         return b;
     }
 
@@ -134,7 +160,8 @@ public final class MainActivity extends Activity {
         edit.setText(value);
         edit.setTextColor(Color.WHITE);
         edit.setHintTextColor(MUTED);
-        edit.setBackground(shape(BG, 12));
+        edit.setTextSize(15);
+        edit.setBackground(shape(0xff1a171f, 11));
         edit.setPadding(dp(14), dp(12), dp(14), dp(12));
         parent.addView(edit);
         return edit;
@@ -488,7 +515,11 @@ public final class MainActivity extends Activity {
                             selected,
                             bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
-                                if (!selected) applyWorkspace(view, key, args);
+                                if (selected || workspaceBusy) return;
+                                Runnable apply = () -> applyWorkspace(view, key, args);
+                                if (bound && TunnelService.running)
+                                    confirmConnection(item.optString("name"), apply);
+                                else apply.run();
                             });
             row.setEnabled(
                     !workspaceBusy
@@ -548,12 +579,32 @@ public final class MainActivity extends Activity {
         if (displayedProfile != null) button(card, "Выбрать маршрут", true, () -> openPage(2));
     }
 
+    void confirmConnection(String name, Runnable apply) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout box = column(20);
+        box.setBackground(shape(CARD, 18));
+        label(box, "Переключиться на «" + name + "»?", 22, Color.WHITE, true);
+        label(
+                box,
+                "Во время переключения VPN ненадолго отключится и подключится снова автоматически.",
+                15,
+                MUTED,
+                false);
+        button(
+                box,
+                "Переключить",
+                true,
+                () -> {
+                    dialog.dismiss();
+                    apply.run();
+                });
+        button(box, "Отмена", false, dialog::dismiss);
+        showDialog(dialog, box);
+    }
+
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
         if (workspaceBusy) return;
-        if ("connection".equals(action) && TunnelService.running) {
-            message("Отключите VPN перед выбором другого подключения");
-            return;
-        }
         workspaceBusy = true;
         draw();
         worker.execute(
@@ -561,21 +612,28 @@ public final class MainActivity extends Activity {
                     String error = null;
                     boolean selected = false;
                     try {
-                        panel.workspaceAction(view.getString("challenge"), action, args);
-                        workspace = panel.workspace();
                         if ("connection".equals(action)) {
-                            panel.refresh();
+                            panel.selectConnection(view.getString("challenge"), args);
                             selected = true;
-                        }
+                        } else panel.workspaceAction(view.getString("challenge"), action, args);
+                        workspace = panel.workspace();
                     } catch (Exception e) {
-                        error = e.getMessage();
+                        error =
+                                e.getMessage() == null
+                                        ? "Не удалось обновить подключение"
+                                        : e.getMessage();
                     }
                     String problem = error;
                     boolean done = selected;
                     runOnUiThread(
                             () -> {
                                 workspaceBusy = false;
+                                if (isDestroyed()) return;
                                 if (done) {
+                                    if (TunnelService.running)
+                                        startService(
+                                                new Intent(this, TunnelService.class)
+                                                        .setAction("reload"));
                                     page = 0;
                                     choosingConnection = false;
                                 }
@@ -586,18 +644,15 @@ public final class MainActivity extends Activity {
     }
 
     private void orbitHeader() {
-        LinearLayout shell = card;
-        shell.setPadding(0, 0, 0, 0);
-        shell.setClipToOutline(true);
-        ImageView art = new ImageView(this);
-        art.setId(R.id.orbit_art);
-        art.setImageResource(R.drawable.orbit_field);
-        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        art.setBackgroundColor(0xff17131d);
-        art.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        shell.addView(art, new LinearLayout.LayoutParams(-1, dp(135)));
-        card = column(20);
-        shell.addView(card);
+        card.setBackgroundColor(BG);
+        card.setPadding(0, 0, 0, 0);
+        ImageView mark = new ImageView(this);
+        mark.setId(R.id.orbit_art);
+        mark.setImageResource(R.drawable.orbita_link);
+        mark.setPadding(dp(12), dp(12), dp(12), dp(12));
+        mark.setBackground(shape(CARD, 14));
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(mark, dp(46), dp(46));
     }
 
     private void connectionScreen(JSONObject profile) {
@@ -709,6 +764,14 @@ public final class MainActivity extends Activity {
         showPage(dialog, body, "VPN");
     }
 
+    private void updateRowSubtitle(View row, String title, String subtitle) {
+        TextView value = (TextView) row.getTag();
+        if (value != null) {
+            value.setText(subtitle);
+            row.setContentDescription(title + ", " + subtitle);
+        }
+    }
+
     View menuRow(LinearLayout parent, String name, String subtitle, int glyph, Runnable action) {
         LinearLayout row = (LinearLayout) choiceRow(parent, name, subtitle, false, glyph, action);
         ((TextView) row.getChildAt(row.getChildCount() - 1)).setText("›");
@@ -746,7 +809,11 @@ public final class MainActivity extends Activity {
         copy.setPadding(dp(10), 0, dp(8), 0);
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         label(copy, name, 15, Color.WHITE, true).setPadding(0, 0, 0, 0);
-        if (!subtitle.isEmpty()) label(copy, subtitle, 12, MUTED, false).setPadding(0, dp(3), 0, 0);
+        if (!subtitle.isEmpty()) {
+            TextView value = label(copy, subtitle, 12, MUTED, false);
+            value.setPadding(0, dp(3), 0, 0);
+            row.setTag(value);
+        }
         label(row, selected ? "✓" : "○", 17, selected ? ACCENT : MUTED, false)
                 .setPadding(0, 0, 0, 0);
         return row;
@@ -1302,11 +1369,14 @@ public final class MainActivity extends Activity {
         Dialog dialog = new Dialog(this);
         LinearLayout body = column(20);
         body.setBackground(shape(CARD, 20));
-        label(body, "Журнал клиента", 23, Color.WHITE, true);
-        button(
-                body,
-                "Экспортировать журнал",
-                true,
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        body.addView(heading);
+        label(heading, "Журнал", 25, Color.WHITE, true)
+                .setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        compactAction(
+                heading,
+                "Экспорт",
                 () -> {
                     Intent save =
                             new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -1316,43 +1386,77 @@ public final class MainActivity extends Activity {
                     startActivityForResult(save, 14);
                 });
         String events = ClientJournal.text(this);
-        EditText search = field(body, "Поиск по API, IP или событию", "");
+        EditText search = field(body, "IP, путь API или Request ID", "");
         LinearLayout filters = new LinearLayout(this);
-        HorizontalScrollView bar = new HorizontalScrollView(this);
-        bar.addView(filters);
-        body.addView(bar);
+        body.addView(filters);
         String[] category = {"Все"};
         java.util.ArrayList<String> rows = new java.util.ArrayList<>();
         ListView list = new ListView(this);
-        list.setDividerHeight(dp(1));
+        list.setDivider(new ColorDrawable(BG));
+        list.setDividerHeight(dp(6));
+        list.setSelector(new ColorDrawable(Color.TRANSPARENT));
         body.addView(list, new LinearLayout.LayoutParams(-1, dp(260)));
         ArrayAdapter<String> adapter =
                 new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, rows) {
                     @Override
                     public View getView(int position, View old, android.view.ViewGroup parent) {
-                        TextView row =
-                                old instanceof TextView
-                                        ? (TextView) old
-                                        : new TextView(MainActivity.this);
-                        row.setTextColor(Color.WHITE);
-                        row.setTextSize(14);
-                        row.setPadding(dp(8), dp(10), dp(8), dp(10));
-                        row.setMaxLines(2);
-                        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                        row.setText(getItem(position));
+                        String line = getItem(position);
+                        String[] record = line.split("  ", 2);
+                        String[] fields = record[record.length - 1].split(" · ");
+                        boolean typed =
+                                fields.length > 1
+                                        && (fields[0].equals("API") || fields[0].equals("VPN"));
+                        LinearLayout row = column(10);
+                        row.setBackground(shape(CARD, 11));
+                        label(
+                                row,
+                                (record.length > 1 ? record[0] + " · " : "")
+                                        + (typed ? fields[0] : "VPN"),
+                                11,
+                                MUTED,
+                                false);
+                        label(row, fields[typed ? 1 : 0], 15, Color.WHITE, true);
+                        if (fields.length > (typed ? 2 : 1))
+                            label(
+                                            row,
+                                            String.join(
+                                                    " · ",
+                                                    java.util.Arrays.copyOfRange(
+                                                            fields, typed ? 2 : 1, fields.length)),
+                                            12,
+                                            MUTED,
+                                            false)
+                                    .setTypeface(Typeface.MONOSPACE);
                         return row;
                     }
                 };
         list.setAdapter(adapter);
         list.setOnItemClickListener(
-                (parent, v, index, id) -> {
+                (parent, clicked, index, id) -> {
                     Dialog detail = new Dialog(this);
                     LinearLayout content = column(20);
                     content.setBackground(shape(CARD, 20));
-                    label(content, "Событие журнала", 22, Color.WHITE, true);
-                    label(content, rows.get(index).replace(" · ", "\n"), 16, MUTED, false)
-                            .setTextIsSelectable(true);
-                    button(content, "Закрыть", false, detail::dismiss);
+                    String[] record = rows.get(index).split("  ", 2);
+                    String[] fields = record[record.length - 1].split(" · ");
+                    boolean api = fields[0].equals("API");
+                    int key = fields.length > 1 && (api || fields[0].equals("VPN")) ? 1 : 0;
+                    label(content, api ? "Вызов API" : "Событие VPN", 25, Color.WHITE, true);
+                    label(content, fields[key], 17, Color.WHITE, true).setTextIsSelectable(true);
+                    if (record.length > 1) detailValue(content, "Время", record[0]);
+                    for (int i = key + 1; i < fields.length; i++) {
+                        String v = fields[i];
+                        String label =
+                                v.endsWith(" мс")
+                                        ? "Длительность"
+                                        : v.startsWith("ID ")
+                                                ? "Request ID"
+                                                : v.startsWith("попытка ")
+                                                        ? "Попытка"
+                                                        : i == key + 1
+                                                                ? "Результат"
+                                                                : "Подробности";
+                        detailValue(content, label, v.replaceFirst("^(ID |попытка )", ""));
+                    }
                     showPage(detail, content, "Журнал");
                 });
         Runnable filter =
@@ -1389,14 +1493,11 @@ public final class MainActivity extends Activity {
                                 category[0] = tag;
                                 for (int n = 0; n < filters.getChildCount(); n++) {
                                     Button other = (Button) filters.getChildAt(n);
-                                    other.setTextColor(
-                                            tag.contentEquals(other.getText())
-                                                    ? ACCENT
-                                                    : Color.WHITE);
+                                    segment(other, tag.contentEquals(other.getText()));
                                 }
                                 filter.run();
                             });
-            chip.setTextColor(tag.equals("Все") ? ACCENT : Color.WHITE);
+            segment(chip, tag.equals("Все"));
         }
         search.addTextChangedListener(
                 new android.text.TextWatcher() {
@@ -1410,7 +1511,6 @@ public final class MainActivity extends Activity {
                     }
                 });
         filter.run();
-        button(body, "Закрыть", false, dialog::dismiss);
         showPage(dialog, body, "Настройки");
     }
 
@@ -1688,18 +1788,20 @@ public final class MainActivity extends Activity {
             } catch (Exception e) {
                 rules = new JSONObject();
             }
-            menuRow(
-                    box,
-                    "Правила трафика",
-                    rules.optString("name", "Свои правила"),
-                    R.drawable.orbita_routes,
-                    () -> trafficPage(false));
-            menuRow(
-                    box,
-                    "Kill Switch",
-                    rules.optBoolean("kill_switch") ? "Включён" : "Выключен",
-                    R.drawable.orbita_shield,
-                    () -> trafficPage(true));
+            View trafficRow =
+                    menuRow(
+                            box,
+                            "Правила трафика",
+                            rules.optString("name", "Свои правила"),
+                            R.drawable.orbita_routes,
+                            () -> trafficPage(false));
+            View killRow =
+                    menuRow(
+                            box,
+                            "Kill Switch",
+                            rules.optBoolean("kill_switch") ? "Включён" : "Выключен",
+                            R.drawable.orbita_shield,
+                            () -> trafficPage(true));
             menuRow(
                     box,
                     "Журнал клиента",
@@ -1719,6 +1821,25 @@ public final class MainActivity extends Activity {
                     R.drawable.orbita_link,
                     () -> settings(true));
             showPage(dialog, box, "");
+            box.getViewTreeObserver()
+                    .addOnWindowFocusChangeListener(
+                            focused -> {
+                                if (!focused) return;
+                                try {
+                                    JSONObject current = TrafficTunnel.settings(this);
+                                    updateRowSubtitle(
+                                            trafficRow,
+                                            "Правила трафика",
+                                            current.optString("name", "Свои правила"));
+                                    updateRowSubtitle(
+                                            killRow,
+                                            "Kill Switch",
+                                            current.optBoolean("kill_switch")
+                                                    ? "Включён"
+                                                    : "Выключен");
+                                } catch (Exception ignored) {
+                                }
+                            });
             return;
         }
         label(box, "Панель управления", 25, Color.WHITE, true);
@@ -1726,14 +1847,10 @@ public final class MainActivity extends Activity {
                 label(box, "HTTPS-адрес панели управления", 15, Color.WHITE, true);
         addressHeading.setPadding(0, dp(18), 0, dp(8));
         EditText url = field(box, "https://", panel.vault.origin());
-        button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));
-        button(
-                box,
-                "Сбросить привязку",
-                false,
-                () -> confirmReset(false, () -> resetBinding(dialog)));
         Button save = button(box, "Сохранить", true, () -> {});
-        button(box, "Закрыть", false, dialog::dismiss);
+        compactAction(box, "Адрес разработчиков", () -> url.setText(panel.vault.recommended()));
+        compactAction(
+                box, "Сбросить привязку", () -> confirmReset(false, () -> resetBinding(dialog)));
         save.setOnClickListener(
                 v -> {
                     try {
@@ -1791,8 +1908,12 @@ public final class MainActivity extends Activity {
         LinearLayout body = column(0);
         label(body, "Обновления", 25, Color.WHITE, true);
         detailValue(body, "Установлена", BuildConfig.VERSION_NAME);
-        if (displayedProfile != null && !displayedProfile.isNull("client_release"))
-            detailValue(body, "Версия от панели", displayedProfile.optString("client_release"));
+        detailValue(
+                body,
+                "Версия от панели",
+                displayedProfile == null || displayedProfile.isNull("client_release")
+                        ? "Нет данных"
+                        : displayedProfile.optString("client_release"));
         updateButton =
                 button(
                         body,

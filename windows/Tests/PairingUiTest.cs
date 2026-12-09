@@ -74,6 +74,11 @@ internal static class PairingUiTest
                 Click(button);
                 if (!shown) throw new Exception("Reset did not present a dialog");
             }
+            var warning=new BindingDialog(window,"Русский VPN");
+            if(warning.ShowDialog()==true || !((TextBlock)warning.FindName("Explanation")).Text.Contains("ненадолго"))
+                throw new Exception("Cancelling a connection switch must return without confirmation");
+            confirm=true;
+            if(new BindingDialog(window,"Русский VPN").ShowDialog()!=true)throw new Exception("Switch action did not confirm");
             Respond(false);
             if (Vault.Read().Device?.Challenge != device.Challenge) throw new Exception("Cancellation cleared the device");
             Respond(true);
@@ -151,6 +156,19 @@ internal static class PairingUiTest
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
                 ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
                 throw new Exception("Settings must open the five-section menu");
+            var sections=(StackPanel)window.FindName("DetailContent");
+            Click((Button)sections.Children[0]);
+            window.UpdateLayout();
+            var editor=(TrafficDialog)sections.Children[0];
+            if(!((TextBox)editor.FindName("Entries")).IsVisible || !((TextBox)editor.FindName("VpnEntries")).IsVisible)
+                throw new Exception("Both traffic directions must be visible while editing a draft");
+            Click((Button)editor.FindName("ProfilePicker"));
+            if(!((StackPanel)editor.FindName("Library")).IsVisible)throw new Exception("Template library did not open");
+            var library=(StackPanel)editor.FindName("Library");
+            Click(library.Children.OfType<Button>().Single());
+            if(!((TextBox)editor.FindName("TemplateName")).IsVisible)throw new Exception("Local template form did not open");
+            Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("BackDetail"));
+            Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
             Click((Button)window.FindName("RoutesDot"));
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));

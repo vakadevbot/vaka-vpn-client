@@ -360,7 +360,7 @@ final class Panel {
             }
             JSONObject receipt = new JSONObject(new String(reply.body(), StandardCharsets.UTF_8));
             JSONObject envelope = receipt.optJSONObject("profile");
-            JSONObject next = envelope == null ? fetchProfile() : verifyAndSave(data, envelope);
+            JSONObject next = envelope == null ? fetchProfile(0) : verifyAndSave(data, envelope, 0);
             if (next.getLong("connection") != receipt.getLong("id"))
                 throw new IOException("Подключение изменилось. Обновите список маршрутов.");
             if (preset != null) {
@@ -407,11 +407,18 @@ final class Panel {
 
     JSONObject refresh() throws Exception {
         synchronized (profileRequests) {
-            return fetchProfile();
+            return fetchProfile(0);
         }
     }
 
-    private JSONObject fetchProfile() throws Exception {
+    JSONObject selectConnection(String challenge, JSONObject args) throws Exception {
+        synchronized (profileRequests) {
+            workspaceAction(challenge, "connection", args);
+            return fetchProfile(args.getLong("connection"));
+        }
+    }
+
+    private JSONObject fetchProfile(long expectedConnection) throws Exception {
         JSONObject data = state();
         if (!vault.origin().equals(data.getString("origin")))
             throw new ProfileStatus("Ожидаем подтверждения адреса панели");
@@ -463,7 +470,9 @@ final class Panel {
                 problem = new JSONObject(new String(reply.body(), StandardCharsets.UTF_8));
             } catch (org.json.JSONException ignored) {
             }
-            if (problem != null && problem.optJSONObject("catalog") != null) {
+            if (expectedConnection == 0
+                    && problem != null
+                    && problem.optJSONObject("catalog") != null) {
                 saveCatalog(data, nonce, problem.getJSONObject("catalog"));
                 BackendHealth.reachable(context, data.getString("origin"));
                 throw new CatalogRefreshed();
@@ -476,7 +485,9 @@ final class Panel {
             throw new ProfileStatus("Панель не выдала профиль (HTTP " + status + ")");
         JSONObject profile =
                 verifyAndSave(
-                        data, new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)));
+                        data,
+                        new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)),
+                        expectedConnection);
         BackendHealth.reachable(context, data.getString("origin"));
         return profile;
     }
@@ -510,8 +521,8 @@ final class Panel {
         if (!previous.equals(screenFields(profile))) revision++;
     }
 
-    private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope)
-            throws Exception {
+    private synchronized JSONObject verifyAndSave(
+            JSONObject requested, JSONObject envelope, long expectedConnection) throws Exception {
         JSONObject data = state();
         String challenge = data.getString("challenge");
         String key = envelope.getString("key");
@@ -529,6 +540,8 @@ final class Panel {
                 || !challenge.equals(profile.getString("challenge"))
                 || (old != null && profile.getLong("issued") < old.getLong("issued")))
             throw new SecurityException("Профиль устарел");
+        if (expectedConnection != 0 && profile.optLong("connection") != expectedConnection)
+            throw new ProfileStatus("Панель ещё не подтвердила выбранное подключение");
         configs(profile);
         String event = profile.optString("entryRevision");
         if (old != null && !event.isEmpty() && !event.equals(old.optString("entryRevision")))

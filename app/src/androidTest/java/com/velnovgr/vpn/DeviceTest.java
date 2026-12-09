@@ -46,6 +46,50 @@ public class DeviceTest {
         return views.stream().filter(View::isShown).findFirst().orElse(null);
     }
 
+    private static View frontWindow() {
+        var windows = android.view.inspector.WindowInspector.getGlobalWindowViews();
+        return windows.get(windows.size() - 1);
+    }
+
+    @Test
+    public void activeConnectionWarningDefersHandoffUntilConfirmed() {
+        var applied = new java.util.concurrent.atomic.AtomicInteger();
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(a -> a.confirmConnection("Русский VPN", applied::incrementAndGet));
+            activity.onActivity(a -> find(frontWindow(), Button.class, "Отмена").performClick());
+            assertEquals(0, applied.get());
+            activity.onActivity(a -> a.confirmConnection("Русский VPN", applied::incrementAndGet));
+            activity.onActivity(
+                    a -> find(frontWindow(), Button.class, "Переключить").performClick());
+            assertEquals(1, applied.get());
+        }
+    }
+
+    @Test
+    public void settingsOpensEditableRulesAndLocalTemplateForm() {
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(
+                    a -> item(a.getWindow().getDecorView(), "Настройки").performClick());
+            activity.onActivity(a -> item(frontWindow(), "Правила трафика").performClick());
+            activity.onActivity(
+                    a -> {
+                        View rules = frontWindow();
+                        assertNotNull(item(rules, "В обход VPN, по одному правилу"));
+                        assertNotNull(item(rules, "Через VPN, по одному правилу"));
+                        item(rules, "Шаблоны").performClick();
+                    });
+            activity.onActivity(
+                    a ->
+                            find(frontWindow(), Button.class, "Сохранить текущие как шаблон")
+                                    .performClick());
+            activity.onActivity(
+                    a -> {
+                        assertNotNull(find(frontWindow(), EditText.class, null));
+                        assertNotNull(find(frontWindow(), Button.class, "Сохранить на устройстве"));
+                    });
+        }
+    }
+
     @Test
     public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();

@@ -2,7 +2,7 @@
     Title="Привязка VakaVPN" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
     ResizeMode="NoResize" ShowInTaskbar="False" SizeToContent="Height" Width="392" WindowStartupLocation="CenterOwner"
     FontFamily="Segoe UI" FontSize="15" FocusManager.FocusedElement="{Binding ElementName=CancelAction}">
-  <Border Margin="8" Padding="24" CornerRadius="19" Background="#211E2B" BorderBrush="#52485E" BorderThickness="1">
+  <Border Margin="8" Padding="24" CornerRadius="19" Background="#1B1922" BorderBrush="#35313F" BorderThickness="1">
     <StackPanel>
       <Border Width="44" Height="44" CornerRadius="14" Background="#373044" HorizontalAlignment="Left">
         <Path Data="M 4,10 A 8,8 0 1 1 5,18 M 4,3 L 4,10 L 11,10"
