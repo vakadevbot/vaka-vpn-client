@@ -136,6 +136,15 @@ internal static class PairingUiTest
                 throw new Exception("Unavailable connection must still be removable");
             Click((Button)window.FindName("BackDetail"));
 
+            var country = new RouteParameter("country","Страна",[new ParameterValue("fr","🇫🇷 Франция")]);
+            catalog.SetValue(window, view with { Device = 1, Devices = null, CanCreateConnection = true, Routes = [new VakaVPN.Panel.RouteItem("fixed","Фиксированный VPN",[country])] });
+            draw.Invoke(window, null);
+            Click((Button)window.FindName("CreateProfile"));
+            var submitNew=(Button)window.FindName("SubmitNew");
+            if(submitNew.IsEnabled) throw new Exception("Route requires a country before creation");
+            Click(((StackPanel)window.FindName("AvailableRouteRows")).Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b)=="🇫🇷 Франция"));
+            if(!submitNew.IsEnabled) throw new Exception("Completed route cannot be created");
+            Click((Button)window.FindName("BackDetail"));
             catalog.SetValue(window, null);
             draw.Invoke(window, null);
             var dispatcher = window.Dispatcher;
@@ -255,7 +264,7 @@ internal static class PairingUiTest
             Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
-                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=6)
+                !((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Выйти из аккаунта"))
                 throw new Exception("Missing settings section");
             var sections=(StackPanel)window.FindName("DetailContent");
             Click((Button)sections.Children[5]);

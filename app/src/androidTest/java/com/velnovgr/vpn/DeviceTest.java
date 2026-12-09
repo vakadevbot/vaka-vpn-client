@@ -306,6 +306,28 @@ public class DeviceTest {
                             View dialog = sheet.getWindow().getDecorView();
                             assertTrue(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
+                            var country =
+                                    new JSONObject()
+                                            .put("id", "country")
+                                            .put("name", "Страна")
+                                            .put(
+                                                    "values",
+                                                    new JSONArray()
+                                                            .put(
+                                                                    new JSONObject()
+                                                                            .put("id", "fr")
+                                                                            .put(
+                                                                                    "name",
+                                                                                    "🇫🇷 Франция")));
+                            view.getJSONArray("routes")
+                                    .getJSONObject(0)
+                                    .put("parameters", new JSONArray().put(country));
+                            sheet.update(view);
+                            assertFalse(
+                                    find(dialog, Button.class, "Создать подключение").isEnabled());
+                            item(dialog, "🇫🇷 Франция").performClick();
+                            assertTrue(
+                                    find(dialog, Button.class, "Создать подключение").isEnabled());
                             openSheet.set(sheet);
 
                         } catch (Exception ex) {
