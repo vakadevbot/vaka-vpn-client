@@ -88,7 +88,7 @@ public partial class MainWindow
                 else {pendingFailure=text;nextInbox=DateTime.MinValue;tray.ShowBalloonTip(6000,"VakaVPN",text,System.Windows.Forms.ToolTipIcon.Warning);}
             }
             // Only reuse a prepared service. An automatic retry must never start a UAC prompt.
-            if(Amnezia.PreparedEntryIndex(current)!=null && operation.Wait(0)){
+            if(state.Traffic?.Enabled!=true && Amnezia.PreparedEntryIndex(current)!=null && operation.Wait(0)){
                 try {
                     if(targetOn && generation==intentGeneration){
                         attempts++;

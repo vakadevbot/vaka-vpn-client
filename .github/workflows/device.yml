@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         api: [30, 35]
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       ANDROID_PACKAGE_NAME: com.velnovgr.vpn
     steps:
@@ -18,6 +18,10 @@ jobs:
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: traffic/go.mod
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,6 +32,8 @@ jobs:
           packages: ""
           log-accepted-android-sdk-licenses: false
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.1.10909125' 'cmake;3.22.1'
+      - name: Build the isolated traffic engine
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125" python3 scripts/traffic-engine.py android --abi x86_64
       - run: |
           sudo apt-get -qq update
           sudo apt-get -qq install wireguard-tools
@@ -44,22 +50,6 @@ jobs:
             adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
             adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
             ./gradlew :app:connectedDebugAndroidTest
-            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/device-name.png > device-name.png
-            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/pairing.png > pairing.png
-            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/settings.png > settings.png
-            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/presets.png > presets.png
-            file presets.png | grep -q "PNG image data"
-            file settings.png | grep -q "PNG image data"
-            file device-name.png | grep -q "PNG image data"
-            file pairing.png | grep -q "PNG image data"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-pairing-ui-${{ matrix.api }}
-          path: |
-            device-name.png
-            pairing.png
-            settings.png
-            presets.png
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

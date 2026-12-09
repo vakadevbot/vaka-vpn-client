@@ -455,6 +455,8 @@ final class Panel {
                 || profile.getLong("connection") != catalog.getLong("connection"))
             throw new SecurityException();
         String previous = screenFields(profile);
+        if (catalog.has("traffic_presets"))
+            profile.put("traffic_presets", catalog.getJSONArray("traffic_presets"));
         profile.put("presets", catalog.getJSONArray("presets"))
                 .put("can_switch", catalog.getBoolean("can_switch"));
         vault.save(data);
@@ -517,6 +519,7 @@ final class Panel {
                     "device",
                     "protocol",
                     "route",
+                    "traffic_presets",
                     "presets",
                     "can_switch",
                     "entryRevision"

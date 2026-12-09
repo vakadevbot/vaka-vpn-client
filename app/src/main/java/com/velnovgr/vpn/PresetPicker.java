@@ -21,7 +21,8 @@ import java.util.Locale;
 
 final class PresetPicker extends Dialog {
     private final MainActivity host;
-    private final long connection;
+    private final java.util.function.Consumer<JSONObject> create;
+    private final long connection, device;
     private final String challenge;
     private final TextView count, empty, note;
     private final EditText search;
@@ -32,9 +33,16 @@ final class PresetPicker extends Dialog {
     private String selected;
 
     PresetPicker(MainActivity host, JSONObject profile) {
+        this(host, profile, null);
+    }
+
+    PresetPicker(
+            MainActivity host, JSONObject profile, java.util.function.Consumer<JSONObject> create) {
         super(host);
+        this.create = create;
         this.host = host;
         this.connection = profile.optLong("connection");
+        this.device = profile.optLong("device", -1);
         this.challenge = profile.optString("challenge");
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setTitle("Выберите маршрут");
@@ -70,7 +78,12 @@ final class PresetPicker extends Dialog {
         empty = host.label(box, "Маршруты не найдены", 15, MainActivity.MUTED, false);
         list.setEmptyView(empty);
         note = host.label(box, "", 13, MainActivity.MUTED, false);
-        apply = host.button(box, "Переключиться", true, this::confirm);
+        apply =
+                host.button(
+                        box,
+                        create == null ? "Переключиться" : "Создать подключение",
+                        true,
+                        this::confirm);
         adapter =
                 new BaseAdapter() {
                     public int getCount() {
@@ -118,6 +131,10 @@ final class PresetPicker extends Dialog {
         update(profile);
     }
 
+    boolean creating() {
+        return create != null;
+    }
+
     void open() {
         show();
         int height = host.getWindow().getDecorView().getHeight();
@@ -130,16 +147,18 @@ final class PresetPicker extends Dialog {
     void update(JSONObject next) {
         if (next == null
                 || next.optLong("connection") != connection
+                || (create != null && next.optLong("device", -1) != device)
                 || !challenge.equals(next.optString("challenge"))) {
             dismiss();
             return;
         }
         profile = next;
-        JSONArray items = profile.optJSONArray("presets");
+        JSONArray items = profile.optJSONArray(create == null ? "presets" : "routes");
         if (selected == null && items != null) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject p = items.optJSONObject(i);
-                if (p != null && p.optBoolean("active")) {
+                if (p != null
+                        && (p.optBoolean("active") || (create != null && items.length() == 1))) {
                     selected = key(p);
                     break;
                 }
@@ -161,13 +180,15 @@ final class PresetPicker extends Dialog {
 
     private void filter() {
         visible.clear();
-        JSONArray items = profile.optJSONArray("presets");
+        JSONArray items = profile.optJSONArray(create == null ? "presets" : "routes");
         String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
         int total = 0;
         if (items != null)
             for (int i = 0; i < items.length(); i++) {
                 JSONObject p = items.optJSONObject(i);
-                if (p == null || !Engines.vpn.versions().contains(p.optString("protocol")))
+                if (p == null
+                        || (create == null
+                                && !Engines.vpn.versions().contains(p.optString("protocol"))))
                     continue;
                 total++;
                 if ((p.optString("name") + " " + route(p)).toLowerCase(Locale.ROOT).contains(query))
@@ -187,8 +208,9 @@ final class PresetPicker extends Dialog {
 
     private void updateControls() {
         JSONObject p = chosen();
-        boolean permitted = profile.optBoolean("can_switch");
-        boolean enable = permitted && p != null && host.canChooseRoute(p);
+        boolean permitted =
+                profile.optBoolean(create == null ? "can_switch" : "can_create_connection");
+        boolean enable = permitted && p != null && (create != null || host.canChooseRoute(p));
         apply.setEnabled(enable);
         apply.setAlpha(enable ? 1 : .45f);
         note.setText(
@@ -197,14 +219,15 @@ final class PresetPicker extends Dialog {
                         : TunnelService.running
                                 ? "VPN ненадолго переподключится."
                                 : "Подключение и ключи сохранятся.");
-        note.setVisibility(!permitted || enable ? View.VISIBLE : View.GONE);
+        note.setVisibility(create == null && (!permitted || enable) ? View.VISIBLE : View.GONE);
     }
 
     private void confirm() {
         JSONObject p = chosen();
         if (p == null || !apply.isEnabled()) return;
         dismiss();
-        host.changePreset(challenge, connection, p);
+        if (create != null) create.accept(p);
+        else host.changePreset(challenge, connection, p);
     }
 
     private LinearLayout row(JSONObject p) {
@@ -233,6 +256,7 @@ final class PresetPicker extends Dialog {
                         MainActivity.MUTED,
                         false);
         desc.setPadding(0, 0, 0, 0);
+        if (route.isEmpty() && !p.has("protocol")) desc.setVisibility(View.GONE);
         if (p.optBoolean("active")) {
             TextView active = host.label(row, "Активен", 11, 0xffa7ddc2, true);
             active.setBackground(host.shape(0xff27362e, 6));

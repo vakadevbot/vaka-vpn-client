@@ -334,7 +334,7 @@ public partial class MainWindow : Window
         } catch (CatalogOnly metadata) when (profile != null) {
             token.ThrowIfCancellationRequested();
             catalogOnly = true;
-            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch };
+            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets };
             return;
         }
         token.ThrowIfCancellationRequested();
@@ -421,6 +421,17 @@ public partial class MainWindow : Window
     }, wait: true);
     private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
     private async void Retry(object s, RoutedEventArgs e) => await Refresh();
+    private async void OpenTraffic(object s,RoutedEventArgs args){
+        var dialog=new TrafficDialog(this,state.Traffic??new TrafficPolicy(),profile?.TrafficPresets??[]);
+        if(dialog.ShowDialog()!=true)return;
+        await Run(async()=>{
+            int index=profile==null?0:Amnezia.PreparedEntryIndex(profile)??0;
+            bool active=Amnezia.IsActive(Amnezia.Status());
+            var old=state.Traffic;Vault.Save(state=state with{Traffic=dialog.Result});
+            try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
+            catch{Vault.Save(state=state with{Traffic=old});throw;}
+        },true);
+    }
     private void OpenSettings(object s, RoutedEventArgs e) {
         Settings.Visibility = Visible(Settings.Visibility != Visibility.Visible); Address.Text = state.Address;
         if (Settings.Visibility == Visibility.Visible) Address.Focus();

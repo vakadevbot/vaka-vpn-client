@@ -229,7 +229,8 @@ public final class MainActivity extends Activity {
             if (workspace != null
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
-            if (picker != null && picker.isShowing()) picker.update(profile);
+            if (picker != null && picker.isShowing())
+                picker.update(picker.creating() ? workspace : profile);
             boolean unavailable =
                     displayedHealth.equals("down")
                             || displayedHealth.equals("offline")
@@ -372,14 +373,11 @@ public final class MainActivity extends Activity {
                                 "Создать подключение",
                                 true,
                                 () -> {
-                                    String[] names = new String[routes.length()];
-                                    for (int i = 0; i < names.length; i++)
-                                        names[i] = routes.optJSONObject(i).optString("name");
-                                    new android.app.AlertDialog.Builder(this)
-                                            .setTitle("Выберите маршрут")
-                                            .setItems(
-                                                    names,
-                                                    (dialog, index) -> {
+                                    picker =
+                                            new PresetPicker(
+                                                    this,
+                                                    view,
+                                                    route -> {
                                                         try {
                                                             JSONObject args =
                                                                     new JSONObject()
@@ -391,17 +389,16 @@ public final class MainActivity extends Activity {
                                                                                             .toString())
                                                                             .put(
                                                                                     "preset",
-                                                                                    routes.getJSONObject(
-                                                                                                    index)
-                                                                                            .get(
-                                                                                                    "id"));
+                                                                                    route.get(
+                                                                                            "id"));
                                                             applyWorkspace(
                                                                     view, "connections", args);
-                                                        } catch (Exception e) {
+                                                        } catch (org.json.JSONException invalid) {
                                                             message("Маршрут недоступен");
                                                         }
-                                                    })
-                                            .show();
+                                                    });
+                                    picker.setOnDismissListener(d -> picker = null);
+                                    picker.open();
                                 })
                         .setEnabled(!workspaceBusy);
         }
@@ -1013,7 +1010,8 @@ public final class MainActivity extends Activity {
                 || (!TunnelService.running
                         && startRequestedUntil > android.os.SystemClock.elapsedRealtime())) return;
         if (TunnelService.running) {
-            stopService(new Intent(this, TunnelService.class));
+            if (TunnelService.running)
+                startService(new Intent(this, TunnelService.class).setAction("stop"));
             return;
         }
         ClientJournal.add(this, "Запрошено подключение VPN");
@@ -1126,7 +1124,8 @@ public final class MainActivity extends Activity {
 
     private void resetBinding(Dialog settings) {
         if (settings != null) settings.dismiss();
-        stopService(new Intent(this, TunnelService.class));
+        if (TunnelService.running)
+            startService(new Intent(this, TunnelService.class).setAction("stop"));
         ++switchSequence;
         switchOperation = null;
         awaitingConnection = 0;
@@ -1177,7 +1176,7 @@ public final class MainActivity extends Activity {
         showDialog(dialog, body);
     }
 
-    private void showDialog(Dialog dialog, LinearLayout body) {
+    void showDialog(Dialog dialog, LinearLayout body) {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
         dialog.setContentView(scroll);
@@ -1200,6 +1199,18 @@ public final class MainActivity extends Activity {
         label(box, title, 26, Color.WHITE, true);
         label(box, "VakaVPN · Версия " + BuildConfig.VERSION_NAME, 15, ACCENT, true);
         if (!addressOnly) {
+            button(
+                    box,
+                    "Раздельное туннелирование и Kill Switch",
+                    false,
+                    () -> {
+                        dialog.dismiss();
+                        try {
+                            new TrafficSheet(this);
+                        } catch (Exception e) {
+                            ClientErrors.report(this, "Не удалось открыть правила трафика");
+                        }
+                    });
             updateButton =
                     button(
                             box,

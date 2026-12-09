@@ -26,3 +26,13 @@ python3 -c 'import socketserver
 class Peer(socketserver.BaseRequestHandler):
     def handle(self): self.request.sendall(b"V")
 socketserver.ThreadingTCPServer(("10.77.0.1",8081), Peer).serve_forever()' </dev/null >/dev/null 2>&1 &
+# A TCP peer reports which source reached it. Android tests can distinguish
+# a tunneled connection from a physical-network fallback after a peer outage.
+python3 -c 'import socketserver, threading
+class Peer(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.recv(1)
+        self.request.sendall(b"T" if self.client_address[0]=="10.77.0.2" else b"D")
+local=socketserver.ThreadingTCPServer(("127.0.0.1",8082), Peer)
+threading.Thread(target=local.serve_forever,daemon=True).start()
+socketserver.ThreadingTCPServer(("10.77.0.1",8082), Peer).serve_forever()' </dev/null >/dev/null 2>&1 &

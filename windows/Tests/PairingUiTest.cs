@@ -135,16 +135,6 @@ internal static class PairingUiTest
                     throw new Exception($"VPN button size at window width {width}: {bounds}");
                 if (((Image)window.FindName("Brand")).Source is not DrawingImage)
                     throw new Exception("The header logo must stay vector at every DPI.");
-                if (width == 380) {
-                    var view = (FrameworkElement)window.Content;
-                    var png = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth * 1.5),
-                        (int)Math.Ceiling(view.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
-                    png.Render(view);
-                    var encoder = new PngBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(png));
-                    using var file = System.IO.File.Create(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "windows-connection.png"));
-                    encoder.Save(file);
-                }
             }
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));
             var cancel = (Button)window.FindName("CancelPreset");

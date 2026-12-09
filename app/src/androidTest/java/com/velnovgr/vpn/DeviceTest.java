@@ -40,31 +40,6 @@ public class DeviceTest {
         return null;
     }
 
-    private static void saveScreen(String name) throws Exception {
-        var instrumentation = InstrumentationRegistry.getInstrumentation();
-        instrumentation.waitForIdleSync();
-        var screenshot = instrumentation.getUiAutomation().takeScreenshot();
-        assertNotNull(screenshot);
-        var resolver = instrumentation.getTargetContext().getContentResolver();
-        var values = new android.content.ContentValues();
-        var images = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-        values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
-        values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
-        values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/VakaVPN-Test");
-        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
-        var uri = resolver.insert(images, values);
-        assertNotNull(uri);
-        try (var file = resolver.openOutputStream(uri)) {
-            assertNotNull(file);
-            assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file));
-            values.clear();
-            values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
-            resolver.update(uri, values, null, null);
-        } finally {
-            screenshot.recycle();
-        }
-    }
-
     @Test
     public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -121,7 +96,7 @@ public class DeviceTest {
                         assertNull(find(root, EditText.class, null));
                         assertNotNull(find(root, Button.class, "Продолжить в кабинете"));
                     });
-            saveScreen("device-name");
+
             screen.onActivity(
                     a -> {
                         var gears = new java.util.ArrayList<View>();
@@ -145,7 +120,7 @@ public class DeviceTest {
                                     View.FIND_VIEWS_WITH_TEXT);
                         assertEquals(1, matches.size());
                     });
-            saveScreen("settings");
+
             assertFalse(panel.state().has("secret"));
         }
     }
@@ -170,6 +145,7 @@ public class DeviceTest {
         field.setAccessible(true);
         var draw = MainActivity.class.getDeclaredMethod("draw");
         draw.setAccessible(true);
+        var openSheet = new java.util.concurrent.atomic.AtomicReference<PresetPicker>();
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
             screen.onActivity(
                     a -> {
@@ -195,9 +171,39 @@ public class DeviceTest {
                                                                     .put("status", "Active")));
                             draw.invoke(a);
                             assertNotNull(find(root, Button.class, "Офис"));
+                            view.put("can_create_connection", true)
+                                    .put(
+                                            "routes",
+                                            new JSONArray()
+                                                    .put(
+                                                            new JSONObject()
+                                                                    .put("name", "По умолчанию")
+                                                                    .put("id", JSONObject.NULL)));
+                            draw.invoke(a);
+                            assertTrue(
+                                    find(root, Button.class, "Создать подключение").performClick());
+                            var pickerField = MainActivity.class.getDeclaredField("picker");
+                            pickerField.setAccessible(true);
+                            PresetPicker sheet = (PresetPicker) pickerField.get(a);
+                            assertTrue(sheet.creating() && sheet.isShowing());
+                            View dialog = sheet.getWindow().getDecorView();
+                            assertTrue(
+                                    find(dialog, Button.class, "Создать подключение").isEnabled());
+                            openSheet.set(sheet);
+
                         } catch (Exception ex) {
                             throw new AssertionError(ex);
                         }
+                    });
+            screen.onActivity(
+                    a -> {
+                        openSheet.get().cancel();
+                        assertTrue(
+                                find(
+                                                a.getWindow().getDecorView(),
+                                                Button.class,
+                                                "Создать подключение")
+                                        .isShown());
                     });
         } finally {
             panel.vault.clear();
@@ -220,7 +226,7 @@ public class DeviceTest {
                                 challenge.substring(0, 8).toUpperCase(java.util.Locale.ROOT),
                                 code.getText().toString().replace(" ", ""));
                     });
-            saveScreen("pairing");
+
             for (boolean reset : new boolean[] {false, true}) {
                 screen.onActivity(
                         a ->
@@ -425,7 +431,7 @@ public class DeviceTest {
                         }
                         fail("Preset picker missing");
                     });
-            saveScreen("presets");
+
             screen.onActivity(
                     a -> {
                         for (View root :
@@ -452,9 +458,111 @@ public class DeviceTest {
         }
     }
 
+    private static void stopTunnel(Context ctx) throws Exception {
+        if (TunnelService.running)
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("stop"));
+        long until = android.os.SystemClock.elapsedRealtime() + 10000;
+        while ((TunnelService.running || Panel.get(ctx).network(true) != null)
+                && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100);
+        assertFalse("VPN still running after stop", TunnelService.running);
+    }
+
+    private static int trafficByte(String host) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, 8082), 1600);
+            s.setSoTimeout(1800);
+            s.getOutputStream().write(1);
+            return s.getInputStream().read();
+        } catch (java.io.IOException e) {
+            return -1;
+        }
+    }
+
+    private static void waitForTraffic(String host, int expected, long seconds) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + seconds * 1000;
+        int got;
+        do {
+            got = trafficByte(host);
+            if (got == expected) return;
+            Thread.sleep(150);
+        } while (android.os.SystemClock.elapsedRealtime() < until);
+        assertEquals("Unexpected traffic path for " + host, expected, got);
+    }
+
+    @Test
+    public void killSwitchKeepsExplicitExceptionWhenPeerDrops() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Context fixture = InstrumentationRegistry.getInstrumentation().getContext();
+        String offline =
+                new String(
+                                Panel.read(fixture.getAssets().open("tunnel.conf"), 8192),
+                                StandardCharsets.UTF_8)
+                        .replace("[Interface]", "[Interface]\nDNS = 1.1.1.1");
+        Panel panel = Panel.get(ctx);
+        var prefs = ctx.getSharedPreferences("traffic", Context.MODE_PRIVATE);
+        String previous = prefs.getString("rules", null);
+        panel.vault.setOrigin("https://127.0.0.1:1");
+        try {
+            panel.pair("Traffic test");
+            JSONObject profile =
+                    new JSONObject()
+                            .put("format", "amneziawg-conf")
+                            .put("protocol", "1")
+                            .put("config", offline.replace(":51821", ":51820"))
+                            .put("device", "Emulator")
+                            .put("account", "Test")
+                            .put("relays", new JSONArray());
+            panel.vault.save(panel.state().put("profile", profile));
+            prefs.edit()
+                    .putString(
+                            "rules",
+                            new JSONObject()
+                                    .put("split", true)
+                                    .put("kill_switch", true)
+                                    .put("sites", new JSONArray().put("10.0.2.2"))
+                                    .put("site_action", "direct")
+                                    .toString())
+                    .commit();
+            ctx.startForegroundService(new Intent(ctx, TunnelService.class).setAction("start"));
+            waitForTraffic("10.77.0.1", 'T', 45);
+            waitForTraffic("10.0.2.2", 'D', 10);
+            profile.put("config", offline);
+            panel.vault.save(panel.state().put("profile", profile));
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.77.0.1", -1, 35);
+            for (int i = 0; i < 3; i++) {
+                assertEquals('D', trafficByte("10.0.2.2"));
+                assertEquals(-1, trafficByte("10.77.0.1"));
+            }
+            JSONObject appRules =
+                    new JSONObject()
+                            .put("split", true)
+                            .put("kill_switch", true)
+                            .put("app_action", "direct")
+                            .put("android_apps", new JSONArray().put(ctx.getPackageName()));
+            prefs.edit().putString("rules", appRules.toString()).commit();
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.0.2.2", 'D', 20);
+            appRules.put("android_apps", new JSONArray().put("com.example.someotherapp"));
+            prefs.edit().putString("rules", appRules.toString()).commit();
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.0.2.2", -1, 25);
+            profile.put("config", offline.replace(":51821", ":51820"));
+            panel.vault.save(panel.state().put("profile", profile));
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.77.0.1", 'T', 45);
+        } finally {
+            stopTunnel(ctx);
+            prefs.edit().putString("rules", previous).commit();
+            panel.vault.clear();
+            panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
+        }
+    }
+
     @Test
     public void cachedBackupCarriesTrafficAfterPrimaryFails() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        stopTunnel(ctx);
         Context fixture = InstrumentationRegistry.getInstrumentation().getContext();
         String config =
                 new String(
@@ -507,7 +615,7 @@ public class DeviceTest {
             }
             assertTrue("No response from the private peer through standby", received);
         } finally {
-            ctx.stopService(new Intent(ctx, TunnelService.class));
+            stopTunnel(ctx);
             panel.vault.clear();
             panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
         }

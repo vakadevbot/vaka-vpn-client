@@ -25,6 +25,8 @@ android {
         buildConfigField("String", "PANEL_ORIGIN", "\"" + channel["origin"] + "\"")
         buildConfigField("long", "PANEL_REVISION", channel["revision"].toString() + "L")
     }
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("trafficNative"))
+    packaging { jniLibs.useLegacyPackaging = true }
     buildTypes { debug { applicationIdSuffix = ".debug" } }
     buildFeatures { buildConfig = true }
 }

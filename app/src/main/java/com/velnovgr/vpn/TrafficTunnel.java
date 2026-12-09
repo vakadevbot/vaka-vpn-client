@@ -1,0 +1,248 @@
+package com.velnovgr.vpn;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LocalServerSocket;
+import android.net.LocalSocket;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.system.Os;
+import android.system.OsConstants;
+
+import org.json.JSONObject;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+/** The VPN service retains the TUN descriptor while the protected transport reconnects. */
+final class TrafficTunnel implements AutoCloseable {
+    private final VpnService service;
+    private ParcelFileDescriptor tun;
+    private LocalServerSocket server;
+    private Process child;
+    private ExecutorService calls;
+    private BufferedReader replies;
+    private final ExecutorService responses = Executors.newSingleThreadExecutor();
+
+    TrafficTunnel(VpnService service) {
+        this.service = service;
+    }
+
+    static JSONObject settings(Context c) throws Exception {
+        return new JSONObject(
+                c.getSharedPreferences("traffic", Context.MODE_PRIVATE).getString("rules", "{}"));
+    }
+
+    static boolean enabled(JSONObject settings) {
+        return settings.optBoolean("split") || settings.optBoolean("kill_switch");
+    }
+
+    boolean active() {
+        return child != null && child.isAlive() && tun != null;
+    }
+
+    private String core() {
+        return new File(service.getApplicationInfo().nativeLibraryDir, "libvaka_traffic.so")
+                .getPath();
+    }
+
+    static void validate(Context context, String policy) throws Exception {
+        Process process =
+                new ProcessBuilder(
+                                new File(
+                                                context.getApplicationInfo().nativeLibraryDir,
+                                                "libvaka_traffic.so")
+                                        .toString(),
+                                "--validate")
+                        .start();
+        try {
+            try (OutputStream out = process.getOutputStream()) {
+                out.write(policy.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!process.waitFor(4, TimeUnit.SECONDS) || process.exitValue() != 0)
+                throw new IOException("Недопустимые правила");
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    void apply(String nativeConfig, String protocol, JSONObject policy) throws Exception {
+        if (tun == null) {
+            tun =
+                    service.new Builder()
+                            .setSession("VakaVPN")
+                            .setMtu(1280)
+                            .addAddress("198.18.0.1", 30)
+                            .addAddress("fdfe:dcba:9876::1", 126)
+                            .addDnsServer("198.18.0.2")
+                            .addDnsServer("fdfe:dcba:9876::2")
+                            .addRoute("0.0.0.0", 0)
+                            .addRoute("::", 0)
+                            .establish();
+            if (tun == null) throw new IOException("Android не создал VPN-интерфейс");
+        }
+        if (server == null) {
+            String name = "vakavpn-" + UUID.randomUUID();
+            LocalServerSocket socket = new LocalServerSocket(name);
+            server = socket;
+            calls = Executors.newCachedThreadPool();
+            ExecutorService pool = calls;
+            pool.execute(
+                    () -> {
+                        try {
+                            while (!pool.isShutdown()) {
+                                LocalSocket c = socket.accept();
+                                try {
+                                    pool.execute(() -> serve(c));
+                                } catch (RejectedExecutionException e) {
+                                    c.close();
+                                }
+                            }
+                        } catch (IOException ignored) {
+                        }
+                    });
+        }
+        if (child == null || !child.isAlive()) {
+            ProcessBuilder pb =
+                    new ProcessBuilder(
+                            core(),
+                            server.getLocalSocketAddress().getName(),
+                            service.getFilesDir().toString());
+            pb.redirectError(new File("/dev/null"));
+            child = pb.start();
+            replies =
+                    new BufferedReader(
+                            new InputStreamReader(child.getInputStream(), StandardCharsets.UTF_8));
+        }
+        org.json.JSONArray dns = new org.json.JSONArray();
+        var network = Panel.get(service).network(false);
+        var lp = service.getSystemService(ConnectivityManager.class).getLinkProperties(network);
+        if (lp != null) for (var ip : lp.getDnsServers()) dns.put(ip.getHostAddress());
+        JSONObject req =
+                new JSONObject()
+                        .put("physical_dns", dns)
+                        .put("protocol", protocol)
+                        .put("config", nativeConfig)
+                        .put("policy", policy);
+        OutputStream out = child.getOutputStream();
+        out.write((req + "\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        if (!awaitReply()) throw new IOException("Движок не применил правила трафика");
+    }
+
+    boolean available() {
+        try {
+            if (!active()) return false;
+            child.getOutputStream().write("probe\n".getBytes(StandardCharsets.US_ASCII));
+            child.getOutputStream().flush();
+            return awaitReply();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean awaitReply() throws Exception {
+        BufferedReader reader = replies;
+        Future<Boolean> answer =
+                responses.submit(
+                        () -> {
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                if ("READY".equals(line)) return true;
+                                if ("FAILED".equals(line)) return false;
+                            }
+                            return false;
+                        });
+        try {
+            return answer.get(12, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            child.destroyForcibly();
+            throw new IOException("Движок трафика не ответил", e);
+        }
+    }
+
+    private static InetSocketAddress endpoint(String s) throws Exception {
+        URI uri = new URI("udp://" + s);
+        return new InetSocketAddress(InetAddress.getByName(uri.getHost()), uri.getPort());
+    }
+
+    private void serve(LocalSocket c) {
+        try (c) {
+            if (c.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
+            c.setSoTimeout(3000);
+            BufferedReader in =
+                    new BufferedReader(
+                            new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+            String line = in.readLine();
+            OutputStream out = c.getOutputStream();
+            if ("tun".equals(line)) {
+                ParcelFileDescriptor owner = tun;
+                if (owner != null) {
+                    c.setFileDescriptorsForSend(new FileDescriptor[] {owner.getFileDescriptor()});
+                    out.write(1);
+                    out.flush();
+                }
+            } else if ("protect".equals(line)) {
+                FileDescriptor[] fds = c.getAncillaryFileDescriptors();
+                boolean ok = false;
+                if (fds != null)
+                    for (FileDescriptor fd : fds) {
+                        try (ParcelFileDescriptor dup = ParcelFileDescriptor.dup(fd)) {
+                            if (fds.length == 1) ok = service.protect(dup.getFd());
+                        } finally {
+                            Os.close(fd);
+                        }
+                    }
+                out.write(ok ? 1 : 0);
+            } else if (line != null && (line.startsWith("owner ") || line.startsWith("package "))) {
+                String[] parts = line.split(" ");
+                String result = "";
+                int uid = -1;
+                if (parts.length == 2 && parts[0].equals("package"))
+                    uid = Integer.parseInt(parts[1]);
+                if (parts.length == 4) {
+                    if (Build.VERSION.SDK_INT < 29) result = "LEGACY";
+                    else
+                        uid =
+                                service.getSystemService(ConnectivityManager.class)
+                                        .getConnectionOwnerUid(
+                                                "tcp".equalsIgnoreCase(parts[1])
+                                                        ? OsConstants.IPPROTO_TCP
+                                                        : OsConstants.IPPROTO_UDP,
+                                                endpoint(parts[2]),
+                                                endpoint(parts[3]));
+                }
+                if (uid >= 0) {
+                    String[] packages = service.getPackageManager().getPackagesForUid(uid);
+                    if (packages != null && packages.length == 1) result = packages[0];
+                }
+                out.write((result + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void close() {
+        if (child != null) {
+            child.destroyForcibly();
+            child = null;
+        }
+        try {
+            if (server != null) server.close();
+        } catch (IOException ignored) {
+        }
+        server = null;
+        if (calls != null) calls.shutdownNow();
+        responses.shutdownNow();
+        try {
+            if (tun != null) tun.close();
+        } catch (IOException ignored) {
+        }
+        tun = null;
+    }
+}

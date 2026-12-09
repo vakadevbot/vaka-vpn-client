@@ -4,9 +4,9 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Service;
 import android.content.Intent;
 import android.net.Network;
+import android.net.VpnService;
 import android.os.IBinder;
 import android.os.SystemClock;
 
@@ -20,7 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-public final class TunnelService extends Service {
+public final class TunnelService extends VpnService {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
     static volatile String activeEndpoint = "", verifiedRoute = "";
@@ -47,7 +47,8 @@ public final class TunnelService extends Service {
     private java.util.concurrent.ScheduledFuture<?> task;
     private Panel panel;
     private VpnEngine engine;
-    private String applied = "";
+    private String applied = "", appliedPolicy = "";
+    private TrafficTunnel traffic;
     private int index, failures;
     private long refreshed, lastHealthCheck;
     private final java.util.concurrent.ExecutorService profileWorker =
@@ -62,7 +63,13 @@ public final class TunnelService extends Service {
     };
 
     public IBinder onBind(Intent intent) {
-        return null;
+        return super.onBind(intent);
+    }
+
+    @Override
+    public void onRevoke() {
+        stopTunnel();
+        stopSelf();
     }
 
     @Override
@@ -116,6 +123,7 @@ public final class TunnelService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || "stop".equals(intent.getAction())) {
+            stopTunnel();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -138,9 +146,14 @@ public final class TunnelService extends Service {
         return START_NOT_STICKY;
     }
 
+    private boolean engineActive() {
+        return traffic == null ? engine.active() : traffic.active();
+    }
+
     private boolean hasInternet() {
+        if (traffic != null) return traffic.available();
         Network vpn = panel.network(true);
-        if (vpn == null || !engine.active()) return false;
+        if (vpn == null || !engineActive()) return false;
         for (String probe : CHECKS) {
             HttpURLConnection c = null;
             try {
@@ -166,7 +179,7 @@ public final class TunnelService extends Service {
                 stopSelf();
                 return;
             }
-            if (!applied.isEmpty() && !engine.active()) {
+            if (!applied.isEmpty() && !engineActive()) {
                 applied = "";
                 activeEndpoint = "";
                 show("Туннель прерван · переподключаемся");
@@ -217,12 +230,25 @@ public final class TunnelService extends Service {
             int retained = configs.indexOf(applied);
             if (retained >= 0) index = retained;
             else if (index >= configs.size()) index = 0;
-            if (!configs.get(index).equals(applied)) {
+            JSONObject policy = TrafficTunnel.settings(this);
+            String policyKey = policy.toString();
+            if (!configs.get(index).equals(applied) || !appliedPolicy.equals(policyKey)) {
                 connectedSince = 0;
                 verifiedConnection = 0;
                 appliedConnection = 0;
                 attempts++;
-                engine.connect(configs.get(index));
+                if (TrafficTunnel.enabled(policy)) {
+                    if (traffic == null) traffic = new TrafficTunnel(this);
+                    traffic.apply(configs.get(index), profile.getString("protocol"), policy);
+                    if (engine.active()) engine.disconnect();
+                } else {
+                    engine.connect(configs.get(index));
+                    if (traffic != null) {
+                        traffic.close();
+                        traffic = null;
+                    }
+                }
+                appliedPolicy = policyKey;
                 appliedConnection = profile.optLong("connection");
                 applied = configs.get(index);
                 activeEndpoint = Panel.endpoint(applied);
@@ -255,7 +281,9 @@ public final class TunnelService extends Service {
                 verifiedRoute = "";
                 show("Интернет недоступен · переподключаем VPN");
                 maybeReport(profile, wasConnected ? "internet_lost" : "no_internet");
-                engine.disconnect();
+                // Keep the classifier and both default routes alive through a peer outage.
+                // Re-applying the next peer swaps its upstream transport in place.
+                if (traffic == null) engine.disconnect();
                 activeEndpoint = "";
                 applied = "";
                 index = (index + 1) % configs.size();
@@ -297,8 +325,8 @@ public final class TunnelService extends Service {
         }
     }
 
-    @Override
-    public void onDestroy() {
+    private synchronized void stopTunnel() {
+        if (stopping) return;
         stopping = true;
         profileWorker.shutdownNow();
         if (task != null) task.cancel(false);
@@ -312,11 +340,20 @@ public final class TunnelService extends Service {
         worker.execute(
                 () -> {
                     try {
+                        if (traffic != null) {
+                            traffic.close();
+                            traffic = null;
+                        }
                         engine.disconnect();
                     } catch (Exception ignored) {
                     }
                 });
         stopForeground(STOP_FOREGROUND_REMOVE);
+    }
+
+    @Override
+    public void onDestroy() {
+        stopTunnel();
         super.onDestroy();
     }
 }

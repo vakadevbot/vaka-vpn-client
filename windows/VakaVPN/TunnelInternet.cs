@@ -10,6 +10,10 @@ internal static class TunnelInternet
     // network must not mask a dead tunnel or trigger a false recovery.
     internal static async Task<bool> Available(Profile profile, CancellationToken token)
     {
+        if(Amnezia.TrafficActive){
+            var value=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\"+Amnezia.TrafficService,"VerifiedAt",0L);
+            return value is long stamp && DateTimeOffset.UtcNow.ToUnixTimeSeconds()-stamp is >=0 and <20;
+        }
         var addressLine=Regex.Match(profile.Config,@"(?im)^\s*Address\s*=\s*([\d.]+)/");
         if(!IPAddress.TryParse(addressLine.Groups[1].Value,out var ip))return false;
         var nic=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n=>n.OperationalStatus==OperationalStatus.Up &&
