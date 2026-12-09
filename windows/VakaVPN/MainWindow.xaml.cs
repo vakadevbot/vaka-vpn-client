@@ -822,10 +822,15 @@ public partial class MainWindow : Window
     private async void Toggle(object s, RoutedEventArgs e)
     {
         if(switchOperation.HasValue){if(!undoing)UndoPreset(s,e);return;}
-        if (changingTunnel) return;
+        await SetTunnelEnabled(!(targetOn || Amnezia.IsActive(Amnezia.Status())));
+    }
+
+    private async Task SetTunnelEnabled(bool enabled)
+    {
+        bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
+        if (changingTunnel || enabled == up) return;
         polling?.Cancel();
         changingTunnel = true;
-        bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
         stopping=up;
         Orbit.Update(true, false,up);
         int selectedIndex=selectedEntryIndex;
