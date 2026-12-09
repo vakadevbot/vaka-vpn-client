@@ -70,6 +70,7 @@ public class DeviceTest {
                 fixture.toPath(),
                 cached.toPath(),
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Updates.verify(ctx, cached, "v0.1.999999");
         var release =
                 new Updates.Release(
                         "v0.1.999999",

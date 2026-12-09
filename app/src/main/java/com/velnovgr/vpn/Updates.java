@@ -147,6 +147,8 @@ final class Updates {
                         "Обновление · " + version + " · используем проверенный APK с устройства");
                 return apk;
             } catch (SecurityException invalid) {
+                ClientJournal.add(
+                        context, "Обновление · кеш APK отклонён · " + invalid.getMessage());
                 if (!apk.delete()) throw new IOException("Недоступен кеш APK");
             }
         }
@@ -197,20 +199,27 @@ final class Updates {
         }
     }
 
-    private static void verify(Context context, File apk, String version) throws Exception {
+    static void verify(Context context, File apk, String version) throws Exception {
         PackageManager pm = context.getPackageManager();
         PackageInfo installed =
                 pm.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNATURES);
         PackageInfo next = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNATURES);
-        if (next == null
-                || !installed.packageName.equals(next.packageName)
-                || !version.equals("v" + next.versionName)
-                || next.versionCode <= installed.versionCode
-                || installed.signatures == null
+        if (next == null) throw new SecurityException("Android не распознал загруженный APK");
+        if (!installed.packageName.equals(next.packageName))
+            throw new SecurityException("Имя пакета APK не совпало");
+        if (!version.equals("v" + next.versionName))
+            throw new SecurityException(
+                    "Ожидалась " + version + ", в APK указана " + next.versionName);
+        if (next.versionCode <= installed.versionCode)
+            throw new SecurityException(
+                    "Код версии APK "
+                            + next.versionCode
+                            + " не новее установленного "
+                            + installed.versionCode);
+        if (installed.signatures == null
                 || installed.signatures.length == 0
-                || !Arrays.equals(installed.signatures, next.signatures)) {
-            throw new SecurityException("Подпись или версия APK не совпала");
-        }
+                || !Arrays.equals(installed.signatures, next.signatures))
+            throw new SecurityException("Подпись APK не совпала с установленным приложением");
     }
 
     private static void prune(File dir, File keep) {

@@ -41,6 +41,8 @@ jobs:
           scripts/emulator-peer.sh
           ./gradlew -I scripts/upgrade-fixture.gradle :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/fixture-upgrade.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$RUNNER_TEMP/fixture-upgrade.apk" | sed -n '1p' > "$RUNNER_TEMP/fixture-package"
+          grep -F "versionName='0.1.999999'" "$RUNNER_TEMP/fixture-package"
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -52,7 +54,9 @@ jobs:
             adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
             adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
             adb shell run-as com.velnovgr.vpn.debug mkdir -p files
-            adb exec-in run-as com.velnovgr.vpn.debug dd of=files/fixture-upgrade.apk < "$RUNNER_TEMP/fixture-upgrade.apk"
+            adb push "$RUNNER_TEMP/fixture-upgrade.apk" /data/local/tmp/fixture-upgrade.apk
+            adb shell 'cat /data/local/tmp/fixture-upgrade.apk | run-as com.velnovgr.vpn.debug dd of=files/fixture-upgrade.apk bs=65536'
+            test "$(sha256sum "$RUNNER_TEMP/fixture-upgrade.apk" | cut -d' ' -f1)" = "$(adb shell run-as com.velnovgr.vpn.debug sha256sum files/fixture-upgrade.apk | cut -d' ' -f1)"
             ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.requireUpdateFixture=true
       - uses: actions/upload-artifact@v4
         if: failure()
