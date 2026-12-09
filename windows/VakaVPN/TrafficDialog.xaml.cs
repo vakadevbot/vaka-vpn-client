@@ -10,45 +10,78 @@ public partial class TrafficDialog : Window
 {
     internal TrafficPolicy Result {get; private set;}
     private readonly TrafficPolicy[] profiles;
-    private bool apps;
+    private TrafficPolicy[] personal, local;
+    private readonly Action<TrafficPolicy[]> saveLocal;
+    private readonly Identity? identity;
+    private bool apps, via;
     private string[] choices = [];
 
-    internal TrafficDialog(Window owner,TrafficPolicy policy,TrafficPolicy[] profiles){
+    internal TrafficDialog(Window owner,TrafficPolicy policy,TrafficPolicy[] profiles, TrafficPolicy[] personal,
+        TrafficPolicy[] local, Identity? identity, Action<TrafficPolicy[]> saveLocal){
         InitializeComponent();Owner=owner;Width=Math.Min(Width,owner.ActualWidth);
         MaxHeight=SystemParameters.WorkArea.Height-20;
-        Result=policy;this.profiles=profiles;
-        foreach(var p in profiles){
-            var row=new W.Button{Content=p.Name};
-            row.Click+=(_,_)=>{Result=p with{Split=true,KillSwitch=Kill.IsChecked==true};ProfilePicker.IsExpanded=false;Draw();};
-            Profiles.Children.Add(row);
+        Result=policy.Separate();this.profiles=profiles;this.personal=personal;this.local=local;
+        this.identity=identity;this.saveLocal=saveLocal;
+        DrawTemplates(); Draw();
+    }
+    private void DrawTemplates(){
+        Profiles.Children.Clear();
+        foreach(var (title, items) in new[]{("Встроенные",profiles),("Личные в облаке",personal),("На этом устройстве",local)}){
+            Profiles.Children.Add(new W.TextBlock{Text=title, Margin=new Thickness(4,8,0,2)});
+            foreach(var item in items){
+                var row=new W.Button{Content=item.Name};
+                row.Click+=(_,_)=>{Result=item.Separate() with{Split=true,KillSwitch=Kill.IsChecked==true};ProfilePicker.IsExpanded=false;TemplateName.Text=item.Name;Draw();};
+                Profiles.Children.Add(row);
+            }
         }
-        Draw();
+        Publish.IsEnabled=identity!=null;
+    }
+    private void StoreLocal(object s,RoutedEventArgs e)=>Store(false);
+    private void StoreCloud(object s,RoutedEventArgs e)=>Store(true);
+    private async void Store(bool cloud){
+        Capture();
+        string name=TemplateName.Text.Trim();
+        if(name.Length is 0 or >80){Error.Text="Введите название до 80 символов";return;}
+        var items=cloud?personal:local;
+        var item=Result with{Name=name,Id=items.FirstOrDefault(x=>x.Name==name)?.Id??Guid.NewGuid().ToString()};
+        var updated=items.Where(x=>x.Id!=item.Id).Append(item).ToArray();
+        try{
+            if(cloud){
+                if(identity==null)return;
+                Publish.IsEnabled=false;
+                await Panel.WorkspaceAction(identity,"traffic-template",new {id=item.Id,name=item.Name,site_action="direct",app_action="direct",
+                    sites=item.Sites??[],vpn_sites=item.VpnSites??[],windows_apps=item.WindowsApps??[],vpn_windows_apps=item.VpnWindowsApps??[],
+                    android_apps=item.AndroidApps??[],vpn_android_apps=item.VpnAndroidApps??[]});
+                personal=updated;
+            }else{saveLocal(updated);local=updated;}
+            DrawTemplates(); Error.Text=cloud?"Шаблон опубликован":"Шаблон сохранён";
+        }catch(Exception){Error.Text="Не удалось сохранить шаблон";}finally{Publish.IsEnabled=identity!=null;}
     }
     private void Accent(W.Button btn,bool selected) => btn.Style=selected?(Style)FindResource("Primary"):(Style)FindResource(typeof(W.Button));
     private void Draw(){
         Kill.IsChecked=Result.KillSwitch;Split.IsChecked=Result.Split;Editor.Visibility=Result.Split?Visibility.Visible:Visibility.Collapsed;
-        ProfilePicker.Visibility=profiles.Length>0?Visibility.Visible:Visibility.Collapsed;ProfilePicker.Header="Профиль · "+Result.Name;
+        ProfilePicker.Header="Шаблоны · "+Result.Name;
         RulesLabel.Text=apps?"Исполняемые файлы Windows":"Домены и IP-подсети";
-        Entries.Text=string.Join(Environment.NewLine,(apps?Result.WindowsApps:Result.Sites)??[]);
+        Entries.Text=string.Join(Environment.NewLine,(apps?(via?Result.VpnWindowsApps:Result.WindowsApps):(via?Result.VpnSites:Result.Sites))??[]);
         Chooser.Header=apps?"Выбрать приложение":"Выбрать сайт из профилей";
         Chooser.IsExpanded=false;Error.Text="";
         Accent(AppsButton,apps);Accent(SitesButton,!apps);
-        var direct=(apps?Result.AppAction:Result.SiteAction)=="direct";Accent(DirectButton,direct);Accent(VPNButton,!direct);
+        Accent(DirectButton,!via);Accent(VPNButton,via);
     }
     private void Capture(){
         var values=Entries.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        Result=(apps?Result with{WindowsApps=values}:Result with{Sites=values}) with{Split=Split.IsChecked==true,KillSwitch=Kill.IsChecked==true};
+        Result=(apps?(via?Result with{VpnWindowsApps=values}:Result with{WindowsApps=values}):(via?Result with{VpnSites=values}:Result with{Sites=values})) with{Split=Split.IsChecked==true,KillSwitch=Kill.IsChecked==true};
     }
     private void Toggle(object s,RoutedEventArgs e){Capture();Draw();}
     private void SitesTab(object s,RoutedEventArgs e){Capture();apps=false;Draw();}
     private void AppsTab(object s,RoutedEventArgs e){Capture();apps=true;Draw();}
-    private void Mode(string value){Capture();Result=apps?Result with{AppAction=value}:Result with{SiteAction=value};Draw();}
+    private void Mode(string value){Capture();via=value=="vpn";Draw();}
     private void Direct(object s,RoutedEventArgs e)=>Mode("direct");
     private void VPN(object s,RoutedEventArgs e)=>Mode("vpn");
 
     private void ExpandChoices(object s,RoutedEventArgs e){
         var available=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach(var profile in profiles)available.UnionWith((apps?profile.WindowsApps:profile.Sites)??[]);
+        foreach(var profile in profiles){available.UnionWith((apps?profile.WindowsApps:profile.Sites)??[]);available.UnionWith((apps?profile.VpnWindowsApps:profile.VpnSites)??[]);}
         if(apps)foreach(var process in Process.GetProcesses()){
             using(process){
                 try{available.Add(process.ProcessName+".exe");}
@@ -87,10 +120,10 @@ public partial class TrafficDialog : Window
     private void Save(object s,RoutedEventArgs e){
         Capture();
         try{
-            if((Result.WindowsApps?.Length??0)>250||(Result.Sites?.Length??0)>250)throw new FormatException("Допустимо до 250 правил в списке");
-            if(Result.WindowsApps?.Any(x=>x.Length>255||!x.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||x.IndexOfAny(Path.GetInvalidFileNameChars())>=0||x.Contains(','))==true)
+            if((Result.WindowsApps?.Length??0)>250||(Result.Sites?.Length??0)>250||(Result.VpnSites?.Length??0)>250||(Result.VpnWindowsApps?.Length??0)>250)throw new FormatException("Допустимо до 250 правил в списке");
+            if((Result.WindowsApps??[]).Concat(Result.VpnWindowsApps??[]).Any(x=>x.Length>255||!x.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||x.IndexOfAny(Path.GetInvalidFileNameChars())>=0||x.Contains(','))==true)
                 throw new FormatException("Укажите имя EXE-файла без пути");
-            Result=Result with{Sites=Result.Sites?.Select(Site).ToArray()};
+            Result=Result with{Sites=Result.Sites?.Select(Site).ToArray(),VpnSites=Result.VpnSites?.Select(Site).ToArray()};
             DialogResult=true;
         }catch(Exception ex) when(ex is ArgumentException or FormatException){Error.Text=ex.Message;}
     }

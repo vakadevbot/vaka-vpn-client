@@ -28,3 +28,21 @@ internal static class ClientJournal
         }
     }
 }
+
+internal sealed class JournalHandler() : DelegatingHandler(new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false})
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken token){
+        var uri=message.RequestUri;
+        if(uri==null || !System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,@"^/api/(portal/)?[a-zA-Z0-9/_-]{1,100}$"))
+            return await base.SendAsync(message,token);
+        var started=Stopwatch.StartNew();
+        string result="ошибка сети";
+        try {
+            var reply=await base.SendAsync(message,token);
+            result="HTTP "+(int)reply.StatusCode;
+            if(reply.Headers.TryGetValues("X-Request-ID",out var values) && values.FirstOrDefault() is string id &&
+                System.Text.RegularExpressions.Regex.IsMatch(id,@"^[A-Za-z0-9-]{1,64}$"))result+=" · ID "+id;
+            return reply;
+        } finally {ClientJournal.Record($"API · {message.Method} {uri.AbsolutePath} · {result} · {started.ElapsedMilliseconds} мс");}
+    }
+}

@@ -13,13 +13,16 @@ import (
 const Protected = "VakaVPN"
 
 type Preset struct {
-	Name        string   `json:"name"`
-	ID          string   `json:"id"`
-	Sites       []string `json:"sites"`
-	AndroidApps []string `json:"android_apps"`
-	WindowsApps []string `json:"windows_apps"`
-	SiteAction  string   `json:"site_action"`
-	AppAction   string   `json:"app_action"`
+	VPNSites       []string `json:"vpn_sites"`
+	VPNAndroidApps []string `json:"vpn_android_apps"`
+	VPNWindowsApps []string `json:"vpn_windows_apps"`
+	Name           string   `json:"name"`
+	ID             string   `json:"id"`
+	Sites          []string `json:"sites"`
+	AndroidApps    []string `json:"android_apps"`
+	WindowsApps    []string `json:"windows_apps"`
+	SiteAction     string   `json:"site_action"`
+	AppAction      string   `json:"app_action"`
 }
 
 type Policy struct {
@@ -96,37 +99,43 @@ func (p Policy) Rules(platform string) ([]string, error) {
 			direct = append(direct, key+",DIRECT")
 		}
 	}
-	if len(p.Sites) > 250 {
-		return nil, errors.New("too many site rules")
-	}
-	for _, s := range p.Sites {
-		entry, e := siteEntry(s)
-		if e != nil {
-			return nil, e
-		}
-		target, e := action(p.SiteAction)
-		if e != nil {
-			return nil, e
-		}
-		add(entry, target)
-	}
-	apps, pattern := p.AndroidApps, androidName
+	apps, vpnApps, pattern := p.AndroidApps, p.VPNAndroidApps, androidName
 	if platform == "windows" {
-		apps, pattern = p.WindowsApps, windowsName
+		apps, vpnApps, pattern = p.WindowsApps, p.VPNWindowsApps, windowsName
 	}
-	if len(apps) > 250 {
-		return nil, errors.New("too many application rules")
-	}
-	for _, app := range apps {
-		app = strings.TrimSpace(app)
-		if len(app) > 255 || !pattern.MatchString(app) {
-			return nil, fmt.Errorf("invalid %s application", platform)
+	for _, group := range []struct {
+		entries []string
+		mode    string
+		site    bool
+	}{
+		{p.Sites, p.SiteAction, true}, {p.VPNSites, "vpn", true},
+		{apps, p.AppAction, false}, {vpnApps, "vpn", false},
+	} {
+		if len(group.entries) > 250 {
+			return nil, errors.New("too many traffic rules")
 		}
-		target, e := action(p.AppAction)
-		if e != nil {
-			return nil, e
+		if len(group.entries) == 0 {
+			continue
 		}
-		add("PROCESS-NAME,"+app, target)
+		target, err := action(group.mode)
+		if err != nil {
+			return nil, err
+		}
+		for _, value := range group.entries {
+			if group.site {
+				entry, err := siteEntry(value)
+				if err != nil {
+					return nil, err
+				}
+				add(entry, target)
+			} else {
+				app := strings.TrimSpace(value)
+				if len(app) > 255 || !pattern.MatchString(app) {
+					return nil, fmt.Errorf("invalid %s application", platform)
+				}
+				add("PROCESS-NAME,"+app, target)
+			}
+		}
 	}
 	// Explicitly protected destinations win ties with direct exceptions.
 	rules := append(via, direct...)

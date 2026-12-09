@@ -42,10 +42,17 @@ public partial class MainWindow : Window
             System.Windows.Controls.Grid.SetRow(Orbit, compact ? 1 : 0);
             Orbit.Height = compact ? 276 : 318;
         };
+        PreviewKeyDown += (_, e) => {
+            if (Pages.IsVisible && System.Windows.Input.Keyboard.FocusedElement is not (System.Windows.Controls.TextBox or System.Windows.Controls.ComboBox) &&
+                e.Key is System.Windows.Input.Key.Left or System.Windows.Input.Key.Right) {
+                OpenPage(page + (e.Key == System.Windows.Input.Key.Left ? -1 : 1)); e.Handled=true;
+            }
+        };
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
         InstalledVersion.Text = $"VakaVPN · Версия {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
-        tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
+        using (var resource = System.Windows.Application.GetResourceStream(new Uri("/VakaVPN;component/brand.ico", UriKind.Relative)).Stream)
+        using (var icon = new System.Drawing.Icon(resource, 32, 32)) tray.Icon = (System.Drawing.Icon)icon.Clone();
         tray.DoubleClick += (_, _) => RestoreFromTray();
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
         Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
@@ -88,7 +95,7 @@ public partial class MainWindow : Window
 
     private void DrawCatalog()
     {
-        CatalogCard.Visibility = Visible(profile != null);
+        CatalogCard.Visibility = Visible(profile != null && page==2);
         CancelPreset.Visibility = Visible(switchOperation.HasValue);
         CancelPreset.IsEnabled = !undoing;
         CatalogRefresh.IsEnabled = !refreshingCatalog && targetPreset == null;
@@ -209,6 +216,16 @@ public partial class MainWindow : Window
         Draw();
     }
 
+    private int page;
+    private void OpenPage(int value) {
+        page=Math.Clamp(value,0,2);choosingConnection=false;
+        Settings.Visibility=Visibility.Collapsed;
+        CatalogBody.Visibility=Visible(page==2); Draw();
+    }
+    private void PreviousPage(object s, RoutedEventArgs e)=>OpenPage(page-1);
+    private void NextPage(object s, RoutedEventArgs e)=>OpenPage(page+1);
+    private void GoPage(object s,RoutedEventArgs e)=>OpenPage(int.Parse((string)((System.Windows.Controls.Button)s).Tag));
+
     private void Draw()
     {
         EntryBanner.Visibility = Visible(state.Device != null && (state.EntryNotice != null || state.ApplyEntry));
@@ -228,14 +245,21 @@ public partial class MainWindow : Window
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
         Setup.Visibility = Visible(!warning && state.Device == null);
-        bool choosing = !warning && workspace != null && (choosingConnection || profile == null);
+        bool choosing = !warning && workspace != null && (page==1 || choosingConnection || profile == null);
         DrawWorkspace(choosing);
         Pending.Visibility = Visible(!warning && !choosing && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
         PairDevice.Text = state.Device?.Name ?? "";
         var status = Amnezia.Status();
         bool active = Amnezia.IsActive(status);
-        Connection.Visibility = Visible(!choosing && (profile != null || active));
+        bool settingsOpen=Settings.Visibility==Visibility.Visible;
+        if(settingsOpen) {Setup.Visibility=Pending.Visibility=WorkspaceCard.Visibility=Visibility.Collapsed;}
+        Pages.Visibility=Visible(profile!=null && !settingsOpen);
+        HomeDot.Content=page==0?"●":"○";ConnectionsDot.Content=page==1?"●":"○";RoutesDot.Content=page==2?"●":"○";
+        ManageConnections.Visibility=Visibility.Collapsed;
+        Connection.Visibility = Visible(!settingsOpen && !choosing && (profile != null || active));
+        Hero.Visibility=RouteDetails.Visibility=Visible(page==0);
+        if(page!=0)EntryAddress.Visibility=Visibility.Collapsed;
         Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
         bool engine = Amnezia.EngineInstalled;
@@ -261,7 +285,7 @@ public partial class MainWindow : Window
         Orbit.Action.IsEnabled = !changingTunnel && targetPreset == null && (active || profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
-        Entries.Visibility = Visible(entries.Length > 0);
+        Entries.Visibility = Visible(page==2 && entries.Length > 0);
         Entries.IsEnabled = !busy && !active;
         string[] labels = ["Основной вход", .. entries.Select((_, i) => $"Резервный вход {i + 1}")];
         if (!Entries.Items.Cast<string>().SequenceEqual(labels)) {
@@ -319,6 +343,7 @@ public partial class MainWindow : Window
         }
         if (d == null) return;
         workspace = await Panel.GetWorkspace(d, token);
+        ObserveRelease(workspace?.ClientRelease);
         if (workspace != null && workspace.Selected == null) return;
         if (workspace == null && d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
             Save(state with { Device = null, EntryNotice = null, ApplyEntry = false }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
@@ -334,7 +359,8 @@ public partial class MainWindow : Window
         } catch (CatalogOnly metadata) when (profile != null) {
             token.ThrowIfCancellationRequested();
             catalogOnly = true;
-            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets };
+            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets, PersonalTemplates=metadata.Value.PersonalTemplates??profile.PersonalTemplates, ClientRelease=metadata.Value.ClientRelease };
+            ObserveRelease(profile.ClientRelease);
             return;
         }
         token.ThrowIfCancellationRequested();
@@ -343,6 +369,7 @@ public partial class MainWindow : Window
                 await Task.Run(() => Amnezia.Request("--forget"));
             var previous = profile;
             profile = updated?.Envelope is {} env ? Panel.Verify(updated!, env) : null;
+            ObserveRelease(profile?.ClientRelease);
             bool changed = previous != null && !string.IsNullOrEmpty(profile?.EntryRevision)
                 && previous.EntryRevision != profile.EntryRevision;
             Save(state with { Device = updated, EntryNotice = updated == null ? null : changed ? profile!.EntryMessage : state.EntryNotice,
@@ -401,7 +428,7 @@ public partial class MainWindow : Window
             workspace = await Panel.GetWorkspace(device, CancellationToken.None);
             if (path == "connection") {
                 await SyncDevice(device, CancellationToken.None);
-                choosingConnection = false;
+                page=0;choosingConnection = false;
             }
         });
     }
@@ -411,7 +438,7 @@ public partial class MainWindow : Window
             await ChangeWorkspace("connections", new { request = Guid.NewGuid(), preset = route.Id });
     }
     private async void ShowWorkspace(object sender, RoutedEventArgs args) { choosingConnection = true; Draw(); await Refresh(); }
-    private void HideWorkspace(object sender, RoutedEventArgs args) { choosingConnection = false; Draw(); }
+    private void HideWorkspace(object sender, RoutedEventArgs args) { OpenPage(0); }
 
     private static void Browse(Uri link) => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
     private async void Pair(object s, RoutedEventArgs e) => await Run(() => {
@@ -422,7 +449,12 @@ public partial class MainWindow : Window
     private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
     private async void Retry(object s, RoutedEventArgs e) => await Refresh();
     private async void OpenTraffic(object s,RoutedEventArgs args){
-        var dialog=new TrafficDialog(this,state.Traffic??new TrafficPolicy(),profile?.TrafficPresets??[]);
+        string binding=state.Device?.Challenge??"local";
+        var dialog=new TrafficDialog(this,state.Traffic??new TrafficPolicy(),profile?.TrafficPresets??[],
+            profile?.PersonalTemplates??[],state.LocalTemplates?.GetValueOrDefault(binding)??[],state.Device,items=>{
+                var stored=new Dictionary<string,TrafficPolicy[]>(state.LocalTemplates??new());
+                stored[binding]=items; Save(state with{LocalTemplates=stored});
+            });
         if(dialog.ShowDialog()!=true)return;
         await Run(async()=>{
             int index=profile==null?0:Amnezia.PreparedEntryIndex(profile)??0;
@@ -434,7 +466,7 @@ public partial class MainWindow : Window
     }
     private void OpenSettings(object s, RoutedEventArgs e) {
         Settings.Visibility = Visible(Settings.Visibility != Visibility.Visible); Address.Text = state.Address;
-        if (Settings.Visibility == Visibility.Visible) Address.Focus();
+        Draw(); if (Settings.Visibility == Visibility.Visible) Address.Focus();
     }
     private async void SetAddress(string? custom)
     {
@@ -455,6 +487,20 @@ public partial class MainWindow : Window
         nextUpdate = DateTime.MinValue;
     }
 
+    private string? hintedTag;
+    private DateTime hintRetry;
+    private void ObserveRelease(string? tag)
+    {
+        if (tag == null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) ||
+            version <= typeof(MainWindow).Assembly.GetName().Version || checkingUpdate || installingUpdate ||
+            available?.Asset.Version == tag[1..] || hintedTag == tag && DateTime.UtcNow < hintRetry) return;
+        hintedTag = tag;
+        InstallUpdateButton.Content="Обновить VakaVPN до "+tag;
+        InstallUpdateButton.Visibility=Visibility.Visible;
+        hintRetry = DateTime.UtcNow.AddMinutes(2);
+        _ = CheckUpdates(false);
+    }
+
     private async Task CheckUpdates(bool manual)
     {
         if (checkingUpdate || installingUpdate) return;
@@ -463,7 +509,7 @@ public partial class MainWindow : Window
             if (manual) UpdateNote.Text = "Проверяем GitHub…";
             VakaVPN.Updates.Cleanup();
             available = await VakaVPN.Updates.Latest();
-            InstallUpdateButton.Visibility = Visible(available != null);
+            InstallUpdateButton.Visibility = Visible(available != null || hintedTag != null);
             UpdateNote.Text = available == null ? "Установлена последняя версия." : "Обновление готово к загрузке.";
             if (available != null) {
                 InstallUpdateButton.Content = "Установить VakaVPN " + available.Asset.Version;
@@ -473,7 +519,11 @@ public partial class MainWindow : Window
         finally { checkingUpdate = false; }
     }
 
-    private async void InstallUpdate(object s, RoutedEventArgs e) => await ApplyUpdate();
+    private async void InstallUpdate(object s, RoutedEventArgs e) {
+        if (available==null) await CheckUpdates(true);
+        if(available!=null && !installingUpdate) await ApplyUpdate();
+        else if(available==null) Message.Text="Не удалось получить подписанное обновление. Попробуйте ещё раз.";
+    }
     private async Task ApplyUpdate()
     {
         if (available == null || installingUpdate || resetting) return;
@@ -525,18 +575,26 @@ public partial class MainWindow : Window
         };
         System.Windows.Controls.DockPanel.SetDock(export,System.Windows.Controls.Dock.Top); body.Children.Add(export);
         string log=ClientJournal.Read();
-        body.Children.Add(new System.Windows.Controls.TextBox { Text=log.Length>0?log:"Пока нет событий",
-            IsReadOnly=true, TextWrapping=TextWrapping.Wrap, VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto });
+        var search=new System.Windows.Controls.TextBox{ToolTip="Поиск по API, IP или событию"};
+        var label=new System.Windows.Controls.TextBlock{Text="Поиск по API, IP или событию"};
+        System.Windows.Controls.DockPanel.SetDock(label,System.Windows.Controls.Dock.Top);body.Children.Add(label);
+        System.Windows.Controls.DockPanel.SetDock(search,System.Windows.Controls.Dock.Top);body.Children.Add(search);
+        var rows=new System.Windows.Controls.TextBox {IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto};
+        void Filter(){rows.Text=string.Join("\n\n",log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Reverse().Where(x=>x.Contains(search.Text,StringComparison.OrdinalIgnoreCase)));if(rows.Text.Length==0)rows.Text="Нет событий";}
+        search.TextChanged+=(_,_)=>Filter();Filter();body.Children.Add(rows);
         dialog.Content=body; dialog.ShowDialog();
     }
+
+    private static string EntryHost(string config) =>
+        System.Text.RegularExpressions.Regex.Match(config, @"(?im)^\s*Endpoint\s*=\s*(\[[^\]]+\]|[a-zA-Z0-9.:-]+):[0-9]+\s*$").Groups[1].Value.Trim('[',']');
 
     private void ShowRoute(object sender, RoutedEventArgs args)
     {
         if (profile == null) return;
         int index=Amnezia.PreparedEntryIndex(profile) ?? 0;
         string config=Amnezia.ForEntry(profile.Config, index==0?null:profile.Relays[index-1]);
-        var match=System.Text.RegularExpressions.Regex.Match(config, @"(?im)^\s*Endpoint\s*=\s*(\[[^\]]+\]|[a-zA-Z0-9.:-]+):[0-9]+\s*$");
-        EntryAddress.Text=match.Success?"Адрес входа · "+match.Groups[1].Value.Trim('[',']'):"Адрес входа неизвестен";
+        var host=EntryHost(config);
+        EntryAddress.Text=host.Length>0?"Адрес входа · "+host:"Адрес входа неизвестен";
         EntryAddress.Visibility = EntryAddress.IsVisible?Visibility.Collapsed:Visibility.Visible;
     }
 
@@ -551,7 +609,9 @@ public partial class MainWindow : Window
         polling?.Cancel();
         changingTunnel = true;
         Orbit.Update(true, false);
-        ClientJournal.Record("Запрошено переключение VPN");
+        int selectedIndex=Math.Max(0,Entries.SelectedIndex);
+        string endpoint=profile==null?"":EntryHost(Amnezia.ForEntry(profile.Config, selectedIndex>0 && selectedIndex<=profile.Relays.Length?profile.Relays[selectedIndex-1]:null));
+        ClientJournal.Record("VPN · Запрошено переключение"+(endpoint.Length>0?" · Вход "+endpoint:""));
         await Dispatcher.Yield(DispatcherPriority.Render);
         bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
         TunnelIntent(!up);

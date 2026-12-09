@@ -238,6 +238,9 @@ final class Panel {
                         path = network(!matches(active, true));
                     }
                     HttpURLConnection c = open(path, address);
+                    long started = android.os.SystemClock.elapsedRealtime();
+                    int responseCode = 0;
+                    String requestId = "";
                     try {
                         if (bearer != null) {
                             c.setRequestProperty("Authorization", "Bearer " + bearer);
@@ -255,6 +258,10 @@ final class Panel {
                             }
                         }
                         int status = c.getResponseCode();
+                        responseCode = status;
+                        String id = c.getHeaderField("X-Request-ID");
+                        if (id != null && id.matches("[a-zA-Z0-9-]{1,64}"))
+                            requestId = " · ID " + id;
                         byte[] body = null;
                         if (status == 200) body = read(c.getInputStream(), limit);
                         else if ((payload != null || status == 503 && bearer != null)
@@ -267,6 +274,22 @@ final class Panel {
                                 c.getHeaderField("Retry-After"));
                     } finally {
                         c.disconnect();
+                        String resource = new java.net.URL(address).getPath();
+                        if (resource.matches("/api/(portal/)?[a-zA-Z0-9/_-]{1,100}"))
+                            ClientJournal.add(
+                                    context,
+                                    "API · "
+                                            + (payload == null ? "GET " : "POST ")
+                                            + resource
+                                            + " · "
+                                            + (responseCode == 0
+                                                    ? "ошибка сети"
+                                                    : "HTTP " + responseCode)
+                                            + " · "
+                                            + (android.os.SystemClock.elapsedRealtime() - started)
+                                            + " мс · попытка "
+                                            + (attempt + 1)
+                                            + requestId);
                     }
                 },
                 700);
@@ -338,7 +361,7 @@ final class Panel {
         if (!data.has("secret") || !vault.origin().equals(data.optString("origin"))) return null;
         Reply r =
                 get(
-                        vault.origin() + "/api/portal/mobile/workspace",
+                        vault.origin() + "/api/portal/mobile/workspace?orbita=true",
                         data.getString("secret"),
                         262144);
         if (r.status() == 401 || r.status() == 404) return null;
@@ -374,7 +397,9 @@ final class Panel {
             throw new ProfileStatus("Ожидаем подтверждения адреса панели");
         String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
         String address =
-                data.getString("origin") + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
+                data.getString("origin")
+                        + "/api/portal/mobile/profile?catalog=true&orbita=true&nonce="
+                        + nonce;
         JSONObject cached = data.optJSONObject("profile");
         if (cached != null && cached.optLong("connection") > 0)
             address += "&cached_connection=" + cached.getLong("connection");
@@ -455,6 +480,8 @@ final class Panel {
                 || profile.getLong("connection") != catalog.getLong("connection"))
             throw new SecurityException();
         String previous = screenFields(profile);
+        for (String field : new String[] {"personal_templates", "client_release"})
+            if (catalog.has(field)) profile.put(field, catalog.get(field));
         if (catalog.has("traffic_presets"))
             profile.put("traffic_presets", catalog.getJSONArray("traffic_presets"));
         profile.put("presets", catalog.getJSONArray("presets"))
@@ -520,6 +547,8 @@ final class Panel {
                     "protocol",
                     "route",
                     "traffic_presets",
+                    "personal_templates",
+                    "client_release",
                     "presets",
                     "can_switch",
                     "entryRevision"

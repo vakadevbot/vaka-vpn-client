@@ -88,7 +88,7 @@ final class OrbitDial extends FrameLayout {
         long now = SystemClock.uptimeMillis();
         float dt = Math.min(.05f, (now - lastFrame) / 1000f);
         lastFrame = now;
-        float targetSpeed = connected ? 90f : running ? 180 : 0;
+        float targetSpeed = running && !connected ? 160 : 0;
         boolean animate = ValueAnimator.areAnimatorsEnabled();
         float mix = animate ? (float) -Math.expm1(-dt / .13) : 1;
         speed += (targetSpeed - speed) * mix;
@@ -117,7 +117,7 @@ final class OrbitDial extends FrameLayout {
         paint.setColor(connected ? 0xaaae65ff : 0x44848393);
         paint.setStrokeWidth(1);
         canvas.drawCircle(0, 0, 101, paint);
-        if (running || connected) {
+        if (running && !connected) {
             paint.setStrokeCap(Paint.Cap.ROUND);
             for (int i = 0; i < 32; i++) {
                 float f = i / 31f;
@@ -141,6 +141,9 @@ final class OrbitDial extends FrameLayout {
         if (animate
                 && isShown()
                 && getWindowVisibility() == VISIBLE
-                && (running || speed > .1f || light > .004f)) postInvalidateOnAnimation();
+                && ((running && !connected)
+                        || speed > .1f
+                        || Math.abs(light - (connected ? 1f : 0f)) > .004f))
+            postInvalidateOnAnimation();
     }
 }

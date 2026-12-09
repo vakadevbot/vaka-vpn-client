@@ -58,7 +58,7 @@ internal static class PairingUiTest
             draw.Invoke(window, null);
             var dispatcher = window.Dispatcher;
             var button = (Button)window.FindName("RestartPairing");
-            void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             bool confirm = false, shown = false;
             EventManager.RegisterClassHandler(typeof(BindingDialog), FrameworkElement.LoadedEvent,
                 new RoutedEventHandler((sender, _) => {
@@ -97,6 +97,8 @@ internal static class PairingUiTest
         }
         finally { Vault.Save(original); app.Shutdown(); }
     }
+    private static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
     private static void CheckDialLayout()
     {
         var window = new MainWindow();
@@ -114,10 +116,13 @@ internal static class PairingUiTest
             if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
                 throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
             health.SetValue(window, "up"); draw.Invoke(window, null);
+            if (((FrameworkElement)window.FindName("CatalogCard")).IsVisible)
+                throw new Exception("Home should show only the current route");
+            Click((Button)window.FindName("RoutesDot"));
             if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
-                || ((FrameworkElement)window.FindName("CatalogBody")).IsVisible
+                || !((FrameworkElement)window.FindName("CatalogBody")).IsVisible
                 || !((Button)window.FindName("CatalogRefresh")).IsVisible)
-                throw new Exception("Signed preset list should be collapsed with refresh available");
+                throw new Exception("Route page must show the signed catalog and refresh");
             var search = (TextBox)window.FindName("PresetSearch");
             var list = (ItemsControl)window.FindName("PresetOptions");
             search.Text = "unknown";
@@ -125,6 +130,7 @@ internal static class PairingUiTest
             search.Text = "nl";
             if (list.Items.Count != 1) throw new Exception("Search did not match a route hop");
             search.Clear();
+            Click((Button)window.FindName("HomeDot"));
             foreach (var width in new[] { 380, 360, 820 }) {
                 window.Width = width;
                 window.UpdateLayout();
@@ -136,6 +142,7 @@ internal static class PairingUiTest
                 if (((Image)window.FindName("Brand")).Source is not DrawingImage)
                     throw new Exception("The header logo must stay vector at every DPI.");
             }
+            Click((Button)window.FindName("RoutesDot"));
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));
             var cancel = (Button)window.FindName("CancelPreset");
             if (!cancel.IsVisible || !cancel.IsEnabled || !list.IsEnabled)

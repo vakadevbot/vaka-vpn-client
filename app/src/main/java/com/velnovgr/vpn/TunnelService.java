@@ -252,6 +252,8 @@ public final class TunnelService extends VpnService {
                 appliedConnection = profile.optLong("connection");
                 applied = configs.get(index);
                 activeEndpoint = Panel.endpoint(applied);
+                if (!activeEndpoint.isEmpty())
+                    ClientJournal.add(this, "VPN · Вход " + activeEndpoint);
                 failures = 0;
                 show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");
             }

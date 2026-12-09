@@ -18,14 +18,24 @@ final class TrafficSheet {
     private final LinearLayout body;
     private final TextView message;
     private final JSONArray presets;
+    private JSONArray personal, local;
+    private final String binding;
+    private final SharedPreferences storage;
     private JSONObject draft;
+    private boolean via;
     private String tab = "sites";
     private EditText entries;
 
     TrafficSheet(MainActivity host) throws Exception {
         this.host = host;
         draft = TrafficTunnel.settings(host);
+        separate();
         JSONObject profile = Panel.get(host).state().optJSONObject("profile");
+        binding = Panel.get(host).state().optString("challenge");
+        storage = host.getSharedPreferences("traffic-templates", Context.MODE_PRIVATE);
+        local = new JSONArray(storage.getString(binding, "[]"));
+        personal = profile == null ? null : profile.optJSONArray("personal_templates");
+        if (personal == null) personal = new JSONArray();
         presets = profile == null ? null : profile.optJSONArray("traffic_presets");
         dialog = new Dialog(host);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -52,6 +62,26 @@ final class TrafficSheet {
         return String.join("\n", s);
     }
 
+    private void separate() {
+        for (String key : new String[] {"sites", "android_apps", "windows_apps"}) {
+            if (!"vpn".equals(draft.optString(key.equals("sites") ? "site_action" : "app_action")))
+                continue;
+            JSONArray existing = draft.optJSONArray("vpn_" + key);
+            if (existing == null) existing = new JSONArray();
+            JSONArray previous = draft.optJSONArray(key);
+            if (previous != null)
+                for (int i = 0; i < previous.length(); i++) existing.put(previous.optString(i));
+            put("vpn_" + key, existing);
+            put(key, new JSONArray());
+        }
+        put("site_action", "direct");
+        put("app_action", "direct");
+    }
+
+    private String fieldKey() {
+        return via ? "vpn_" + tab : tab;
+    }
+
     private void capture() {
         if (entries == null) return;
         Set<String> seen = new LinkedHashSet<>();
@@ -72,7 +102,7 @@ final class TrafficSheet {
             }
             seen.add(s);
         }
-        put(tab, new JSONArray(seen));
+        put(fieldKey(), new JSONArray(seen));
         entries = null;
     }
 
@@ -105,12 +135,11 @@ final class TrafficSheet {
                 MainActivity.MUTED,
                 false);
         if (draft.optBoolean("split")) {
-            if (presets != null && presets.length() > 0)
-                host.button(
-                        body,
-                        "Профиль · " + draft.optString("name", "Свои правила"),
-                        false,
-                        this::choosePreset);
+            host.button(
+                    body,
+                    "Шаблоны · " + draft.optString("name", "Свои правила"),
+                    false,
+                    this::templates);
             LinearLayout tabs = new LinearLayout(host);
             body.addView(tabs);
             host.button(
@@ -132,8 +161,7 @@ final class TrafficSheet {
                         render();
                     });
             equalWidth(tabs);
-            String key = tab.equals("sites") ? "site_action" : "app_action";
-            boolean direct = "direct".equals(draft.optString(key, "direct"));
+            boolean direct = !via;
             LinearLayout modes = new LinearLayout(host);
             body.addView(modes);
             host.button(
@@ -142,7 +170,7 @@ final class TrafficSheet {
                     direct,
                     () -> {
                         capture();
-                        put(key, "direct");
+                        via = false;
                         render();
                     });
             host.button(
@@ -151,7 +179,7 @@ final class TrafficSheet {
                     !direct,
                     () -> {
                         capture();
-                        put(key, "vpn");
+                        via = true;
                         render();
                     });
             equalWidth(modes);
@@ -165,7 +193,7 @@ final class TrafficSheet {
                     host.field(
                             body,
                             tab.equals("sites") ? "*.ru\n192.0.2.0/24" : "com.android.chrome",
-                            lines(draft.optJSONArray(tab)));
+                            lines(draft.optJSONArray(fieldKey())));
             entries.setSingleLine(false);
             entries.setInputType(
                     InputType.TYPE_CLASS_TEXT
@@ -238,28 +266,126 @@ final class TrafficSheet {
         host.showDialog(pick, box);
     }
 
-    private void choosePreset() {
-        Map<String, String> choices = new LinkedHashMap<>();
-        for (int i = 0; i < presets.length(); i++) {
-            JSONObject p = presets.optJSONObject(i);
-            if (p != null) choices.put(p.optString("name") + " · " + (i + 1), Integer.toString(i));
+    private void templates() {
+        capture();
+        Dialog menu = new Dialog(host);
+        LinearLayout box = host.column(20);
+        box.setBackground(host.shape(MainActivity.CARD, 20));
+        host.label(box, "Шаблоны трафика", 24, Color.WHITE, true);
+        templateGroup(box, menu, "Встроенные", presets);
+        templateGroup(box, menu, "Личные в облаке", personal);
+        templateGroup(box, menu, "На этом устройстве", local);
+        EditText name = host.field(box, "Название шаблона", draft.optString("name", ""));
+        TextView error = host.label(box, "", 14, MainActivity.ACCENT, false);
+        for (boolean cloud : new boolean[] {false, true}) {
+            host.button(
+                    box,
+                    cloud ? "Опубликовать в облаке" : "Сохранить на устройстве",
+                    false,
+                    () -> {
+                        String title = name.getText().toString().trim();
+                        if (title.isEmpty() || title.length() > 80) {
+                            error.setText("Введите название до 80 символов");
+                            return;
+                        }
+                        JSONArray store = cloud ? personal : local;
+                        try {
+                            JSONObject item = new JSONObject(draft.toString());
+                            item.remove("split");
+                            item.remove("kill_switch");
+                            int index = store.length();
+                            for (int i = 0; i < store.length(); i++)
+                                if (title.equals(store.getJSONObject(i).optString("name"))) {
+                                    index = i;
+                                    break;
+                                }
+                            item.put("name", title);
+                            item.put(
+                                    "id",
+                                    index < store.length()
+                                            ? store.getJSONObject(index).getString("id")
+                                            : UUID.randomUUID().toString());
+                            int position = index;
+                            if (!cloud) {
+                                local.put(position, item);
+                                storage.edit().putString(binding, local.toString()).apply();
+                                menu.dismiss();
+                                put("name", title);
+                                render();
+                                return;
+                            }
+                            if (publishing) return;
+                            publishing = true;
+                            error.setText("Публикуем…");
+                            new Thread(
+                                            () -> {
+                                                try {
+                                                    Panel.get(host)
+                                                            .workspaceAction(
+                                                                    binding,
+                                                                    "traffic-template",
+                                                                    item);
+                                                    host.runOnUiThread(
+                                                            () -> {
+                                                                publishing = false;
+                                                                try {
+                                                                    personal.put(position, item);
+                                                                } catch (JSONException ignored) {
+                                                                }
+                                                                menu.dismiss();
+                                                                put("name", title);
+                                                                render();
+                                                            });
+                                                } catch (Exception failure) {
+                                                    host.runOnUiThread(
+                                                            () -> {
+                                                                publishing = false;
+                                                                error.setText(
+                                                                        "Не удалось опубликовать"
+                                                                            + " шаблон");
+                                                            });
+                                                }
+                                            },
+                                            "publish-template")
+                                    .start();
+                        } catch (JSONException invalid) {
+                            error.setText("Не удалось сохранить шаблон");
+                        }
+                    });
         }
-        picker(
-                "Профиль трафика",
-                choices,
-                id -> {
-                    try {
-                        boolean ks = draft.optBoolean("kill_switch");
-                        draft =
-                                new JSONObject(
-                                        presets.getJSONObject(Integer.parseInt(id)).toString());
-                        put("split", true);
-                        put("kill_switch", ks);
-                        render();
-                    } catch (JSONException e) {
-                        message.setText("Не удалось открыть профиль");
-                    }
-                });
+        host.button(box, "Закрыть", false, menu::dismiss);
+        menu.setOnDismissListener(d -> render());
+        host.showDialog(menu, box);
+    }
+
+    private boolean publishing;
+
+    private void templateGroup(LinearLayout box, Dialog menu, String title, JSONArray items) {
+        host.label(box, title, 15, MainActivity.ACCENT, true);
+        if (items == null || items.length() == 0) {
+            host.label(box, "Нет шаблонов", 14, MainActivity.MUTED, false);
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            host.button(
+                    box,
+                    item.optString("name"),
+                    false,
+                    () -> {
+                        try {
+                            boolean kill = draft.optBoolean("kill_switch");
+                            draft = new JSONObject(item.toString());
+                            separate();
+                            put("split", true);
+                            put("kill_switch", kill);
+                            menu.dismiss();
+                        } catch (JSONException invalid) {
+                            message.setText("Не удалось открыть шаблон");
+                        }
+                    });
+        }
     }
 
     private void chooseEntry() {

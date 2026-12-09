@@ -9,7 +9,7 @@
           <GradientStop Offset="0.69" Color="#00CBA1FF"/><GradientStop Offset=".73" Color="#99AE65FF"/><GradientStop Offset="1" Color="#00CBA1FF"/>
         </RadialGradientBrush></Ellipse.Fill>
       </Ellipse>
-      <Canvas x:Name="Comet" Opacity=".28" Width="210" Height="210" IsHitTestVisible="False" RenderTransformOrigin=".5,.5">
+      <Canvas x:Name="Comet" Opacity="0" Width="210" Height="210" IsHitTestVisible="False" RenderTransformOrigin=".5,.5">
         <Canvas.RenderTransform><RotateTransform x:Name="Rotation" Angle="-80"/></Canvas.RenderTransform>
         <Path x:Name="Trail" Data="M 90,4 A 102,102 0 0 1 207,105" StrokeThickness="3.3" StrokeEndLineCap="Round">
           <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,.75"><GradientStop Color="#00AF83FE" Offset="0"/>

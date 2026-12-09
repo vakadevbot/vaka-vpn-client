@@ -9,7 +9,11 @@
       <TextBlock Style="{StaticResource Hint}" Text="При обрыве VPN прямой доступ сохраняется для явных исключений."/>
       <StackPanel x:Name="Editor">
         <Expander x:Name="ProfilePicker" Foreground="White" Margin="0,10">
-          <StackPanel x:Name="Profiles"/>
+          <StackPanel><StackPanel x:Name="Profiles"/>
+            <TextBox x:Name="TemplateName" AutomationProperties.Name="Название шаблона"/>
+            <Button Content="Сохранить на устройстве" Click="StoreLocal"/>
+            <Button x:Name="Publish" Content="Опубликовать в облаке" Click="StoreCloud"/>
+          </StackPanel>
         </Expander>
         <UniformGrid Columns="2"><Button x:Name="SitesButton" Content="Сайты" Click="SitesTab"/><Button x:Name="AppsButton" Content="Приложения" Click="AppsTab"/></UniformGrid>
         <UniformGrid Columns="2"><Button x:Name="DirectButton" Content="В обход VPN" Click="Direct"/><Button x:Name="VPNButton" Content="Через VPN" Click="VPN"/></UniformGrid>
