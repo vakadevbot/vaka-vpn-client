@@ -96,7 +96,25 @@ func owner(m *C.Metadata) (string, error) {
 		return "", e
 	}
 	s, e := bufio.NewReader(c).ReadString('\n')
-	return strings.TrimSpace(s), e
+	if e != nil || strings.TrimSpace(s) != "LEGACY" {
+		return strings.TrimSpace(s), e
+	}
+	// Android 8 and 9 expose the UID in /proc/net or INET_DIAG. Package
+	// names still come from PackageManager, including non-launcher packages.
+	uid, _, _ := process.FindProcessName(m.NetWork.String(), m.SrcIP, int(m.SrcPort))
+	if uid == 0 {
+		return "", errors.New("unknown app UID")
+	}
+	legacy, e := control()
+	if e != nil {
+		return "", e
+	}
+	defer legacy.Close()
+	if _, e = fmt.Fprintf(legacy, "package %d\n", uid); e != nil {
+		return "", e
+	}
+	name, e := bufio.NewReader(legacy).ReadString('\n')
+	return strings.TrimSpace(name), e
 }
 
 func main() {

@@ -198,20 +198,26 @@ final class TrafficTunnel implements AutoCloseable {
                         }
                     }
                 out.write(ok ? 1 : 0);
-            } else if (line != null && line.startsWith("owner ")) {
+            } else if (line != null && (line.startsWith("owner ") || line.startsWith("package "))) {
                 String[] parts = line.split(" ");
                 String result = "";
-                if (parts.length == 4 && Build.VERSION.SDK_INT >= 29) {
-                    int uid =
-                            service.getSystemService(ConnectivityManager.class)
-                                    .getConnectionOwnerUid(
-                                            "tcp".equalsIgnoreCase(parts[1])
-                                                    ? OsConstants.IPPROTO_TCP
-                                                    : OsConstants.IPPROTO_UDP,
-                                            endpoint(parts[2]),
-                                            endpoint(parts[3]));
-                    String[] packages =
-                            uid >= 0 ? service.getPackageManager().getPackagesForUid(uid) : null;
+                int uid = -1;
+                if (parts.length == 2 && parts[0].equals("package"))
+                    uid = Integer.parseInt(parts[1]);
+                if (parts.length == 4) {
+                    if (Build.VERSION.SDK_INT < 29) result = "LEGACY";
+                    else
+                        uid =
+                                service.getSystemService(ConnectivityManager.class)
+                                        .getConnectionOwnerUid(
+                                                "tcp".equalsIgnoreCase(parts[1])
+                                                        ? OsConstants.IPPROTO_TCP
+                                                        : OsConstants.IPPROTO_UDP,
+                                                endpoint(parts[2]),
+                                                endpoint(parts[3]));
+                }
+                if (uid >= 0) {
+                    String[] packages = service.getPackageManager().getPackagesForUid(uid);
                     if (packages != null && packages.length == 1) result = packages[0];
                 }
                 out.write((result + "\n").getBytes(StandardCharsets.UTF_8));

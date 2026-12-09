@@ -1010,7 +1010,8 @@ public final class MainActivity extends Activity {
                 || (!TunnelService.running
                         && startRequestedUntil > android.os.SystemClock.elapsedRealtime())) return;
         if (TunnelService.running) {
-            stopService(new Intent(this, TunnelService.class));
+            if (TunnelService.running)
+                startService(new Intent(this, TunnelService.class).setAction("stop"));
             return;
         }
         ClientJournal.add(this, "Запрошено подключение VPN");
@@ -1123,7 +1124,8 @@ public final class MainActivity extends Activity {
 
     private void resetBinding(Dialog settings) {
         if (settings != null) settings.dismiss();
-        stopService(new Intent(this, TunnelService.class));
+        if (TunnelService.running)
+            startService(new Intent(this, TunnelService.class).setAction("stop"));
         ++switchSequence;
         switchOperation = null;
         awaitingConnection = 0;

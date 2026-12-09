@@ -295,6 +295,9 @@ final class TrafficSheet {
         put("site_action", draft.optString("site_action", "direct"));
         put("app_action", draft.optString("app_action", "direct"));
         String policy = draft.toString();
+        body.removeAllViews();
+        host.label(body, "Сохраняем правила…", 20, Color.WHITE, true);
+        dialog.setCancelable(false);
         new Thread(
                         () -> {
                             try {
@@ -315,9 +318,10 @@ final class TrafficSheet {
                             } catch (Exception e) {
                                 host.runOnUiThread(
                                         () -> {
+                                            dialog.setCancelable(true);
                                             message.setText(
                                                     "Проверьте домены, IP-подсети и имена"
-                                                        + " пакетов.");
+                                                            + " пакетов.");
                                             render();
                                         });
                             }

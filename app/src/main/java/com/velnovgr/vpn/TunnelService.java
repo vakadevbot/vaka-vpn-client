@@ -68,6 +68,7 @@ public final class TunnelService extends VpnService {
 
     @Override
     public void onRevoke() {
+        stopTunnel();
         stopSelf();
     }
 
@@ -122,6 +123,7 @@ public final class TunnelService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || "stop".equals(intent.getAction())) {
+            stopTunnel();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -323,8 +325,8 @@ public final class TunnelService extends VpnService {
         }
     }
 
-    @Override
-    public void onDestroy() {
+    private synchronized void stopTunnel() {
+        if (stopping) return;
         stopping = true;
         profileWorker.shutdownNow();
         if (task != null) task.cancel(false);
@@ -347,6 +349,11 @@ public final class TunnelService extends VpnService {
                     }
                 });
         stopForeground(STOP_FOREGROUND_REMOVE);
+    }
+
+    @Override
+    public void onDestroy() {
+        stopTunnel();
         super.onDestroy();
     }
 }

@@ -30,6 +30,9 @@ func (g *guard) filter(layer windows.GUID, action uint32, priority uintptr, name
 		conditions = append(conditions, g.scope...)
 	}
 	f := winsys.FWPM_FILTER0{LayerKey: layer, SubLayerKey: g.sublayer, DisplayData: winsys.CreateDisplayData("VakaVPN", name)}
+	if action == winsys.FWP_ACTION_BLOCK {
+		f.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
+	}
 	f.Action.Type = action
 	f.Weight.Type = winsys.FWP_UINT8
 	f.Weight.Value = priority
@@ -63,7 +66,7 @@ func installGuard(tunIndex int, scope ...winsys.FWPM_FILTER_CONDITION0) (*guard,
 	if g.sublayer, err = windows.GenerateGUID(); err != nil {
 		return nil, err
 	}
-	layer := winsys.FWPM_SUBLAYER0{SubLayerKey: g.sublayer, Weight: 0xfffe, DisplayData: winsys.CreateDisplayData("VakaVPN", "Kill Switch")}
+	layer := winsys.FWPM_SUBLAYER0{SubLayerKey: g.sublayer, Weight: 0xffff, DisplayData: winsys.CreateDisplayData("VakaVPN", "Kill Switch")}
 	if err = winsys.FwpmSubLayerAdd0(g.session, &layer, 0); err != nil {
 		return nil, err
 	}

@@ -56,8 +56,23 @@ func TestPhysicalBindingDuringOutage(t *testing.T) {
 	if ip == "" {
 		t.Fatal("no IPv4 for connectivity control")
 	}
+	physical, e := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP(ip), Port: 443})
+	if e != nil {
+		t.Fatal(e)
+	}
+	local := physical.LocalAddr().(*net.UDPAddr).IP
+	physical.Close()
+	if local.IsLoopback() || net.ParseIP(ip).IsLoopback() {
+		t.Fatal("missing external control interface")
+	}
 	probe := func(url string) bool {
-		return exec.Command(exe, "--silent", "--output", "NUL", "--noproxy", "*", "--max-time", "5", "--resolve", fmt.Sprintf("api.github.com:443:%s", ip), url).Run() == nil
+		args := []string{"--disable", "--silent", "--show-error", "--output", "NUL", "--noproxy", "*", "--max-time", "5", "--write-out", "%{local_ip} -> %{remote_ip}: %{http_code}"}
+		if url == "https://api.github.com/zen" {
+			args = append(args, "--interface", local.String(), "--resolve", fmt.Sprintf("api.github.com:443:%s", ip))
+		}
+		output, err := exec.Command(exe, append(args, url)...).CombinedOutput()
+		t.Logf("probe: %s (%v)", output, err)
+		return err == nil
 	}
 	const external = "https://api.github.com/zen"
 	if !probe(external) {

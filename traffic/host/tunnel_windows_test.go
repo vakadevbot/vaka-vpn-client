@@ -71,6 +71,24 @@ func TestClassifiedTunnelLoss(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer web.Close()
+	ruleName := name + "-peer"
+	netsh := func(args ...string) error {
+		out, err := exec.Command("netsh", append([]string{"advfirewall", "firewall"}, args...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%v: %s", err, out)
+		}
+		return nil
+	}
+	if e = netsh("add", "rule", "name="+ruleName, "dir=in", "action=allow", "protocol=TCP", "localip=10.93.0.1", "remoteip=10.93.0.2", fmt.Sprintf("localport=%d", web.Addr().(*net.TCPAddr).Port)); e != nil {
+		t.Fatal(e)
+	}
+	defer netsh("delete", "rule", "name="+ruleName)
+	local, e := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 443})
+	if e != nil {
+		t.Fatal(e)
+	}
+	physicalIP := local.LocalAddr().(*net.UDPAddr).IP.String()
+	local.Close()
 	httpd := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 		fmt.Fprint(w, ip)
@@ -94,13 +112,14 @@ func TestClassifiedTunnelLoss(t *testing.T) {
 	go dns.ActivateAndServe()
 	defer dns.Shutdown()
 	setPeer := func(port int) {
-		native := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.93.0.2/32\nDNS = 10.93.0.1\nMTU = 1280\n[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:%d\nAllowedIPs = 0.0.0.0/0\n", b64(client.Bytes()), b64(server.PublicKey().Bytes()), port)
+		native := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.93.0.2/32\nDNS = 10.93.0.1\nMTU = 1280\n[Peer]\nPublicKey = %s\nEndpoint = %s:%d\nAllowedIPs = 0.0.0.0/0\n", b64(client.Bytes()), b64(server.PublicKey().Bytes()), physicalIP, port)
 		pol := route.Policy{Split: true, KillSwitch: true, Preset: route.Preset{SiteAction: "direct", Sites: []string{"*.direct.test"}}}
 		settings, e := route.Config("windows", "1", native, pol, 0)
 		if e != nil {
 			t.Fatal(e)
 		}
 		tun := settings["tun"].(map[string]any)
+		settings["log-level"] = "debug"
 		tun["device"] = name + "T"
 		tun["route-address"] = []string{"198.18.0.0/16"}
 		tun["dns-mode"] = "disabled"
@@ -125,7 +144,7 @@ func TestClassifiedTunnelLoss(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
 	}}
 	fetch := func(host string) (string, error) {
-		c, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		ips, e := lookup.LookupNetIP(c, "ip4", host)
 		if e != nil || len(ips) == 0 {

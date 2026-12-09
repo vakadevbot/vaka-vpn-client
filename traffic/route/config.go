@@ -43,6 +43,8 @@ func Config(platform, version, native string, policy Policy, tunFD int) (map[str
 			"fake-ip-filter": []string{}, "use-system-hosts": false,
 			"nameserver": resolvers, "fallback": []string{},
 			"proxy-server-nameserver": []string{"system"}, "direct-nameserver": []string{"system"}},
+		"sniffer": object{"enable": policy.Split && len(policy.Sites) > 0, "override-destination": true, "parse-pure-ip": true,
+			"sniff": object{"HTTP": object{"ports": []string{"80", "8080"}}, "TLS": object{"ports": []string{"443", "8443"}}, "QUIC": object{"ports": []string{"443"}}}},
 		"tun": tun, "proxies": []object{proxy}, "rules": rules,
 	}, nil
 }

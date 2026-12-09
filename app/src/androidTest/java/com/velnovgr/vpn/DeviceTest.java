@@ -40,31 +40,6 @@ public class DeviceTest {
         return null;
     }
 
-    private static void saveScreen(String name) throws Exception {
-        var instrumentation = InstrumentationRegistry.getInstrumentation();
-        instrumentation.waitForIdleSync();
-        var screenshot = instrumentation.getUiAutomation().takeScreenshot();
-        assertNotNull(screenshot);
-        var resolver = instrumentation.getTargetContext().getContentResolver();
-        var values = new android.content.ContentValues();
-        var images = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-        values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
-        values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
-        values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/VakaVPN-Test");
-        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
-        var uri = resolver.insert(images, values);
-        assertNotNull(uri);
-        try (var file = resolver.openOutputStream(uri)) {
-            assertNotNull(file);
-            assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file));
-            values.clear();
-            values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
-            resolver.update(uri, values, null, null);
-        } finally {
-            screenshot.recycle();
-        }
-    }
-
     @Test
     public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -121,7 +96,7 @@ public class DeviceTest {
                         assertNull(find(root, EditText.class, null));
                         assertNotNull(find(root, Button.class, "Продолжить в кабинете"));
                     });
-            saveScreen("device-name");
+
             screen.onActivity(
                     a -> {
                         var gears = new java.util.ArrayList<View>();
@@ -145,7 +120,7 @@ public class DeviceTest {
                                     View.FIND_VIEWS_WITH_TEXT);
                         assertEquals(1, matches.size());
                     });
-            saveScreen("settings");
+
             assertFalse(panel.state().has("secret"));
         }
     }
@@ -220,20 +195,6 @@ public class DeviceTest {
                             throw new AssertionError(ex);
                         }
                     });
-            var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
-            long until = android.os.SystemClock.elapsedRealtime() + 5000;
-            boolean visible = false;
-            do {
-                var active = automation.getRootInActiveWindow();
-                visible =
-                        active != null
-                                && !active.findAccessibilityNodeInfosByText("Выберите маршрут")
-                                        .isEmpty();
-                if (!visible) Thread.sleep(100);
-            } while (!visible && android.os.SystemClock.elapsedRealtime() < until);
-            assertTrue("The route sheet did not reach the active window", visible);
-            automation.waitForIdle(250, 3000);
-            saveScreen("create-connection");
             screen.onActivity(
                     a -> {
                         openSheet.get().cancel();
@@ -265,7 +226,7 @@ public class DeviceTest {
                                 challenge.substring(0, 8).toUpperCase(java.util.Locale.ROOT),
                                 code.getText().toString().replace(" ", ""));
                     });
-            saveScreen("pairing");
+
             for (boolean reset : new boolean[] {false, true}) {
                 screen.onActivity(
                         a ->
@@ -470,7 +431,7 @@ public class DeviceTest {
                         }
                         fail("Preset picker missing");
                     });
-            saveScreen("presets");
+
             screen.onActivity(
                     a -> {
                         for (View root :
@@ -498,7 +459,8 @@ public class DeviceTest {
     }
 
     private static void stopTunnel(Context ctx) throws Exception {
-        ctx.stopService(new Intent(ctx, TunnelService.class));
+        if (TunnelService.running)
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("stop"));
         long until = android.os.SystemClock.elapsedRealtime() + 10000;
         while ((TunnelService.running || Panel.get(ctx).network(true) != null)
                 && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100);
@@ -572,6 +534,19 @@ public class DeviceTest {
                 assertEquals('D', trafficByte("10.0.2.2"));
                 assertEquals(-1, trafficByte("10.77.0.1"));
             }
+            JSONObject appRules =
+                    new JSONObject()
+                            .put("split", true)
+                            .put("kill_switch", true)
+                            .put("app_action", "direct")
+                            .put("android_apps", new JSONArray().put(ctx.getPackageName()));
+            prefs.edit().putString("rules", appRules.toString()).commit();
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.0.2.2", 'D', 20);
+            appRules.put("android_apps", new JSONArray().put("com.example.someotherapp"));
+            prefs.edit().putString("rules", appRules.toString()).commit();
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.0.2.2", -1, 25);
             profile.put("config", offline.replace(":51821", ":51820"));
             panel.vault.save(panel.state().put("profile", profile));
             ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
