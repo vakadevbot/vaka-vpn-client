@@ -6,6 +6,7 @@
     <string name="check_again">Проверить ещё раз</string>
     <string name="checking_connection">Проверяем связь…</string>
     <string name="change_address">Указать новый адрес</string>
+    <item type="id" name="panel_status" />
     <item type="id" name="check_connection" />
     <item type="id" name="orbit_art" />
     <item type="id" name="orbit_dial" />

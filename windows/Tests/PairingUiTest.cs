@@ -104,6 +104,16 @@ internal static class PairingUiTest
         _ = window.Run(() => pending.Task);
         try {
             window.Show();
+            var members = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var health = typeof(MainWindow).GetField("health", members)!;
+            var draw = typeof(MainWindow).GetMethod("Draw", members)!;
+            health.SetValue(window, "down"); draw.Invoke(window, null);
+            window.UpdateLayout();
+            var warning = (Expander)window.FindName("Warning");
+            var orbit = (OrbitDial)window.FindName("Orbit");
+            if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
+                throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
+            health.SetValue(window, "up"); draw.Invoke(window, null);
             if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
                 || ((FrameworkElement)window.FindName("CatalogBody")).IsVisible
                 || !((Button)window.FindName("CatalogRefresh")).IsVisible)

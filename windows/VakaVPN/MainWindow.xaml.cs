@@ -223,6 +223,7 @@ public partial class MainWindow : Window
             CatalogBody.Visibility = Visibility.Collapsed; CatalogToggle.Content = "Маршруты ▾";
         }
         bool warning = health is "down" or "trust";
+        if (!warning) Warning.IsExpanded = false;
         Warning.Visibility = Visible(warning);
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
@@ -536,6 +537,7 @@ public partial class MainWindow : Window
     private async void Toggle(object s, RoutedEventArgs e)
     {
         if (changingTunnel) return;
+        polling?.Cancel();
         changingTunnel = true;
         Orbit.Update(true, false);
         ClientJournal.Record("Запрошено переключение VPN");

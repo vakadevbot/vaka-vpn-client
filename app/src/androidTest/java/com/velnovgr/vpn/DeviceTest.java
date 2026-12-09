@@ -300,17 +300,16 @@ public class DeviceTest {
                             View root = a.getWindow().getDecorView();
                             assertEquals("VakaVPN", a.getString(R.string.app_name));
                             assertNotNull(root.findViewById(R.id.orbit_art));
-                            assertNotNull(root.findViewById(R.id.check_connection));
-                            java.util.ArrayList<View> matches = new java.util.ArrayList<>();
-                            root.findViewsWithText(
-                                    matches,
-                                    a.getString(R.string.cabinet_address_advice),
-                                    View.FIND_VIEWS_WITH_TEXT);
-                            assertEquals(1, matches.size());
-                            matches.clear();
-                            root.findViewsWithText(matches, origin, View.FIND_VIEWS_WITH_TEXT);
-                            assertTrue(matches.isEmpty());
-                            assertNotNull(find(root, Button.class, "Указать новый адрес"));
+                            assertNull(root.findViewById(R.id.check_connection));
+                            assertTrue(root.findViewById(R.id.panel_status).performClick());
+                            boolean found = false;
+                            for (View sheet :
+                                    android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                                if (sheet.findViewById(R.id.check_connection) == null) continue;
+                                assertNotNull(find(sheet, Button.class, "Указать новый адрес"));
+                                found = true;
+                            }
+                            assertTrue("Recovery actions should open on demand", found);
                         });
             }
             assertEquals(origin, panel.vault.origin());
@@ -473,16 +472,26 @@ public class DeviceTest {
                         .put("account", "Test")
                         .put("relays", new JSONArray().put("10.0.2.2:51820"));
         panel.vault.save(panel.state().put("profile", profile));
+        long now = System.currentTimeMillis();
+        String origin = panel.vault.origin();
+        ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
+        for (long offset : new long[] {62000, 31000, 0})
+            BackendHealth.record(ctx, origin, "down", now - offset, now - offset);
+        assertEquals("down", BackendHealth.status(ctx));
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
             assertNull(VpnService.prepare(ctx));
             screen.onActivity(
-                    a ->
-                            ((Button)
-                                            find(
-                                                    a.getWindow().getDecorView(),
-                                                    Button.class,
-                                                    "Подключить VPN"))
-                                    .performClick());
+                    a -> {
+                        View root = a.getWindow().getDecorView();
+                        View banner = root.findViewById(R.id.panel_status);
+                        assertNotNull(banner);
+                        assertTrue(
+                                banner.getLayoutParams().height
+                                        <= 48 * ctx.getResources().getDisplayMetrics().density);
+                        assertNull(root.findViewById(R.id.check_connection));
+                        Button dial = (Button) find(root, Button.class, "Подключить VPN");
+                        assertTrue(dial.isShown() && dial.isEnabled() && dial.performClick());
+                    });
             long until = android.os.SystemClock.elapsedRealtime() + 180000;
             boolean received = false;
             while (!received && android.os.SystemClock.elapsedRealtime() < until) {

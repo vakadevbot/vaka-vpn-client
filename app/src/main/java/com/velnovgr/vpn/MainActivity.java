@@ -47,7 +47,6 @@ public final class MainActivity extends Activity {
     private boolean checking, checkingHealth;
     private String displayedHealth = "";
     private long nextHealth;
-    private Button retryConnection;
     private Updates.Release update;
     private String updateMessage = "";
     private boolean checkingUpdate;
@@ -153,7 +152,6 @@ public final class MainActivity extends Activity {
         cancelPreset = null;
         routeValue = null;
         routeCaption = null;
-        retryConnection = null;
         orbit = null;
         tunnelTitle = null;
         status = null;
@@ -232,12 +230,28 @@ public final class MainActivity extends Activity {
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
             if (picker != null && picker.isShowing()) picker.update(profile);
-            if (displayedHealth.equals("down")
-                    || displayedHealth.equals("offline")
-                    || displayedHealth.equals("rebind")) {
-                orbitHeader();
-                outage(data);
-            } else if (workspace != null && (choosingConnection || profile == null)) {
+            boolean unavailable =
+                    displayedHealth.equals("down")
+                            || displayedHealth.equals("offline")
+                            || displayedHealth.equals("rebind");
+            if (unavailable) {
+                String caption =
+                        switch (displayedHealth) {
+                            case "offline" -> "Нет сети";
+                            case "rebind" -> "Проверьте адрес панели";
+                            default -> getString(R.string.cabinet_unavailable);
+                        };
+                Button info = button(root, caption + "　›", false, this::outageDetails);
+                info.setId(R.id.panel_status);
+                info.setTextSize(14);
+                info.setSingleLine(true);
+                info.setMinHeight(dp(44));
+                info.setMinimumHeight(dp(44));
+                root.removeView(info);
+                root.addView(
+                        info, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, dp(44)));
+            }
+            if (!unavailable && workspace != null && (choosingConnection || profile == null)) {
                 deviceWorkspace(workspace);
             } else if (profile != null) {
                 lp.weight = 1;
@@ -726,80 +740,68 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private void outage(JSONObject data) {
+    private void outageDetails() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(20);
+        body.setBackground(shape(CARD, 20));
         boolean offline = displayedHealth.equals("offline"),
                 rebind = displayedHealth.equals("rebind");
-        LinearLayout heading = new LinearLayout(this);
-        heading.setGravity(Gravity.CENTER_VERTICAL);
-        card.addView(heading);
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.connection_off);
-        mark.setBackground(shape(0xff30283f, 16));
-        mark.setPadding(dp(9), dp(9), dp(9), dp(9));
-        mark.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        heading.addView(mark, dp(44), dp(44));
-        TextView title =
-                label(
-                        heading,
-                        offline
-                                ? "Нет сети"
-                                : rebind
-                                        ? "Подтвердите кабинет"
-                                        : getString(R.string.cabinet_unavailable),
-                        24,
-                        Color.WHITE,
-                        true);
-        title.setPadding(dp(12), 0, 0, 0);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        TextView advice =
-                label(
-                        card,
-                        offline
-                                ? "Подключитесь к Wi-Fi или мобильной сети."
-                                : rebind
-                                        ? "У нового кабинета другой ключ. Подтвердите вход, если"
-                                                + " узнали адрес у администратора."
-                                        : getString(R.string.cabinet_address_advice),
-                        16,
-                        MUTED,
-                        false);
-        advice.setPadding(0, dp(16), 0, dp(8));
-        advice.setLineSpacing(dp(2), 1f);
-        retryConnection =
-                button(card, getString(R.string.check_again), true, () -> checkHealth(true));
-        retryConnection.setId(R.id.check_connection);
-        showCheckState();
-        Button address =
-                button(card, getString(R.string.change_address), false, () -> settings(true));
-        address.setTextColor(ACCENT);
-        android.util.TypedValue selectable = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
-        address.setBackgroundResource(selectable.resourceId);
+        label(
+                body,
+                offline
+                        ? "Нет сети"
+                        : rebind
+                                ? "Проверьте адрес панели"
+                                : getString(R.string.cabinet_unavailable),
+                22,
+                Color.WHITE,
+                true);
+        if (displayedProfile != null)
+            label(body, "Сохранённое подключение доступно в приложении.", 16, MUTED, false);
+        label(
+                body,
+                offline
+                        ? "Подключитесь к Wi-Fi или мобильной сети."
+                        : rebind
+                                ? "Ключ панели изменился. Уточните адрес у администратора."
+                                : getString(R.string.cabinet_address_advice),
+                15,
+                MUTED,
+                false);
+        Button retry =
+                button(
+                        body,
+                        getString(R.string.check_again),
+                        true,
+                        () -> {
+                            dialog.dismiss();
+                            checkHealth(true);
+                        });
+        retry.setId(R.id.check_connection);
+        button(
+                body,
+                getString(R.string.change_address),
+                false,
+                () -> {
+                    dialog.dismiss();
+                    settings(true);
+                });
         if (rebind)
             button(
-                    card,
-                    "Привязать к новому кабинету",
+                    body,
+                    "Привязать к новой панели",
                     false,
-                    () -> confirmReset(false, () -> resetBinding(null)));
-        JSONObject cached = data.optJSONObject("profile");
-        if (cached != null) {
-            card = column(0);
-            root.addView(card);
-            connectionScreen(cached);
-        }
-    }
-
-    private void showCheckState() {
-        if (retryConnection == null) return;
-        retryConnection.setText(
-                checkingHealth ? R.string.checking_connection : R.string.check_again);
-        retryConnection.setEnabled(!checkingHealth);
+                    () -> {
+                        dialog.dismiss();
+                        confirmReset(false, () -> resetBinding(null));
+                    });
+        button(body, "Закрыть", false, dialog::dismiss);
+        showDialog(dialog, body);
     }
 
     private void checkHealth(boolean force) {
         if (checkingHealth) return;
         checkingHealth = true;
-        showCheckState();
         BackendHealth.worker.execute(
                 () -> {
                     BackendHealth.check(this, force);
@@ -808,7 +810,6 @@ public final class MainActivity extends Activity {
                                 checkingHealth = false;
                                 if (isDestroyed()) return;
                                 if (!BackendHealth.status(this).equals(displayedHealth)) draw();
-                                else showCheckState();
                             });
                 });
     }

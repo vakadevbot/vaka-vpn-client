@@ -9,10 +9,14 @@
         <TextBlock x:Name="EntryMessage" Style="{StaticResource Hint}"/>
         <Button x:Name="RetryEntryButton" Content="Применить маршрут" Click="RetryEntry"/><Button Content="Понятно" Click="DismissEntry"/></StackPanel>
     </Border>
-    <Border x:Name="Warning" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
-      <TextBlock x:Name="WarningTitle" Style="{StaticResource Heading}"/><TextBlock x:Name="WarningBody" Style="{StaticResource Hint}"/>
-      <Button Content="Проверить ещё раз" Style="{StaticResource Primary}" Click="Retry"/><Button Content="Указать новый адрес" Click="OpenSettings"/>
-    </StackPanel></Border>
+    <Expander x:Name="Warning" Foreground="#D7CBE8" Background="#211D2A" Padding="6,3" Margin="0,8,0,0"
+              Visibility="Collapsed" IsExpanded="False" AutomationProperties.Name="Состояние панели">
+      <Expander.Header><TextBlock x:Name="WarningTitle" FontSize="14" TextTrimming="CharacterEllipsis"/></Expander.Header>
+      <StackPanel Margin="10,4">
+        <TextBlock x:Name="WarningBody" Style="{StaticResource Hint}"/>
+        <Button Content="Проверить ещё раз" Click="Retry"/><Button Content="Указать новый адрес" Click="OpenSettings"/>
+      </StackPanel>
+    </Expander>
     <Border x:Name="Setup" Style="{StaticResource Card}"><StackPanel>
       <Image Source="/VakaVPN;component/Artwork/orbit.png" Height="100" Stretch="Uniform" Margin="0,0,0,10"/>
       <TextBlock Text="Войти в VakaVPN" Style="{StaticResource Heading}"/>
