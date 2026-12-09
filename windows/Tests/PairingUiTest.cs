@@ -123,19 +123,32 @@ internal static class PairingUiTest
                 window.UpdateLayout();
                 var root=(FrameworkElement)window.Content;
                 ((Grid)root).Background=window.Background;
-                var img=new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth),(int)Math.Ceiling(root.ActualHeight),96,96,PixelFormats.Pbgra32);
-                img.Render(root);
+                var width=(int)Math.Ceiling(root.ActualWidth+36);var height=(int)Math.Ceiling(root.ActualHeight+20);
+                var img=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+                var visual=new DrawingVisual();
+                using(var ctx=visual.RenderOpen()){
+                    ctx.DrawRectangle(window.Background,null,new Rect(0,0,width,height));
+                    ctx.DrawRectangle(new VisualBrush(root){Stretch=Stretch.Fill},null,new Rect(18,12,root.ActualWidth,root.ActualHeight));
+                }
+                img.Render(visual);
                 var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(img));
                 Directory.CreateDirectory("orbita-native");
                 using var f=File.Create("orbita-native/"+name+".png"); encoder.Save(f);
             }
             health.SetValue(window, "up"); draw.Invoke(window, null);
+            var profileField=typeof(MainWindow).GetField("profile",members)!;
+            var stored=(Profile)profileField.GetValue(window)!;
+            var busyField=typeof(MainWindow).GetField("busy",members)!;
+            profileField.SetValue(window,stored with {Config=stored.Config.Replace("127.0.0.1:51892","192.0.2.24:51820"),Presets=[new("eu","Европа",["TW RU","CNT EU"],"3.1",true),new("nl","Нидерланды",["TW RU","TW NL"],"3.1",false)], Relays=[]});
+            busyField.SetValue(window,false);
+            draw.Invoke(window,null);
             Capture("windows-home");
             Click((Button)window.FindName("RouteDetails"));Capture("windows-route");
             Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("Gear"));Capture("windows-settings");Click((Button)window.FindName("Gear"));
             typeof(MainWindow).GetField("workspace",members)!.SetValue(window,new VakaVPN.Panel.Workspace(1,"MAXXPC",17,null,[new(17,"Личное","Active","3.1",["TW RU","CNT EU"]),new(18,"Рабочее","Active","3.1",["TW RU","TW NL"])],[new("nl","Нидерланды")],false,true));
             Click((Button)window.FindName("ConnectionsDot"));Capture("windows-connections");
             Click((Button)window.FindName("RoutesDot"));Capture("windows-routes");Click((Button)window.FindName("HomeDot"));
+            busyField.SetValue(window,true);profileField.SetValue(window,stored);draw.Invoke(window,null);
             if (((FrameworkElement)window.FindName("CatalogCard")).IsVisible)
                 throw new Exception("Home should show only the current route");
             Click((Button)window.FindName("RoutesDot"));
