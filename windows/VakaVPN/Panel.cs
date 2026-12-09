@@ -1,14 +1,14 @@
 namespace VakaVPN;
 
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
-    string Account, string Device, string Config, string[] Relays, string[]? Route = null);
+    string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null);
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
 internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope)
 {
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false)
 {
     internal string Address => Override ?? Channel.Origin;
 }
