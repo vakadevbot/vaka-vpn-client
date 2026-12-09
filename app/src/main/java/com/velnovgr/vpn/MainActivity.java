@@ -1174,7 +1174,7 @@ public final class MainActivity extends Activity {
         showDialog(dialog, body);
     }
 
-    private void showDialog(Dialog dialog, LinearLayout body) {
+    void showDialog(Dialog dialog, LinearLayout body) {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
         dialog.setContentView(scroll);
@@ -1197,6 +1197,18 @@ public final class MainActivity extends Activity {
         label(box, title, 26, Color.WHITE, true);
         label(box, "VakaVPN · Версия " + BuildConfig.VERSION_NAME, 15, ACCENT, true);
         if (!addressOnly) {
+            button(
+                    box,
+                    "Раздельное туннелирование и Kill Switch",
+                    false,
+                    () -> {
+                        dialog.dismiss();
+                        try {
+                            new TrafficSheet(this);
+                        } catch (Exception e) {
+                            ClientErrors.report(this, "Не удалось открыть правила трафика");
+                        }
+                    });
             updateButton =
                     button(
                             box,
