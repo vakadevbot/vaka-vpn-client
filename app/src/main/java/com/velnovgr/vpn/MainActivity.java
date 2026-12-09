@@ -1081,6 +1081,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean awaitingConsent;
+    private long consentSequence;
     private long startRequestedUntil;
 
     private void startTunnel() {
@@ -1230,6 +1231,7 @@ public final class MainActivity extends Activity {
     }
 
     private void connectTunnel() {
+        consentSequence = switchSequence;
         if (awaitingConsent || startRequestedUntil > SystemClock.elapsedRealtime()) return;
         ClientJournal.add(this, "Запрошено подключение VPN");
         Intent request = VpnService.prepare(this);
@@ -1255,7 +1257,7 @@ public final class MainActivity extends Activity {
         }
         if (request == 10) {
             awaitingConsent = false;
-            if (result == RESULT_OK) startTunnel();
+            if (result == RESULT_OK && consentSequence == switchSequence) startTunnel();
             else if (awaitingConnection != 0) {
                 switchOperation = null;
                 awaitingConnection = 0;

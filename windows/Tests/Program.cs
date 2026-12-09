@@ -73,8 +73,10 @@ if (args.Contains("--driver")) {
         StandardUser.Run(() => {
             Amnezia.Request("--disconnect");
             Require(Amnezia.Status() == ServiceControllerStatus.Stopped, "Standard user stopped prepared tunnel");
-            Amnezia.Request("--connect");
-            Require(Amnezia.Status() == ServiceControllerStatus.Running, "Standard user restarted signed profile");
+            MainWindow.ApplyConfirmedRoute(p, false);
+            Require(Amnezia.Status() == ServiceControllerStatus.Stopped, "Route undo leaves idle VPN stopped");
+            MainWindow.ApplyConfirmedRoute(p, true);
+            Require(Amnezia.Status() == ServiceControllerStatus.Running, "Confirmed route starts the signed profile as standard user");
         });
     } finally { Vault.Save(original); Amnezia.Disconnect(); }
     Require(Amnezia.Status()==null,"Service stopped");

@@ -78,7 +78,7 @@ internal static class Panel
     private static readonly HttpClient Http = new(new JournalHandler())
         { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 262144 };
     private static readonly HttpClient Commands = new(new JournalHandler())
-        { Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 8192 };
+        { Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 262144 };
     internal const string Repository = "https://api.github.com/repositories/1488748906";
 
     internal static string Origin(string text)

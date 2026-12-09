@@ -377,10 +377,8 @@ public partial class MainWindow : Window
             entryApplyPaused = true;
             if (start) TunnelIntent(true);
             try {
-                if (start || Amnezia.IsActive(Amnezia.Status())) {
-                    int index = Amnezia.PreparedEntryIndex(profile!) ?? 0;
-                    await Task.Run(() => Amnezia.Request("--connect", index));
-                }
+                var next = profile!;
+                await Task.Run(() => ApplyConfirmedRoute(next, start));
                 Save(state with { ApplyEntry = false });
                 entryApplyPaused = false;
             } catch {
@@ -399,6 +397,12 @@ public partial class MainWindow : Window
             switchOperation = null; undoing = false; renderedCatalog = null;
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null;
         }
+    }
+
+    internal static void ApplyConfirmedRoute(Profile next, bool start)
+    {
+        if (start || Amnezia.IsActive(Amnezia.Status()))
+            Amnezia.Request("--connect", Amnezia.PreparedEntryIndex(next) ?? 0);
     }
 
     private void DrawWorkspace(bool open)
