@@ -135,6 +135,12 @@ final class PresetPicker extends Dialog {
         return create != null;
     }
 
+    void select(JSONObject option) {
+        selected = key(option);
+        updateControls();
+        adapter.notifyDataSetChanged();
+    }
+
     void open() {
         show();
         int height = host.getWindow().getDecorView().getHeight();

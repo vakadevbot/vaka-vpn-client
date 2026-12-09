@@ -9,6 +9,12 @@ internal static class WindowFrame
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(int change, uint flags, string path, IntPtr unused);
+
+    // Updating a portable EXE replaces it in place. Invalidate this one Explorer item.
+    internal static void RefreshIcon(string path) => SHChangeNotify(0x00002000, 0x0005, path, IntPtr.Zero);
+
     internal static void Apply(Window owner)
     {
         if (SystemParameters.HighContrast) return;

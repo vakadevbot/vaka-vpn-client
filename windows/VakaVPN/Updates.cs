@@ -147,6 +147,7 @@ internal static class Updates
         try {
             File.Copy(source,draft); VerifyFile(draft,expected);
             File.Replace(draft,target,backup);
+            WindowFrame.RefreshIcon(target);
             try { Process.Start(new ProcessStartInfo(target) { UseShellExecute=false })?.Dispose(); }
             catch { File.Replace(backup,target,null); throw; }
             File.Delete(backup);

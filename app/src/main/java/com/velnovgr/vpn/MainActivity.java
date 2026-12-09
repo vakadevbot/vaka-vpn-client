@@ -617,11 +617,7 @@ public final class MainActivity extends Activity {
                                     option.optBoolean("active"),
                                     () -> {
                                         if (profile.optBoolean("can_switch")
-                                                && canChooseRoute(option))
-                                            changePreset(
-                                                    profile.optString("challenge"),
-                                                    profile.optLong("connection"),
-                                                    option);
+                                                && canChooseRoute(option)) openPresets(option);
                                     })
                             .setEnabled(profile.optBoolean("can_switch") && canChooseRoute(option));
                 }
@@ -658,8 +654,13 @@ public final class MainActivity extends Activity {
     }
 
     private void openPresets() {
+        openPresets(null);
+    }
+
+    private void openPresets(JSONObject option) {
         if (displayedProfile == null) return;
         picker = new PresetPicker(this, displayedProfile);
+        if (option != null) picker.select(option);
         picker.setOnDismissListener(d -> picker = null);
         picker.open();
     }
