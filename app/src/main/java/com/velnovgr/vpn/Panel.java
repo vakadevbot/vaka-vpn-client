@@ -382,7 +382,7 @@ final class Panel {
         int status = reply.status();
         if (status == 401 || status == 410) {
             if (status == 401 && !data.has("profile")) throw new Pending();
-            if (data.has("profile")) {
+            if (data.has("key")) {
                 String message =
                         "vpn-panel-access/v1\n"
                                 + data.getString("origin")
@@ -401,7 +401,12 @@ final class Panel {
             }
             synchronized (this) {
                 if (data.getString("challenge").equals(state().optString("challenge"))) {
-                    vault.clear();
+                    if (status == 410) {
+                        if (!data.has("profile")) throw new Pending();
+                        data.remove("profile");
+                        data.remove("entryNotice");
+                        vault.save(data);
+                    } else vault.clear();
                     revision++;
                 }
             }

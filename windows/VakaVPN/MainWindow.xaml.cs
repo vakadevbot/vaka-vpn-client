@@ -300,7 +300,7 @@ public partial class MainWindow : Window
         token.ThrowIfCancellationRequested();
         var d = state.Device;
         try {
-            await Panel.Check(state.Address, d?.Envelope?.Key, token);
+            await Panel.Check(state.Address, d?.SigningKey, token);
             token.ThrowIfCancellationRequested();
             if (d != null && d.Origin != state.Address) {
                 if (d.Envelope == null) d = null;
@@ -338,15 +338,15 @@ public partial class MainWindow : Window
         }
         token.ThrowIfCancellationRequested();
         if (updated != d) {
-            if (updated == null && Amnezia.Status() != null)
+            if (updated?.Envelope == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
             var previous = profile;
             profile = updated?.Envelope is {} env ? Panel.Verify(updated!, env) : null;
             bool changed = previous != null && !string.IsNullOrEmpty(profile?.EntryRevision)
                 && previous.EntryRevision != profile.EntryRevision;
             Save(state with { Device = updated, EntryNotice = updated == null ? null : changed ? profile!.EntryMessage : state.EntryNotice,
-                ApplyEntry = updated != null && (state.ApplyEntry || (changed || previous != null && previous.Config != profile?.Config) && Amnezia.IsActive(Amnezia.Status())) });
-            if (updated == null) Message.Text = "Кабинет подтвердил отзыв доступа.";
+                ApplyEntry = updated?.Envelope != null && (state.ApplyEntry || (changed || previous != null && previous.Config != profile?.Config) && Amnezia.IsActive(Amnezia.Status())) });
+            if (updated?.Envelope == null) Message.Text = updated == null ? "Кабинет подтвердил отзыв доступа." : "Подключение отозвано. Выберите другое подключение.";
         }
         if (state.ApplyEntry && !entryApplyPaused) {
             entryApplyPaused = true;
@@ -428,7 +428,7 @@ public partial class MainWindow : Window
     {
         await Run(async () => {
             var url = custom == null ? state.Channel.Origin : Panel.Origin(custom);
-            await Panel.Check(url, state.Device?.Envelope?.Key);
+            await Panel.Check(url, state.Device?.SigningKey);
             if (state.Device is { Envelope: null } d && url != d.Origin) Save(state with { Device = null, EntryNotice = null, ApplyEntry = false });
             Save(state with { Override = custom == null ? null : url }); Settings.Visibility = Visibility.Collapsed; nextCheck = DateTime.MinValue;
         });

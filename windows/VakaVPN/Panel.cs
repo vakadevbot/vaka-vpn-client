@@ -15,8 +15,9 @@ internal sealed class CatalogOnly(Catalog catalog) : Exception
 }
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
-internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope)
+internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope, string? TrustedKey = null)
 {
+    internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
 internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false)
@@ -145,7 +146,7 @@ internal static class Panel
     internal static Profile Verify(Identity d, Envelope e)
     {
         var bytes = Convert.FromBase64String(e.Payload);
-        if ((d.Envelope != null && e.Key != d.Envelope.Key) || !Signed(e.Key, bytes, e.Signature))
+        if ((d.SigningKey != null && e.Key != d.SigningKey) || !Signed(e.Key, bytes, e.Signature))
             throw new CryptographicException("Не удалось подтвердить подпись профиля.");
         var p = JsonSerializer.Deserialize<Profile>(bytes, Vault.Json) ?? throw new InvalidDataException();
         if (p.Version != 1 || p.Challenge != d.Challenge || p.Format != "amneziawg-conf" ||
@@ -201,12 +202,13 @@ internal static class Panel
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new("Bearer", d.Secret);
         using var r = await Http.SendAsync(req, token);
-        if (r.StatusCode == HttpStatusCode.Unauthorized && d.Envelope == null) return d;
-        if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Gone && d.Envelope != null)
+        if (r.StatusCode == HttpStatusCode.Unauthorized && d.SigningKey == null) return d;
+        if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Gone && d.SigningKey is {} key)
         {
             string proof = $"vpn-panel-access/v1\n{d.Origin}\n{d.Challenge}\n{nonce}\n{(int)r.StatusCode}";
             if (r.Headers.TryGetValues("X-Panel-Access-Proof", out var values) &&
-                Signed(d.Envelope.Key, Encoding.UTF8.GetBytes(proof), values.Single())) return null;
+                Signed(key, Encoding.UTF8.GetBytes(proof), values.Single()))
+                return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key } : null;
         }
         if (r.StatusCode == HttpStatusCode.ServiceUnavailable && prior != null) {
             using var problem = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync(token));
