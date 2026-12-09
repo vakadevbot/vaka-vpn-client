@@ -586,6 +586,13 @@ final class Panel {
         return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
     }
 
+    static String endpointWithPort(String config) {
+        var match =
+                java.util.regex.Pattern.compile("(?im)^\\s*Endpoint\\s*=\\s*([^\\s]+)\\s*$")
+                        .matcher(config);
+        return match.find() ? match.group(1) : "";
+    }
+
     static String endpoint(String config) {
         var match =
                 java.util.regex.Pattern.compile(

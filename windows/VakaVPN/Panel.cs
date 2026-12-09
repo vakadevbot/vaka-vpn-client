@@ -27,7 +27,7 @@ internal sealed record TrafficPolicy(
 }
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null,string? ConnectionName=null,string? ExitAddress=null);
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
     [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
 internal sealed class CatalogOnly(Catalog catalog) : Exception
@@ -101,7 +101,7 @@ internal static class Panel
     internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&flow=devices");
 
     internal sealed record DeviceItem(long Id, string Name);
-    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol);
+    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null);
     internal sealed record RouteItem(string? Id, string Name);
     internal sealed record Workspace(long? Device, string? Name, long? Selected, DeviceItem[]? Devices,
         ConnectionItem[]? Connections, RouteItem[]? Routes,

@@ -57,7 +57,8 @@ final class PresetPicker extends Dialog {
         LinearLayout header = new LinearLayout(host);
         header.setGravity(Gravity.CENTER_VERTICAL);
         box.addView(header);
-        host.label(header, "Выберите маршрут", 23, Color.WHITE, true);
+        host.label(
+                header, create == null ? "Маршруты" : "Новое подключение", 23, Color.WHITE, true);
         count = host.label(header, "", 13, MainActivity.MUTED, false);
         count.setPadding(host.dp(9), 0, 0, 0);
         header.addView(new View(host), new LinearLayout.LayoutParams(0, 1, 1));
@@ -70,6 +71,13 @@ final class PresetPicker extends Dialog {
         close.setBackground(host.shape(MainActivity.BG, 20));
         close.setOnClickListener(v -> dismiss());
         header.addView(close, host.dp(44), host.dp(44));
+        if (create != null) {
+            nameField = host.field(box, "Название подключения", "");
+            nameField.setFilters(
+                    new android.text.InputFilter[] {
+                        new android.text.InputFilter.LengthFilter(100)
+                    });
+        }
         search = host.field(box, "Поиск по названию или маршруту", "");
         ListView list = new ListView(host);
         list.setDivider(null);
@@ -129,6 +137,12 @@ final class PresetPicker extends Dialog {
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         update(profile);
+    }
+
+    private EditText nameField;
+
+    String connectionName() {
+        return nameField == null ? "" : nameField.getText().toString().trim();
     }
 
     boolean creating() {
@@ -231,9 +245,9 @@ final class PresetPicker extends Dialog {
     private void confirm() {
         JSONObject p = chosen();
         if (p == null || !apply.isEnabled()) return;
-        dismiss();
         if (create != null) create.accept(p);
         else host.changePreset(challenge, connection, p);
+        dismiss();
     }
 
     private LinearLayout row(JSONObject p) {

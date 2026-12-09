@@ -25,7 +25,10 @@ final class TrafficSheet {
     private String tab = "sites";
     private EditText directEntries, vpnEntries;
 
-    TrafficSheet(MainActivity host) throws Exception {
+    private final boolean killOnly;
+
+    TrafficSheet(MainActivity host, boolean killOnly) throws Exception {
+        this.killOnly = killOnly;
         this.host = host;
         draft = TrafficTunnel.settings(host);
         separate();
@@ -44,7 +47,7 @@ final class TrafficSheet {
         message = new TextView(host);
         message.setTextColor(0xffffb3ac);
         render();
-        host.showDialog(dialog, body);
+        host.showPage(dialog, body, "Настройки");
     }
 
     private void put(String key, Object value) {
@@ -124,16 +127,17 @@ final class TrafficSheet {
     private void render() {
         body.removeAllViews();
         directEntries = vpnEntries = null;
-        host.label(body, "Раздельное туннелирование", 24, Color.WHITE, true);
-        toggle("Правила трафика", "split");
-        toggle("Kill Switch", "kill_switch");
-        host.label(
-                body,
-                "При обрыве VPN прямой доступ сохраняется для явных исключений.",
-                14,
-                MainActivity.MUTED,
-                false);
-        if (draft.optBoolean("split")) {
+        host.label(body, killOnly ? "Kill Switch" : "Правила трафика", 24, Color.WHITE, true);
+        if (killOnly) toggle("Блокировка при обрыве", "kill_switch");
+        else toggle("Раздельное туннелирование", "split");
+        if (killOnly)
+            host.label(
+                    body,
+                    "При обрыве VPN прямой доступ сохраняется для явных исключений.",
+                    14,
+                    MainActivity.MUTED,
+                    false);
+        if (!killOnly && draft.optBoolean("split")) {
             host.button(
                     body,
                     "Шаблоны · " + draft.optString("name", "Свои правила"),

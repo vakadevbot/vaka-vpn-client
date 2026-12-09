@@ -6,7 +6,7 @@ using W = System.Windows.Controls;
 
 namespace VakaVPN;
 
-public partial class TrafficDialog : Window
+public partial class TrafficDialog : W.UserControl
 {
     internal TrafficPolicy Result {get; private set;}
     private readonly TrafficPolicy[] profiles;
@@ -16,10 +16,12 @@ public partial class TrafficDialog : Window
     private bool apps, via;
     private string[] choices = [];
 
-    internal TrafficDialog(Window owner,TrafficPolicy policy,TrafficPolicy[] profiles, TrafficPolicy[] personal,
-        TrafficPolicy[] local, Identity? identity, Action<TrafficPolicy[]> saveLocal){
-        InitializeComponent();Owner=owner;Width=Math.Min(Width,owner.ActualWidth);
-        MaxHeight=SystemParameters.WorkArea.Height-20;
+    public event EventHandler? Saved;
+    private readonly bool killOnly;
+    internal TrafficDialog(TrafficPolicy policy,TrafficPolicy[] profiles, TrafficPolicy[] personal,
+        TrafficPolicy[] local, Identity? identity, Action<TrafficPolicy[]> saveLocal,bool killOnly){
+        InitializeComponent(); this.killOnly=killOnly;
+        Kill.Visibility=KillHint.Visibility=killOnly?Visibility.Visible:Visibility.Collapsed;Split.Visibility=killOnly?Visibility.Collapsed:Visibility.Visible;
         Result=policy.Separate();this.profiles=profiles;this.personal=personal;this.local=local;
         this.identity=identity;this.saveLocal=saveLocal;
         DrawTemplates(); Draw();
@@ -59,7 +61,7 @@ public partial class TrafficDialog : Window
     }
     private void Accent(W.Button btn,bool selected) => btn.Style=selected?(Style)FindResource("Primary"):(Style)FindResource(typeof(W.Button));
     private void Draw(){
-        Kill.IsChecked=Result.KillSwitch;Split.IsChecked=Result.Split;Editor.Visibility=Result.Split?Visibility.Visible:Visibility.Collapsed;
+        Kill.IsChecked=Result.KillSwitch;Split.IsChecked=Result.Split;Editor.Visibility=Result.Split && !killOnly?Visibility.Visible:Visibility.Collapsed;
         ProfilePicker.Header="Шаблоны · "+Result.Name;
         RulesLabel.Text=apps?"Исполняемые файлы Windows":"Домены и IP-подсети";
         Entries.Text=string.Join(Environment.NewLine,(apps?Result.WindowsApps:Result.Sites)??[]);
@@ -127,7 +129,7 @@ public partial class TrafficDialog : Window
             if((Result.WindowsApps??[]).Concat(Result.VpnWindowsApps??[]).Any(x=>x.Length>255||!x.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||x.IndexOfAny(Path.GetInvalidFileNameChars())>=0||x.Contains(','))==true)
                 throw new FormatException("Укажите имя EXE-файла без пути");
             Result=Result with{Sites=Result.Sites?.Select(Site).ToArray(),VpnSites=Result.VpnSites?.Select(Site).ToArray()};
-            DialogResult=true;
+            Saved?.Invoke(this,EventArgs.Empty);
         }catch(Exception ex) when(ex is ArgumentException or FormatException){Error.Text=ex.Message;}
     }
 }

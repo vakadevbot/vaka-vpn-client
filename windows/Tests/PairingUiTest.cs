@@ -44,7 +44,7 @@ internal static class PairingUiTest
             draw.Invoke(window, null);
             var choices = (StackPanel)window.FindName("WorkspaceOptions");
             var create = (Button)window.FindName("CreateDevice");
-            if (choices.Children.Count != 1 || ((Button)choices.Children[0]).Content?.ToString() != "Рабочий ПК" || create.IsVisible)
+            if (choices.Children.Count != 1 || System.Windows.Automation.AutomationProperties.GetName(choices.Children[0]) != "Рабочий ПК" || create.IsVisible)
                 throw new Exception("Device list does not reflect account quota");
             catalog.SetValue(window, view with { CanCreateDevice = true });
             draw.Invoke(window, null);
@@ -52,7 +52,7 @@ internal static class PairingUiTest
             catalog.SetValue(window, view with { Device = 1, Devices = null,
                 Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1")] });
             draw.Invoke(window, null);
-            if (((Button)choices.Children[0]).Content?.ToString() != "Офис")
+            if (System.Windows.Automation.AutomationProperties.GetName(choices.Children[0]) != "Офис")
                 throw new Exception("Assigned connection missing from device");
             catalog.SetValue(window, null);
             draw.Invoke(window, null);
@@ -142,8 +142,19 @@ internal static class PairingUiTest
                 if (((Image)window.FindName("Brand")).Source is not DrawingImage)
                     throw new Exception("The header logo must stay vector at every DPI.");
             }
+            Click((Button)window.FindName("RouteDetails"));
+            if (((TextBlock)window.FindName("DetailTitle")).Text != "Текущий маршрут" ||
+                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
+                throw new Exception("Route details must show the route and four data rows");
+            Click((Button)window.FindName("BackDetail"));
+            Click((Button)window.FindName("Gear"));
+            if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
+                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
+                throw new Exception("Settings must open the five-section menu");
+            Click((Button)window.FindName("Gear"));
             Click((Button)window.FindName("RoutesDot"));
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));
+            Click((Button)window.FindName("RoutesDot"));
             var cancel = (Button)window.FindName("CancelPreset");
             if (!cancel.IsVisible || !cancel.IsEnabled || !list.IsEnabled)
                 throw new Exception("Route choice and cancellation must remain available during switching");

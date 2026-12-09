@@ -46,7 +46,7 @@ public partial class MainWindow
     {
         bool change=profile?.CanSwitch==true && profile.Presets?.Any(p=>!p.Active && Amnezia.Versions.Contains(p.Protocol))==true;
         if(new NoticeDialog(this,"Не удалось подключиться",text,true,change).ShowDialog()==true && change){
-            CatalogBody.Visibility=Visibility.Visible; CatalogToggle.Content="Маршруты ▴"; CatalogCard.BringIntoView();
+            OpenPage(2);
         }
     }
 

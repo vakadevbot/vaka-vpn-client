@@ -40,6 +40,12 @@ public class DeviceTest {
         return null;
     }
 
+    private static View item(View root, String caption) {
+        var views = new java.util.ArrayList<View>();
+        root.findViewsWithText(views, caption, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        return views.stream().filter(View::isShown).findFirst().orElse(null);
+    }
+
     @Test
     public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -153,7 +159,7 @@ public class DeviceTest {
                             field.set(a, view);
                             draw.invoke(a);
                             View root = a.getWindow().getDecorView();
-                            assertNotNull(find(root, Button.class, "Рабочий ПК"));
+                            assertNotNull(item(root, "Рабочий ПК"));
                             assertNull(find(root, Button.class, "Создать устройство"));
                             view.put("can_create_device", true);
                             draw.invoke(a);
@@ -170,7 +176,7 @@ public class DeviceTest {
                                                                     .put("protocol", "1")
                                                                     .put("status", "Active")));
                             draw.invoke(a);
-                            assertNotNull(find(root, Button.class, "Офис"));
+                            assertNotNull(item(root, "Офис"));
                             view.put("can_create_connection", true)
                                     .put(
                                             "routes",
@@ -416,46 +422,27 @@ public class DeviceTest {
                         assertFalse(pages.isEmpty());
                         pages.get(0).performClick();
                         main = a.getWindow().getDecorView();
-                        ((Button) find(main, Button.class, "Сменить маршрут")).performClick();
-                    });
-            screen.onActivity(
-                    a -> {
-                        for (View root :
-                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
-                            var list =
-                                    (android.widget.ListView)
-                                            find(root, android.widget.ListView.class, null);
-                            if (list == null) continue;
-                            assertEquals(10, list.getCount());
-                            Button apply = (Button) find(root, Button.class, "Переключиться");
-                            assertFalse(apply.isEnabled());
-                            ((EditText) find(root, EditText.class, null)).setText("нидер");
-                            assertEquals(1, list.getCount());
-                            list.performItemClick(list.getAdapter().getView(0, null, list), 0, 0);
-                            assertTrue(apply.isEnabled());
-                            return;
-                        }
-                        fail("Preset picker missing");
-                    });
-
-            screen.onActivity(
-                    a -> {
-                        for (View root :
-                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
-                            Button apply = (Button) find(root, Button.class, "Переключиться");
-                            if (apply == null || !apply.isShown()) continue;
-                            apply.performClick();
-                            View main = a.getWindow().getDecorView();
-                            Button choose = (Button) find(main, Button.class, "Сменить маршрут");
-                            Button undo =
-                                    (Button) find(main, Button.class, "Отменить переключение");
-                            assertTrue(choose.isEnabled() && choose.isShown());
-                            assertTrue(undo.isEnabled() && undo.isShown());
-                            undo.performClick();
-                            assertTrue(choose.performClick());
-                            return;
-                        }
-                        fail("No route selection to confirm");
+                        Button apply = (Button) find(main, Button.class, "Переключиться");
+                        assertFalse(apply.isEnabled());
+                        EditText query = (EditText) find(main, EditText.class, null);
+                        query.setText("нидер");
+                        View row = item(main, "Через Нидерланды");
+                        assertNotNull(row);
+                        assertNull(item(main, "Через Германию"));
+                        row.performClick();
+                        assertTrue(apply.isEnabled());
+                        apply.performClick();
+                        main = a.getWindow().getDecorView();
+                        assertTrue(find(main, Button.class, "Отменить").isShown());
+                        item(main, "Маршруты").performClick();
+                        Button undo =
+                                (Button)
+                                        find(
+                                                a.getWindow().getDecorView(),
+                                                Button.class,
+                                                "Отменить переключение");
+                        assertTrue(undo.isEnabled());
+                        undo.performClick();
                     });
             assertEquals(4, panel.state().getJSONObject("profile").getInt("connection"));
         } finally {

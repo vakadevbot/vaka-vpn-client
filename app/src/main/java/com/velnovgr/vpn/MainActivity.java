@@ -31,8 +31,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    static final int BG = 0xff100f18, CARD = 0xff1d1b28, BORDER = 0xff383544;
-    static final int MUTED = 0xffb4afc2, ACCENT = 0xffc7b5ff, INK = 0xff211730;
+    static final int BG = 0xff111017, CARD = 0xff1b1922, BORDER = 0xff35313f;
+    static final int MUTED = 0xffa9a4b5, ACCENT = 0xffd7b4ff, INK = 0xff211730;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService routeWorker = Executors.newSingleThreadExecutor();
     private final ExecutorService updateWorker = Executors.newSingleThreadExecutor();
@@ -147,15 +147,35 @@ public final class MainActivity extends Activity {
         return l;
     }
 
+    private String chosenRouteKey, routeQuery = "";
     private int page;
+
+    private void enterPage(View view, int direction) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return;
+        view.animate().cancel();
+        view.setTranslationX(dp(20) * direction);
+        view.setAlpha(.45f);
+        view.animate()
+                .translationX(0)
+                .alpha(1)
+                .setDuration(250)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
+    }
+
     private float downX, downY;
     private static final String[] PAGES = {"VPN", "Подключения", "Маршруты"};
 
     void openPage(int value) {
         if (value < 0 || value >= PAGES.length) return;
+        if (page == value) return;
+        int direction = Integer.compare(value, page);
+        chosenRouteKey = null;
+        routeQuery = "";
         page = value;
         choosingConnection = false;
         draw();
+        enterPage(card, direction);
     }
 
     @Override
@@ -188,15 +208,20 @@ public final class MainActivity extends Activity {
         root.addView(row);
         for (int i = 0; i < PAGES.length; i++) {
             int index = i;
-            Button dot = new Button(this);
-            dot.setText(i == page ? "●" : "○");
-            dot.setTextColor(i == page ? ACCENT : MUTED);
-            dot.setBackgroundColor(Color.TRANSPARENT);
-            dot.setPadding(0, 0, 0, 0);
+            FrameLayout dot = new FrameLayout(this);
             dot.setContentDescription(PAGES[i]);
+            dot.setFocusable(true);
             dot.setSelected(i == page);
             dot.setOnClickListener(v -> openPage(index));
-            row.addView(dot, dp(48), dp(48));
+            View indicator = new View(this);
+            GradientDrawable fill = new GradientDrawable();
+            fill.setColor(i == page ? ACCENT : 0xff635e70);
+            fill.setCornerRadius(dp(4));
+            indicator.setBackground(fill);
+            dot.addView(
+                    indicator,
+                    new FrameLayout.LayoutParams(dp(i == page ? 15 : 5), dp(5), Gravity.CENTER));
+            row.addView(dot, dp(36), dp(44));
         }
     }
 
@@ -259,10 +284,10 @@ public final class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(header);
         ImageView v = new ImageView(this);
-        v.setImageResource(R.drawable.brand);
+        v.setImageResource(R.drawable.orbita_mark);
         v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(v, dp(42), dp(42));
-        TextView title = label(header, getString(R.string.app_name), 20, Color.WHITE, true);
+        header.addView(v, dp(24), dp(24));
+        TextView title = label(header, getString(R.string.app_name), 17, Color.WHITE, true);
         title.setPadding(dp(12), 0, 0, 0);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button settings = new Button(this);
@@ -271,7 +296,8 @@ public final class MainActivity extends Activity {
         settings.setContentDescription("Настройки");
         settings.setBackground(shape(CARD, 14));
         settings.setOnClickListener(w -> settings(false));
-        header.addView(settings, dp(52), dp(48));
+        header.addView(settings, dp(40), dp(40));
+        settings.setPadding(0, 0, 0, 0);
         card = column(22);
         card.setBackground(shape(CARD, 22));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -310,11 +336,15 @@ public final class MainActivity extends Activity {
             if (!unavailable
                     && workspace != null
                     && (page == 1 || choosingConnection || profile == null)) {
+                lp.weight = 1;
+                card.setLayoutParams(lp);
+                card.setBackgroundColor(BG);
+                card.setPadding(0, 0, 0, 0);
                 deviceWorkspace(workspace);
             } else if (profile != null) {
                 lp.weight = 1;
                 card.setLayoutParams(lp);
-                card.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+                card.setGravity(page == 0 ? Gravity.CENTER_VERTICAL : Gravity.TOP);
                 if (page == 1) label(card, "Список подключений пока недоступен", 18, MUTED, false);
                 else connectionScreen(profile);
             } else if (data.has("challenge")) {
@@ -406,29 +436,38 @@ public final class MainActivity extends Activity {
 
     private void deviceWorkspace(JSONObject view) throws Exception {
         boolean bound = view.has("device");
-        label(card, bound ? view.getString("name") : "Выберите устройство", 26, Color.WHITE, true);
+        label(card, bound ? "Подключения" : "Мои устройства", 26, Color.WHITE, true);
         org.json.JSONArray items = view.getJSONArray(bound ? "connections" : "devices");
-        if (bound) label(card, "Подключения", 16, MUTED, false);
+        if (bound) label(card, view.getString("name"), 15, MUTED, false);
         if (items.length() == 0)
             label(card, bound ? "Пока нет подключений" : "Пока нет устройств", 16, MUTED, false);
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             String key = bound ? "connection" : "device";
             JSONObject args = new JSONObject().put(key, item.getLong("id"));
-            button(
+            boolean selected = bound && item.optLong("id") == view.optLong("selected");
+            String path = PresetPicker.route(item);
+            String subtitle =
+                    bound
+                            ? (path.isEmpty() ? "AmneziaWG " + item.optString("protocol") : path)
+                            : "";
+            View row =
+                    choiceRow(
                             card,
-                            (bound && item.optLong("id") == view.optLong("selected") ? "✓  " : "")
-                                    + item.getString("name"),
-                            false,
-                            () -> applyWorkspace(view, key, args))
-                    .setEnabled(
-                            !workspaceBusy
-                                    && (!bound
-                                            || ("Active".equals(item.optString("status"))
-                                                    && com.velnovgr.vpn.Engines.vpn
-                                                            .versions()
-                                                            .contains(
-                                                                    item.optString("protocol")))));
+                            item.getString("name"),
+                            subtitle,
+                            selected,
+                            bound ? "↗" : "▣",
+                            () -> {
+                                if (!selected) applyWorkspace(view, key, args);
+                            });
+            row.setEnabled(
+                    !workspaceBusy
+                            && (!bound
+                                    || ("Active".equals(item.optString("status"))
+                                            && Engines.vpn
+                                                    .versions()
+                                                    .contains(item.optString("protocol")))));
         }
         if (view.optBoolean("can_create_device"))
             button(
@@ -463,6 +502,9 @@ public final class MainActivity extends Activity {
                                                                                     "preset",
                                                                                     route.get(
                                                                                             "id"));
+                                                            args.put(
+                                                                    "name",
+                                                                    picker.connectionName());
                                                             applyWorkspace(
                                                                     view, "connections", args);
                                                         } catch (org.json.JSONException invalid) {
@@ -474,16 +516,7 @@ public final class MainActivity extends Activity {
                                 })
                         .setEnabled(!workspaceBusy);
         }
-        if (displayedProfile != null)
-            button(
-                    card,
-                    "Назад",
-                    false,
-                    () -> {
-                        page = 0;
-                        choosingConnection = false;
-                        draw();
-                    });
+        if (displayedProfile != null) button(card, "Выбрать маршрут", true, () -> openPage(2));
     }
 
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
@@ -570,70 +603,16 @@ public final class MainActivity extends Activity {
         routeValue.setGravity(Gravity.CENTER);
         tunnelTitle = label(details, "", 15, ACCENT, false);
         tunnelTitle.setGravity(Gravity.CENTER);
+        tunnelTitle.setVisibility(View.GONE);
         status = label(details, "", 14, MUTED, false);
         status.setGravity(Gravity.CENTER);
         routeCaption = label(details, presetCaption(profile), 14, MUTED, false);
         routeCaption.setVisibility(View.GONE);
         routeLabel = null;
         deviceLabel = null;
-        TextView entryAddress = label(details, "", 15, ACCENT, false);
-        entryAddress.setVisibility(View.GONE);
         details.setFocusable(true);
-        details.setOnClickListener(
-                v -> {
-                    String address = TunnelService.activeEndpoint;
-                    if (address.isEmpty()) address = Panel.endpoint(profile.optString("config"));
-                    entryAddress.setText(
-                            address.isEmpty()
-                                    ? "Адрес входа неизвестен"
-                                    : "Адрес входа · " + address);
-                    routeCaption.setVisibility(
-                            entryAddress.getVisibility() == View.VISIBLE
-                                    ? View.GONE
-                                    : View.VISIBLE);
-                    entryAddress.setVisibility(
-                            entryAddress.getVisibility() == View.VISIBLE
-                                    ? View.GONE
-                                    : View.VISIBLE);
-                });
-        LinearLayout routes = column(6);
-        card.addView(routes);
-        routes.setVisibility(page == 2 ? View.VISIBLE : View.GONE);
-        if (profile.has("presets")) {
-            label(routes, "Маршруты", 26, Color.WHITE, true);
-            JSONArray rows = profile.optJSONArray("presets");
-            if (rows != null)
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject option = rows.optJSONObject(i);
-                    if (option == null
-                            || !Engines.vpn.versions().contains(option.optString("protocol")))
-                        continue;
-                    String name = option.optString("name");
-                    String hops = PresetPicker.route(option);
-                    button(
-                                    routes,
-                                    (option.optBoolean("active") ? "✓  " : "")
-                                            + name
-                                            + (hops.isEmpty() ? "" : "\n" + hops),
-                                    option.optBoolean("active"),
-                                    () -> {
-                                        if (profile.optBoolean("can_switch")
-                                                && canChooseRoute(option)) openPresets(option);
-                                    })
-                            .setEnabled(profile.optBoolean("can_switch") && canChooseRoute(option));
-                }
-            button(routes, "Сменить маршрут", false, this::openPresets);
-            cancelPreset =
-                    button(
-                            routes,
-                            "Отменить переключение",
-                            false,
-                            () ->
-                                    changePreset(
-                                            profile.optString("challenge"),
-                                            profile.optLong("connection"),
-                                            null));
-        }
+        details.setOnClickListener(v -> showRouteDetails(profile));
+        if (page == 2) routeList(profile);
         showStatus();
     }
 
@@ -654,16 +633,209 @@ public final class MainActivity extends Activity {
         return protocol;
     }
 
-    private void openPresets() {
-        openPresets(null);
+    private void detailValue(LinearLayout parent, String title, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(43));
+        parent.addView(row);
+        TextView key = label(row, title, 12, MUTED, false);
+        key.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        TextView text = label(row, value, 12, Color.WHITE, false);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextIsSelectable(true);
+        View line = new View(this);
+        line.setBackgroundColor(BORDER);
+        parent.addView(line, -1, dp(1));
     }
 
-    private void openPresets(JSONObject option) {
-        if (displayedProfile == null) return;
-        picker = new PresetPicker(this, displayedProfile);
-        if (option != null) picker.select(option);
-        picker.setOnDismissListener(d -> picker = null);
-        picker.open();
+    private void showRouteDetails(JSONObject profile) {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(0);
+        label(body, "Текущий маршрут", 25, Color.WHITE, true);
+        String routeName = presetCaption(profile).split("  ·  ")[0];
+        menuRow(
+                body,
+                routeText(profile),
+                routeName,
+                "↗",
+                () -> {
+                    dialog.dismiss();
+                    openPage(2);
+                });
+        String entry = Panel.endpointWithPort(profile.optString("config"));
+        String active = TunnelService.activeEndpoint;
+        if (TunnelService.running
+                && !active.isEmpty()
+                && !active.equals(Panel.endpoint(profile.optString("config")))) {
+            JSONArray relays = profile.optJSONArray("relays");
+            if (relays != null)
+                for (int i = 0; i < relays.length(); i++) {
+                    String candidate = relays.optString(i);
+                    if (active.equals(Panel.endpoint("Endpoint = " + candidate))) {
+                        entry = candidate;
+                        break;
+                    }
+                }
+        }
+        detailValue(body, "Адрес входа", entry.isEmpty() ? "Нет данных" : entry);
+        detailValue(
+                body,
+                "Адрес выхода",
+                profile.isNull("exitAddress") ? "Нет данных" : profile.optString("exitAddress"));
+        detailValue(body, "Протокол", "AmneziaWG " + profile.optString("protocol"));
+        detailValue(
+                body,
+                "Подключение",
+                profile.optString("connectionName", profile.optString("device")));
+        showPage(dialog, body, "VPN");
+    }
+
+    private View menuRow(
+            LinearLayout parent, String name, String subtitle, String glyph, Runnable action) {
+        LinearLayout row = (LinearLayout) choiceRow(parent, name, subtitle, false, glyph, action);
+        ((TextView) row.getChildAt(row.getChildCount() - 1)).setText("›");
+        return row;
+    }
+
+    private View choiceRow(
+            LinearLayout parent,
+            String name,
+            String subtitle,
+            boolean selected,
+            String glyph,
+            Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(9), dp(12), dp(9));
+        GradientDrawable surface = shape(selected ? 0xff34283f : CARD, 14);
+        surface.setStroke(dp(1), selected ? 0xffa574ce : BORDER);
+        row.setBackground(surface);
+        row.setMinimumHeight(dp(54));
+        row.setFocusable(true);
+        row.setSelected(selected);
+        row.setContentDescription(name + (subtitle.isEmpty() ? "" : ", " + subtitle));
+        row.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1, -2);
+        bounds.topMargin = dp(6);
+        parent.addView(row, bounds);
+        TextView icon = label(row, glyph, 17, ACCENT, true);
+        icon.setGravity(Gravity.CENTER);
+        icon.setPadding(0, 0, 0, 0);
+        icon.setBackground(shape(0xff302935, 9));
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+        LinearLayout copy = column(0);
+        copy.setPadding(dp(10), 0, dp(8), 0);
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        label(copy, name, 15, Color.WHITE, true).setPadding(0, 0, 0, 0);
+        if (!subtitle.isEmpty()) label(copy, subtitle, 12, MUTED, false).setPadding(0, dp(3), 0, 0);
+        label(row, selected ? "✓" : "○", 17, selected ? ACCENT : MUTED, false)
+                .setPadding(0, 0, 0, 0);
+        return row;
+    }
+
+    private void routeList(JSONObject profile) {
+        label(card, "Маршруты", 26, Color.WHITE, true);
+        label(
+                card,
+                profile.optString("connectionName", profile.optString("device")),
+                14,
+                MUTED,
+                false);
+        JSONArray options = profile.optJSONArray("presets");
+        if (options == null || options.length() == 0) {
+            label(card, "Пока нет доступных маршрутов", 15, MUTED, false);
+            return;
+        }
+        EditText search = options.length() > 5 ? field(card, "Поиск маршрутов", routeQuery) : null;
+        LinearLayout list = column(0);
+        card.addView(list);
+        Button apply = button(card, "Переключиться", true, () -> {});
+        Runnable render =
+                new Runnable() {
+                    public void run() {
+                        list.removeAllViews();
+                        JSONObject chosen = null;
+                        for (int i = 0; i < options.length(); i++) {
+                            JSONObject option = options.optJSONObject(i);
+                            if (option == null
+                                    || !Engines.vpn
+                                            .versions()
+                                            .contains(option.optString("protocol"))) continue;
+                            String key = option.isNull("id") ? "default" : option.optString("id");
+                            String name = option.optString("name"),
+                                    path = PresetPicker.route(option);
+                            boolean selected =
+                                    chosenRouteKey == null
+                                            ? option.optBoolean("active")
+                                            : key.equals(chosenRouteKey);
+                            if (!(name + " " + path)
+                                    .toLowerCase(java.util.Locale.ROOT)
+                                    .contains(routeQuery.toLowerCase(java.util.Locale.ROOT)))
+                                continue;
+                            if (selected) chosen = option;
+                            View row =
+                                    choiceRow(
+                                            list,
+                                            name,
+                                            path,
+                                            selected,
+                                            "↗",
+                                            () -> {
+                                                chosenRouteKey = key;
+                                                run();
+                                            });
+                            row.setEnabled(profile.optBoolean("can_switch"));
+                        }
+                        if (list.getChildCount() == 0)
+                            label(list, "Маршруты не найдены", 14, MUTED, false);
+                        JSONObject target = chosen;
+                        boolean enabled =
+                                target != null
+                                        && profile.optBoolean("can_switch")
+                                        && canChooseRoute(target);
+                        apply.setEnabled(enabled);
+                        apply.setAlpha(enabled ? 1 : .45f);
+                        apply.setOnClickListener(
+                                v -> {
+                                    if (target != null) {
+                                        openPage(0);
+                                        changePreset(
+                                                profile.optString("challenge"),
+                                                profile.optLong("connection"),
+                                                target);
+                                    }
+                                });
+                    }
+                };
+        render.run();
+        if (search != null)
+            search.addTextChangedListener(
+                    new android.text.TextWatcher() {
+                        public void beforeTextChanged(
+                                CharSequence s, int start, int count, int after) {}
+
+                        public void afterTextChanged(android.text.Editable s) {}
+
+                        public void onTextChanged(
+                                CharSequence s, int start, int before, int count) {
+                            routeQuery = s.toString();
+                            render.run();
+                        }
+                    });
+        cancelPreset =
+                button(
+                        card,
+                        "Отменить переключение",
+                        false,
+                        () ->
+                                changePreset(
+                                        profile.optString("challenge"),
+                                        profile.optLong("connection"),
+                                        null));
+    }
+
+    private void openPresets() {
+        openPage(2);
     }
 
     private void refreshNotice(String text, boolean ongoing) {
@@ -1150,7 +1322,7 @@ public final class MainActivity extends Activity {
                     label(content, rows.get(index).replace(" · ", "\n"), 16, MUTED, false)
                             .setTextIsSelectable(true);
                     button(content, "Закрыть", false, detail::dismiss);
-                    showDialog(detail, content);
+                    showPage(detail, content, "Журнал");
                 });
         Runnable filter =
                 () -> {
@@ -1208,7 +1380,7 @@ public final class MainActivity extends Activity {
                 });
         filter.run();
         button(body, "Закрыть", false, dialog::dismiss);
-        showDialog(dialog, body);
+        showPage(dialog, body, "Настройки");
     }
 
     private void toggle() {
@@ -1324,12 +1496,23 @@ public final class MainActivity extends Activity {
                                         ? "VPN подключён"
                                         : active ? "Подключение VPN" : "VPN выключен");
             }
-            String name = displayedProfile == null ? "" : displayedProfile.optString("device");
+            String name =
+                    displayedProfile == null
+                            ? ""
+                            : displayedProfile.optString(
+                                    "connectionName", displayedProfile.optString("device"));
+            String stateText =
+                    changing
+                            ? "Переключаем на «" + targetName + "»"
+                            : active ? "Подключаемся…" : "Отключён";
             if (verified) {
                 long seconds = (android.os.SystemClock.elapsedRealtime() - since) / 1000;
                 status.setText(
-                        android.text.format.DateUtils.formatElapsedTime(seconds) + " · " + name);
-            } else status.setText(name);
+                        "Подключён · "
+                                + android.text.format.DateUtils.formatElapsedTime(seconds)
+                                + " · "
+                                + name);
+            } else status.setText(stateText + " · " + name);
             connect.setText(
                     changing && switchOperation != null
                             ? "Отменить"
@@ -1405,67 +1588,99 @@ public final class MainActivity extends Activity {
         window.setLayout(Math.min(dp(392), width - dp(32)), -2);
     }
 
+    void showPage(Dialog dialog, LinearLayout body, String back) {
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout shell = column(20);
+        shell.setBackgroundColor(BG);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        shell.addView(header);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.orbita_mark);
+        header.addView(mark, dp(24), dp(24));
+        TextView brand = label(header, "VakaVPN", 17, Color.WHITE, true);
+        brand.setPadding(dp(9), 0, 0, 0);
+        brand.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Button close = button(header, "×", false, dialog::dismiss);
+        close.setContentDescription("Закрыть");
+        close.setMinHeight(0);
+        close.setPadding(0, 0, 0, 0);
+        close.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout inner = column(0);
+        inner.setPadding(0, dp(18), 0, 0);
+        scroll.addView(inner);
+        shell.addView(scroll);
+        if (!back.isEmpty()) {
+            Button crumb = button(inner, "‹  " + back, false, dialog::dismiss);
+            crumb.setTextSize(12);
+            crumb.setMinHeight(0);
+            crumb.setMinimumHeight(0);
+            crumb.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(34)));
+        }
+        body.setPadding(0, dp(6), 0, 0);
+        body.setBackgroundColor(BG);
+        inner.addView(body);
+        dialog.setContentView(shell);
+        dialog.show();
+        var win = dialog.getWindow();
+        win.setBackgroundDrawable(new ColorDrawable(BG));
+        win.setStatusBarColor(BG);
+        win.setNavigationBarColor(BG);
+        win.setLayout(-1, -1);
+        enterPage(inner, 1);
+    }
+
     private void settings(boolean addressOnly) {
         Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        LinearLayout box = column(22);
-        box.setFocusableInTouchMode(true);
-        box.setBackground(shape(CARD, 20));
-        String title = addressOnly ? "Новый адрес" : "Настройки";
-        dialog.setTitle(title);
-        label(box, title, 26, Color.WHITE, true);
-        label(box, "VakaVPN · Версия " + BuildConfig.VERSION_NAME, 15, ACCENT, true);
+        LinearLayout box = column(0);
         if (!addressOnly) {
-            button(
+            label(box, "Настройки", 25, Color.WHITE, true);
+            JSONObject rules;
+            try {
+                rules = TrafficTunnel.settings(this);
+            } catch (Exception e) {
+                rules = new JSONObject();
+            }
+            menuRow(
                     box,
-                    "Журнал клиента",
-                    false,
-                    () -> {
-                        dialog.dismiss();
-                        journal();
-                    });
-            button(
+                    "Правила трафика",
+                    rules.optString("name", "Свои правила"),
+                    "↗",
+                    () -> trafficPage(false));
+            menuRow(
                     box,
-                    "Раздельное туннелирование и Kill Switch",
-                    false,
-                    () -> {
-                        dialog.dismiss();
-                        try {
-                            new TrafficSheet(this);
-                        } catch (Exception e) {
-                            ClientErrors.report(this, "Не удалось открыть правила трафика");
-                        }
-                    });
-            updateButton =
-                    button(
-                            box,
-                            "Проверить обновления",
-                            false,
-                            () -> {
-                                if (update != null) installUpdate();
-                                else checkUpdates(true);
-                            });
-            updateStatus = label(box, "", 14, MUTED, false);
-            updateStatus.setAccessibilityLiveRegion(
-                    android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            updateControls();
-            dialog.setOnDismissListener(
-                    ignored -> {
-                        updateButton = null;
-                        updateStatus = null;
-                    });
+                    "Kill Switch",
+                    rules.optBoolean("kill_switch") ? "Включён" : "Выключен",
+                    "⬡",
+                    () -> trafficPage(true));
+            menuRow(box, "Журнал клиента", "Туннель, сеть и API", "≡", this::journal);
+            menuRow(
+                    box,
+                    "Обновления",
+                    "Версия " + BuildConfig.VERSION_NAME,
+                    "↻",
+                    this::updatesPage);
+            menuRow(
+                    box,
+                    "Панель управления",
+                    Uri.parse(panel.vault.origin()).getHost(),
+                    "↗",
+                    () -> settings(true));
+            showPage(dialog, box, "");
+            return;
         }
+        label(box, "Панель управления", 25, Color.WHITE, true);
         TextView addressHeading =
                 label(box, "HTTPS-адрес панели управления", 15, Color.WHITE, true);
         addressHeading.setPadding(0, dp(18), 0, dp(8));
         EditText url = field(box, "https://", panel.vault.origin());
         button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));
-        if (!addressOnly)
-            button(
-                    box,
-                    "Сбросить привязку",
-                    false,
-                    () -> confirmReset(false, () -> resetBinding(dialog)));
+        button(
+                box,
+                "Сбросить привязку",
+                false,
+                () -> confirmReset(false, () -> resetBinding(dialog)));
         Button save = button(box, "Сохранить", true, () -> {});
         button(box, "Закрыть", false, dialog::dismiss);
         save.setOnClickListener(
@@ -1509,7 +1724,41 @@ public final class MainActivity extends Activity {
                         url.setError("Введите HTTPS-адрес панели управления");
                     }
                 });
-        showDialog(dialog, box);
+        showPage(dialog, box, "Настройки");
+    }
+
+    private void trafficPage(boolean kill) {
+        try {
+            new TrafficSheet(this, kill);
+        } catch (Exception e) {
+            message("Не удалось открыть правила трафика");
+        }
+    }
+
+    private void updatesPage() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(0);
+        label(body, "Обновления", 25, Color.WHITE, true);
+        detailValue(body, "Установлена", BuildConfig.VERSION_NAME);
+        if (displayedProfile != null && !displayedProfile.isNull("client_release"))
+            detailValue(body, "Версия от панели", displayedProfile.optString("client_release"));
+        updateButton =
+                button(
+                        body,
+                        "Проверить обновления",
+                        true,
+                        () -> {
+                            if (update != null) installUpdate();
+                            else checkUpdates(true);
+                        });
+        updateStatus = label(body, "", 14, MUTED, false);
+        updateControls();
+        dialog.setOnDismissListener(
+                ignored -> {
+                    updateButton = null;
+                    updateStatus = null;
+                });
+        showPage(dialog, body, "Настройки");
     }
 
     private void updateControls() {
