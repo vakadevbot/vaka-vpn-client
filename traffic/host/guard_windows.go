@@ -4,8 +4,8 @@ package main
 import (
 	"github.com/metacubex/mihomo/vakatraffic/winsys"
 	"golang.org/x/sys/windows"
-	"net"
 	"runtime"
+	"syscall"
 	"unsafe"
 )
 
@@ -50,6 +50,15 @@ func condition(key windows.GUID, kind uint32, value uintptr) winsys.FWPM_FILTER_
 	return winsys.FWPM_FILTER_CONDITION0{FieldKey: key, MatchType: winsys.FWP_MATCH_EQUAL, ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: kind, Value: value}}
 }
 
+var (
+	wfp               = windows.NewLazySystemDLL("fwpuclnt.dll")
+	beginTransaction  = wfp.NewProc("FwpmTransactionBegin0")
+	commitTransaction = wfp.NewProc("FwpmTransactionCommit0")
+	convertIndex      = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("ConvertInterfaceIndexToLuid")
+	localInterface    = windows.GUID{Data1: 0x4cd62a49, Data2: 0x59c3, Data3: 0x4969, Data4: [8]byte{0xb7, 0xf3, 0xbd, 0xa5, 0xd3, 0x28, 0x90, 0xa4}}
+	connectionFlags   = windows.GUID{Data1: 0x632ce23b, Data2: 0x5167, Data3: 0x435c, Data4: [8]byte{0x86, 0xd7, 0xe9, 0x03, 0x68, 0x4a, 0xa8, 0x0c}}
+)
+
 func installGuard(tunIndex int, scope ...winsys.FWPM_FILTER_CONDITION0) (*guard, error) {
 	g := &guard{scope: scope}
 	session := winsys.FWPM_SESSION0{Flags: winsys.FWPM_SESSION_FLAG_DYNAMIC}
@@ -62,6 +71,9 @@ func installGuard(tunIndex int, scope ...winsys.FWPM_FILTER_CONDITION0) (*guard,
 			g.close()
 		}
 	}()
+	if code, _, _ := beginTransaction.Call(g.session, 0); code != 0 {
+		return nil, syscall.Errno(code)
+	}
 	var err error
 	if g.sublayer, err = windows.GenerateGUID(); err != nil {
 		return nil, err
@@ -75,19 +87,24 @@ func installGuard(tunIndex int, scope ...winsys.FWPM_FILTER_CONDITION0) (*guard,
 		return nil, err
 	}
 	defer winsys.FwpmFreeMemory0(unsafe.Pointer(&app))
-	adapters, err := net.Interfaces()
-	if err != nil {
-		return nil, err
+	var luid uint64
+	if tunIndex > 0 {
+		if code, _, _ := convertIndex.Call(uintptr(tunIndex), uintptr(unsafe.Pointer(&luid))); code != 0 {
+			return nil, syscall.Errno(code)
+		}
 	}
 	for _, family := range []windows.GUID{winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4, winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6} {
 		if err = g.filter(family, winsys.FWP_ACTION_PERMIT, 15, "VPN transport and direct exceptions", condition(winsys.FWPM_CONDITION_ALE_APP_ID, winsys.FWP_BYTE_BLOB_TYPE, uintptr(unsafe.Pointer(app)))); err != nil {
 			return nil, err
 		}
-		for _, nic := range adapters {
-			if nic.Index == tunIndex || nic.Flags&net.FlagLoopback != 0 {
-				if err = g.filter(family, winsys.FWP_ACTION_PERMIT, 14, "Local or VPN interface", condition(winsys.FWPM_CONDITION_LOCAL_INTERFACE_INDEX, winsys.FWP_UINT32, uintptr(nic.Index))); err != nil {
-					return nil, err
-				}
+		loopback := condition(connectionFlags, winsys.FWP_UINT32, 1)
+		loopback.MatchType = winsys.FWP_MATCH_FLAGS_ALL_SET
+		if err = g.filter(family, winsys.FWP_ACTION_PERMIT, 14, "Local loopback", loopback); err != nil {
+			return nil, err
+		}
+		if tunIndex > 0 {
+			if err = g.filter(family, winsys.FWP_ACTION_PERMIT, 14, "VPN interface", condition(localInterface, winsys.FWP_UINT64, uintptr(unsafe.Pointer(&luid)))); err != nil {
+				return nil, err
 			}
 		}
 		// Permit only DHCP port pairs (v4 68 -> 67, v6 546 -> 547).
@@ -103,6 +120,10 @@ func installGuard(tunIndex int, scope ...winsys.FWPM_FILTER_CONDITION0) (*guard,
 		if err = g.filter(family, winsys.FWP_ACTION_BLOCK, 1, "Prevent physical network fallback"); err != nil {
 			return nil, err
 		}
+	}
+	runtime.KeepAlive(&luid)
+	if code, _, _ := commitTransaction.Call(g.session); code != 0 {
+		return nil, syscall.Errno(code)
 	}
 	success = true
 	return g, nil

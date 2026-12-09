@@ -2,100 +2,96 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/metacubex/mihomo/vakatraffic/winsys"
 	"golang.org/x/sys/windows"
 )
 
-// Narrow the production filters to a disposable copy of curl. The GitHub
-// runner's own networking and any other tunnels on the machine stay usable.
+// Launch the network probe as a distinct executable, outside the VPN service
+// exemption. Scope the CI block to the probe's source port to isolate the runner.
 func TestPhysicalBindingDuringOutage(t *testing.T) {
-	system, e := windows.GetSystemDirectory()
-	if e != nil {
-		t.Fatal(e)
-	}
-	dir := t.TempDir()
-	exe := filepath.Join(dir, "traffic-probe.exe")
-	image, e := os.ReadFile(filepath.Join(system, "curl.exe"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = os.WriteFile(exe, image, 0700); e != nil {
-		t.Fatal(e)
-	}
-	ptr, e := windows.UTF16PtrFromString(exe)
-	if e != nil {
-		t.Fatal(e)
-	}
-	var id *winsys.FWP_BYTE_BLOB
-	if e = winsys.FwpmGetAppIdFromFileName0(ptr, unsafe.Pointer(&id)); e != nil {
-		t.Fatal(e)
-	}
-	defer winsys.FwpmFreeMemory0(unsafe.Pointer(&id))
-	addr, e := net.LookupIP("api.github.com")
-	if e != nil {
-		t.Fatal(e)
-	}
-	var ip string
-	for _, a := range addr {
-		if a.To4() != nil {
-			ip = a.String()
-			break
+	if remote := os.Getenv("VAKA_TEST_REMOTE"); remote != "" {
+		local, err := net.ResolveTCPAddr("tcp4", os.Getenv("VAKA_TEST_LOCAL"))
+		if err != nil {
+			t.Fatal(err)
 		}
+		d := net.Dialer{LocalAddr: local, Timeout: 5 * time.Second}
+		conn, err := d.Dial("tcp4", remote)
+		if errors.Is(err, windows.WSAEACCES) {
+			fmt.Println("WFP-DENIED")
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.(*net.TCPConn).SetLinger(0)
+		conn.Close()
+		fmt.Println("TCP-OPEN")
+		return
 	}
-	if ip == "" {
-		t.Fatal("no IPv4 for connectivity control")
-	}
-	physical, e := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP(ip), Port: 443})
+	image, e := os.Executable()
 	if e != nil {
 		t.Fatal(e)
 	}
-	local := physical.LocalAddr().(*net.UDPAddr).IP
+	data, e := os.ReadFile(image)
+	if e != nil {
+		t.Fatal(e)
+	}
+	exe := filepath.Join(t.TempDir(), "traffic-probe.exe")
+	if e = os.WriteFile(exe, data, 0700); e != nil {
+		t.Fatal(e)
+	}
+	ip, e := net.ResolveTCPAddr("tcp4", "api.github.com:443")
+	if e != nil {
+		t.Fatal(e)
+	}
+	physical, e := net.DialUDP("udp4", nil, &net.UDPAddr{IP: ip.IP, Port: ip.Port})
+	if e != nil {
+		t.Fatal(e)
+	}
+	source := physical.LocalAddr().(*net.UDPAddr).IP
 	physical.Close()
-	if local.IsLoopback() || net.ParseIP(ip).IsLoopback() {
+	if source.IsLoopback() || ip.IP.IsLoopback() {
 		t.Fatal("missing external control interface")
 	}
-	probe := func(url string) bool {
-		args := []string{"--disable", "--silent", "--show-error", "--output", "NUL", "--noproxy", "*", "--max-time", "5", "--write-out", "%{local_ip} -> %{remote_ip}: %{http_code}"}
-		if url == "https://api.github.com/zen" {
-			args = append(args, "--interface", local.String(), "--resolve", fmt.Sprintf("api.github.com:443:%s", ip))
+	reserve, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: source})
+	if e != nil {
+		t.Fatal(e)
+	}
+	port := strconv.Itoa(reserve.Addr().(*net.TCPAddr).Port)
+	reserve.Close()
+	probe := func(src, dst, result string) {
+		cmd := exec.Command(exe, "-test.run=^TestPhysicalBindingDuringOutage$", "-test.v")
+		cmd.Env = append(os.Environ(), "VAKA_TEST_REMOTE="+dst, "VAKA_TEST_LOCAL="+net.JoinHostPort(src, port))
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), result) {
+			t.Fatalf("probe %s expected %s: %s (%v)", dst, result, out, err)
 		}
-		output, err := exec.Command(exe, append(args, url)...).CombinedOutput()
-		t.Logf("probe: %s (%v)", output, err)
-		return err == nil
 	}
-	const external = "https://api.github.com/zen"
-	if !probe(external) {
-		t.Fatal("physical control did not connect before enabling protection")
+	probe(source.String(), ip.String(), "TCP-OPEN")
+	listener, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
-	defer server.Close()
-	layer, e := installGuard(-1, condition(winsys.FWPM_CONDITION_ALE_APP_ID, winsys.FWP_BYTE_BLOB_TYPE, uintptr(unsafe.Pointer(id))))
+	defer listener.Close()
+	n, _ := strconv.Atoi(port)
+	layer, e := installGuard(-1, condition(winsys.FWPM_CONDITION_IP_LOCAL_PORT, winsys.FWP_UINT16, uintptr(n)))
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer layer.close()
-	if probe(external) {
-		t.Fatal("a protected socket opened on the physical adapter")
-	}
-	if !probe(server.URL) {
-		t.Fatal("loopback exception unavailable")
-	}
+	probe(source.String(), ip.String(), "WFP-DENIED")
+	probe("127.0.0.1", listener.Addr().String(), "TCP-OPEN")
 	layer.close()
-	deadline := time.Now().Add(10 * time.Second)
-	for !probe(external) {
-		if time.Now().After(deadline) {
-			t.Fatal("control did not recover after user disconnect")
-		}
-	}
+	probe(source.String(), ip.String(), "TCP-OPEN")
 }
