@@ -63,3 +63,14 @@ jobs:
         with:
           name: orbita-native-android
           path: orbita-native/*.png
+      - name: Read synthetic fixture captures
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PYTHON'
+          import base64, pathlib
+          for p in pathlib.Path('orbita-native').glob('*.png'):
+              data=base64.b64encode(p.read_bytes()).decode()
+              for i in range(0,len(data),3000):
+                  print('ORBPNG',p.name,i,data[i:i+3000])
+          PYTHON

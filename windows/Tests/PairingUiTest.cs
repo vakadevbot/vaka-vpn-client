@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -116,8 +117,12 @@ internal static class PairingUiTest
             if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
                 throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
             void Capture(string name) {
+                var frame=new DispatcherFrame();
+                var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(350)};
+                timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame);
                 window.UpdateLayout();
                 var root=(FrameworkElement)window.Content;
+                ((Grid)root).Background=window.Background;
                 var img=new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth),(int)Math.Ceiling(root.ActualHeight),96,96,PixelFormats.Pbgra32);
                 img.Render(root);
                 var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(img));
