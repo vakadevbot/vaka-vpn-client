@@ -5,7 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VakaVPN;
 using Forms = System.Windows.Forms;
-using System.ServiceProcess;
+using ServiceControllerStatus = System.ServiceProcess.ServiceControllerStatus;
 
 internal static class PairingUiTest
 {
@@ -79,6 +79,9 @@ internal static class PairingUiTest
                 var background=new MainWindow(true);
                 background.Show();
                 WaitForTunnel(background,ServiceControllerStatus.Running);
+                ClickTrayAction(background,"Настройки");
+                if (!background.IsVisible || ((TextBlock)background.FindName("DetailTitle")).Text!="Настройки")
+                    throw new Exception("Tray settings did not open the settings page");
                 background.ExitClient();
                 app.Shutdown();
             } catch(Exception ex){error=ex;}
