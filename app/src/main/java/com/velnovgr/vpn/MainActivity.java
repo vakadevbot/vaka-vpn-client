@@ -290,14 +290,13 @@ public final class MainActivity extends Activity {
         TextView title = label(header, getString(R.string.app_name), 17, Color.WHITE, true);
         title.setPadding(dp(12), 0, 0, 0);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        Button settings = new Button(this);
-        settings.setText("⚙");
-        settings.setTextSize(22);
+        ImageButton settings = new ImageButton(this);
+        settings.setImageResource(R.drawable.orbita_gear);
         settings.setContentDescription("Настройки");
-        settings.setBackground(shape(CARD, 14));
+        settings.setPadding(dp(9), dp(9), dp(9), dp(9));
+        settings.setBackground(shape(CARD, 12));
         settings.setOnClickListener(w -> settings(false));
         header.addView(settings, dp(40), dp(40));
-        settings.setPadding(0, 0, 0, 0);
         card = column(22);
         card.setBackground(shape(CARD, 22));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -310,8 +309,7 @@ public final class MainActivity extends Activity {
             if (workspace != null
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
-            if (picker != null && picker.isShowing())
-                picker.update(picker.creating() ? workspace : profile);
+            if (picker != null && picker.isShowing()) picker.update(workspace);
             boolean unavailable =
                     displayedHealth.equals("down")
                             || displayedHealth.equals("offline")
@@ -438,7 +436,38 @@ public final class MainActivity extends Activity {
         boolean bound = view.has("device");
         label(card, bound ? "Подключения" : "Мои устройства", 26, Color.WHITE, true);
         org.json.JSONArray items = view.getJSONArray(bound ? "connections" : "devices");
-        if (bound) label(card, view.getString("name"), 15, MUTED, false);
+        if (bound) {
+            Button device =
+                    button(
+                            card,
+                            view.getString("name") + "  ⌄",
+                            false,
+                            () -> {
+                                Dialog info = new Dialog(this);
+                                LinearLayout content = column(0);
+                                label(content, "Мои устройства", 25, Color.WHITE, true);
+                                choiceRow(
+                                        content,
+                                        view.optString("name"),
+                                        "Выбрано",
+                                        true,
+                                        R.drawable.orbita_phone,
+                                        info::dismiss);
+                                button(
+                                        content,
+                                        "Сменить устройство",
+                                        false,
+                                        () ->
+                                                confirmReset(
+                                                        false,
+                                                        () -> {
+                                                            info.dismiss();
+                                                            resetBinding(null);
+                                                        }));
+                                showPage(info, content, "Подключения");
+                            });
+            device.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(42)));
+        }
         if (items.length() == 0)
             label(card, bound ? "Пока нет подключений" : "Пока нет устройств", 16, MUTED, false);
         for (int i = 0; i < items.length(); i++) {
@@ -457,7 +486,7 @@ public final class MainActivity extends Activity {
                             item.getString("name"),
                             subtitle,
                             selected,
-                            bound ? "↗" : "▣",
+                            bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
                                 if (!selected) applyWorkspace(view, key, args);
                             });
@@ -633,7 +662,7 @@ public final class MainActivity extends Activity {
         return protocol;
     }
 
-    private void detailValue(LinearLayout parent, String title, String value) {
+    void detailValue(LinearLayout parent, String title, String value) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(43));
@@ -657,7 +686,7 @@ public final class MainActivity extends Activity {
                 body,
                 routeText(profile),
                 routeName,
-                "↗",
+                R.drawable.orbita_routes,
                 () -> {
                     dialog.dismiss();
                     openPage(2);
@@ -690,19 +719,18 @@ public final class MainActivity extends Activity {
         showPage(dialog, body, "VPN");
     }
 
-    private View menuRow(
-            LinearLayout parent, String name, String subtitle, String glyph, Runnable action) {
+    View menuRow(LinearLayout parent, String name, String subtitle, int glyph, Runnable action) {
         LinearLayout row = (LinearLayout) choiceRow(parent, name, subtitle, false, glyph, action);
         ((TextView) row.getChildAt(row.getChildCount() - 1)).setText("›");
         return row;
     }
 
-    private View choiceRow(
+    View choiceRow(
             LinearLayout parent,
             String name,
             String subtitle,
             boolean selected,
-            String glyph,
+            int glyph,
             Runnable action) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -718,11 +746,12 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1, -2);
         bounds.topMargin = dp(6);
         parent.addView(row, bounds);
-        TextView icon = label(row, glyph, 17, ACCENT, true);
-        icon.setGravity(Gravity.CENTER);
-        icon.setPadding(0, 0, 0, 0);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(glyph);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setPadding(dp(7), dp(7), dp(7), dp(7));
         icon.setBackground(shape(0xff302935, 9));
-        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+        row.addView(icon, dp(32), dp(32));
         LinearLayout copy = column(0);
         copy.setPadding(dp(10), 0, dp(8), 0);
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
@@ -779,7 +808,7 @@ public final class MainActivity extends Activity {
                                             name,
                                             path,
                                             selected,
-                                            "↗",
+                                            R.drawable.orbita_routes,
                                             () -> {
                                                 chosenRouteKey = key;
                                                 run();
@@ -1646,26 +1675,31 @@ public final class MainActivity extends Activity {
                     box,
                     "Правила трафика",
                     rules.optString("name", "Свои правила"),
-                    "↗",
+                    R.drawable.orbita_routes,
                     () -> trafficPage(false));
             menuRow(
                     box,
                     "Kill Switch",
                     rules.optBoolean("kill_switch") ? "Включён" : "Выключен",
-                    "⬡",
+                    R.drawable.orbita_shield,
                     () -> trafficPage(true));
-            menuRow(box, "Журнал клиента", "Туннель, сеть и API", "≡", this::journal);
+            menuRow(
+                    box,
+                    "Журнал клиента",
+                    "Туннель, сеть и API",
+                    R.drawable.orbita_log,
+                    this::journal);
             menuRow(
                     box,
                     "Обновления",
                     "Версия " + BuildConfig.VERSION_NAME,
-                    "↻",
+                    R.drawable.orbita_refresh,
                     this::updatesPage);
             menuRow(
                     box,
                     "Панель управления",
                     Uri.parse(panel.vault.origin()).getHost(),
-                    "↗",
+                    R.drawable.orbita_link,
                     () -> settings(true));
             showPage(dialog, box, "");
             return;

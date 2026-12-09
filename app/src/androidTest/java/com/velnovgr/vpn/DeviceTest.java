@@ -215,7 +215,7 @@ public class DeviceTest {
                             var pickerField = MainActivity.class.getDeclaredField("picker");
                             pickerField.setAccessible(true);
                             PresetPicker sheet = (PresetPicker) pickerField.get(a);
-                            assertTrue(sheet.creating() && sheet.isShowing());
+                            assertTrue(sheet.isShowing());
                             View dialog = sheet.getWindow().getDecorView();
                             assertTrue(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
