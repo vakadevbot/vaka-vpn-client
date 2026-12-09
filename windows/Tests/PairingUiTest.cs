@@ -4,6 +4,8 @@ using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VakaVPN;
+using Forms = System.Windows.Forms;
+using System.ServiceProcess;
 
 internal static class PairingUiTest
 {
@@ -21,6 +23,39 @@ internal static class PairingUiTest
         if (error != null) throw new Exception("Reset UI regression", error);
     }
 
+    private static Forms.ContextMenuStrip OpenTrayMenu(MainWindow window)
+    {
+        var field=typeof(MainWindow).GetField("tray",System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var icon=(Forms.NotifyIcon)field.GetValue(window)!;
+        var menu=icon.ContextMenuStrip ?? throw new Exception("Tray icon has no right-click menu");
+        menu.Show(new System.Drawing.Point(20,20));
+        if (!menu.Visible) throw new Exception("Tray menu did not open");
+        return menu;
+    }
+
+    private static void ClickTrayAction(MainWindow window,string caption)
+    {
+        var menu=OpenTrayMenu(window);
+        var item=menu.Items.OfType<Forms.ToolStripMenuItem>().Single(i=>i.Text==caption);
+        if (!item.Enabled) throw new Exception("Tray action is unavailable: "+caption);
+        item.PerformClick();
+        if (!menu.IsDisposed) menu.Close();
+    }
+
+    private static void WaitForTunnel(MainWindow window, ServiceControllerStatus expected)
+    {
+        var frame=new DispatcherFrame();
+        var deadline=DateTime.UtcNow.AddSeconds(12);
+        var dial=(OrbitDial)window.FindName("Orbit");
+        bool Ready() => Amnezia.Status()==expected && dial.Action.IsEnabled;
+        var timer=new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_,_)=>{
+            if (Ready() || DateTime.UtcNow>=deadline) frame.Continue=false;
+        },window.Dispatcher);
+        Dispatcher.PushFrame(frame);
+        timer.Stop();
+        if (!Ready() || window.IsVisible) throw new Exception("Tray operation did not finish in the background: "+expected);
+    }
+
     internal static void CheckRunningService()
     {
         Exception? error=null;
@@ -31,22 +66,19 @@ internal static class PairingUiTest
                 var window=new MainWindow();
                 if (((TextBlock)window.FindName("ConnectionStatus")).Text!="Подключён")
                     throw new Exception("A running prepared tunnel must appear connected before network checks");
-                window.ExitClient();
+                ClickTrayAction(window,"Отключить VPN");
+                WaitForTunnel(window,ServiceControllerStatus.Stopped);
+                ClickTrayAction(window,"Подключить VPN");
+                WaitForTunnel(window,ServiceControllerStatus.Running);
+                ClickTrayAction(window,"Выйти из приложения");
+                if (Amnezia.Status()!=ServiceControllerStatus.Running)
+                    throw new Exception("Exiting the client from the tray stopped the tunnel");
                 Amnezia.SwitchPrepared(false);
                 var state=Vault.Read();
                 Vault.Save(state with {AutoConnect=true});
                 var background=new MainWindow(true);
                 background.Show();
-                var frame=new DispatcherFrame();
-                var deadline=DateTime.UtcNow.AddSeconds(12);
-                var timer=new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_,_)=>{
-                    if (Amnezia.Status()==System.ServiceProcess.ServiceControllerStatus.Running || DateTime.UtcNow>=deadline)
-                        frame.Continue=false;
-                },Dispatcher.CurrentDispatcher);
-                Dispatcher.PushFrame(frame);
-                timer.Stop();
-                if (Amnezia.Status()!=System.ServiceProcess.ServiceControllerStatus.Running || background.IsVisible)
-                    throw new Exception("Background startup must reconnect the saved VPN without opening a window");
+                WaitForTunnel(background,ServiceControllerStatus.Running);
                 background.ExitClient();
                 app.Shutdown();
             } catch(Exception ex){error=ex;}
@@ -68,6 +100,10 @@ internal static class PairingUiTest
         Vault.Save(original with { Device = device, AutoInstall = false });
         try {
             var window = new MainWindow();
+            var menu=OpenTrayMenu(window);
+            if(menu.Items.OfType<Forms.ToolStripMenuItem>().Single(i=>i.Text=="Подключить VPN").Enabled)
+                throw new Exception("Tray must require a saved connection");
+            menu.Close();
             var blocker = new TaskCompletionSource();
             var running = window.Run(() => blocker.Task);
             window.Show();
@@ -159,6 +195,9 @@ internal static class PairingUiTest
             health.SetValue(window, "up"); draw.Invoke(window, null);
             if (((FrameworkElement)window.FindName("CatalogCard")).IsVisible)
                 throw new Exception("Home should show only the current route");
+            window.Hide();
+            ClickTrayAction(window,"Открыть VakaVPN");
+            if (!window.IsVisible) throw new Exception("Tray did not restore the window");
             window.Width=1200;window.Height=800;window.UpdateLayout();
             var content=(FrameworkElement)window.FindName("BodyScroll");
             var left=content.TranslatePoint(new Point(),window).X;

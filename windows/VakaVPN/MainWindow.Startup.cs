@@ -24,6 +24,9 @@ public partial class MainWindow
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
             ClientJournal.Record("Windows · Не удалось обновить путь автозапуска");
         }
+        var menu = CreateTrayMenu();
+        tray.ContextMenuStrip = menu;
+        Closed += (_, _) => menu.Dispose();
         tray.Visible=true;
         tray.MouseClick += (_, e) => { if (e.Button==Forms.MouseButtons.Left) RestoreFromTray(); };
         StateChanged += (_, _) => { if (WindowState==WindowState.Minimized) Hide(); };
