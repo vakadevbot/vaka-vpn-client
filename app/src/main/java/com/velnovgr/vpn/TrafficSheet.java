@@ -25,7 +25,10 @@ final class TrafficSheet {
     private String tab = "sites";
     private EditText directEntries, vpnEntries;
 
-    TrafficSheet(MainActivity host) throws Exception {
+    private final boolean killOnly;
+
+    TrafficSheet(MainActivity host, boolean killOnly) throws Exception {
+        this.killOnly = killOnly;
         this.host = host;
         draft = TrafficTunnel.settings(host);
         separate();
@@ -44,7 +47,7 @@ final class TrafficSheet {
         message = new TextView(host);
         message.setTextColor(0xffffb3ac);
         render();
-        host.showDialog(dialog, body);
+        host.showPage(dialog, body, "Настройки");
     }
 
     private void put(String key, Object value) {
@@ -124,16 +127,17 @@ final class TrafficSheet {
     private void render() {
         body.removeAllViews();
         directEntries = vpnEntries = null;
-        host.label(body, "Раздельное туннелирование", 24, Color.WHITE, true);
-        toggle("Правила трафика", "split");
-        toggle("Kill Switch", "kill_switch");
-        host.label(
-                body,
-                "При обрыве VPN прямой доступ сохраняется для явных исключений.",
-                14,
-                MainActivity.MUTED,
-                false);
-        if (draft.optBoolean("split")) {
+        host.label(body, killOnly ? "Kill Switch" : "Правила трафика", 24, Color.WHITE, true);
+        if (killOnly) toggle("Блокировка при обрыве", "kill_switch");
+        else toggle("Раздельное туннелирование", "split");
+        if (killOnly)
+            host.label(
+                    body,
+                    "При обрыве VPN прямой доступ сохраняется для явных исключений.",
+                    14,
+                    MainActivity.MUTED,
+                    false);
+        if (!killOnly && draft.optBoolean("split")) {
             host.button(
                     body,
                     "Шаблоны · " + draft.optString("name", "Свои правила"),
@@ -169,10 +173,15 @@ final class TrafficSheet {
     }
 
     private EditText ruleEditor(String title, String key) {
-        host.label(body, title, 17, Color.WHITE, true);
+        LinearLayout group = host.column(10);
+        group.setBackground(host.shape(MainActivity.CARD, 12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = host.dp(8);
+        body.addView(group, lp);
+        host.label(group, title, 17, Color.WHITE, true);
         EditText field =
                 host.field(
-                        body,
+                        group,
                         tab.equals("sites") ? "*.ru · 192.0.2.0/24" : "com.android.chrome",
                         lines(draft.optJSONArray(key)));
         field.setSingleLine(false);
@@ -183,7 +192,7 @@ final class TrafficSheet {
         field.setMinLines(2);
         field.setMaxLines(5);
         field.setContentDescription(title + ", по одному правилу в строке");
-        host.button(body, "＋ Из списка", false, () -> chooseEntry(field));
+        host.button(group, "＋ Из списка", false, () -> chooseEntry(field));
         return field;
     }
 
@@ -237,7 +246,7 @@ final class TrafficSheet {
                 });
         filter.run();
         host.button(box, "Закрыть", false, pick::dismiss);
-        host.showDialog(pick, box);
+        host.showPage(pick, box, "Правила трафика");
     }
 
     private void templates() {
@@ -329,7 +338,7 @@ final class TrafficSheet {
         }
         host.button(box, "Закрыть", false, menu::dismiss);
         menu.setOnDismissListener(d -> render());
-        host.showDialog(menu, box);
+        host.showPage(menu, box, "Правила трафика");
     }
 
     private boolean publishing;
@@ -343,21 +352,54 @@ final class TrafficSheet {
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
-            host.button(
+            host.menuRow(
                     box,
                     item.optString("name"),
-                    false,
+                    title,
+                    R.drawable.orbita_routes,
                     () -> {
-                        try {
-                            boolean kill = draft.optBoolean("kill_switch");
-                            draft = new JSONObject(item.toString());
-                            separate();
-                            put("split", true);
-                            put("kill_switch", kill);
-                            menu.dismiss();
-                        } catch (JSONException invalid) {
-                            message.setText("Не удалось открыть шаблон");
+                        Dialog preview = new Dialog(host);
+                        LinearLayout content = host.column(0);
+                        host.label(content, item.optString("name"), 25, Color.WHITE, true);
+                        host.label(content, title, 13, MainActivity.MUTED, false);
+                        String[] keys = {
+                            "sites",
+                            "vpn_sites",
+                            "android_apps",
+                            "vpn_android_apps",
+                            "windows_apps",
+                            "vpn_windows_apps"
+                        };
+                        String[] labels = {
+                            "В обход VPN",
+                            "Через VPN",
+                            "Android · в обход",
+                            "Android · через VPN",
+                            "Windows · в обход",
+                            "Windows · через VPN"
+                        };
+                        for (int n = 0; n < keys.length; n++) {
+                            String value = lines(item.optJSONArray(keys[n]));
+                            host.detailValue(content, labels[n], value.isEmpty() ? "—" : value);
                         }
+                        host.button(
+                                content,
+                                "Использовать правила",
+                                true,
+                                () -> {
+                                    try {
+                                        boolean kill = draft.optBoolean("kill_switch");
+                                        draft = new JSONObject(item.toString());
+                                        separate();
+                                        put("split", true);
+                                        put("kill_switch", kill);
+                                        preview.dismiss();
+                                        menu.dismiss();
+                                    } catch (JSONException invalid) {
+                                        message.setText("Не удалось открыть шаблон");
+                                    }
+                                });
+                        host.showPage(preview, content, "Шаблоны");
                     });
         }
     }

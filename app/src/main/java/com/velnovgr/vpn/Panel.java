@@ -340,9 +340,9 @@ final class Panel {
                             .getBytes(StandardCharsets.UTF_8);
             Reply reply =
                     request(
-                            origin + "/api/portal/mobile/preset",
+                            origin + "/api/portal/mobile/preset?include_profile=true",
                             data.getString("secret"),
-                            8192,
+                            262144,
                             body,
                             origin);
             if (reply.status() != 200) {
@@ -358,7 +358,21 @@ final class Panel {
                 }
                 throw new IOException(reason);
             }
-            return fetchProfile();
+            JSONObject receipt = new JSONObject(new String(reply.body(), StandardCharsets.UTF_8));
+            JSONObject envelope = receipt.optJSONObject("profile");
+            JSONObject next = envelope == null ? fetchProfile() : verifyAndSave(data, envelope);
+            if (next.getLong("connection") != receipt.getLong("id"))
+                throw new IOException("Подключение изменилось. Обновите список маршрутов.");
+            if (preset != null) {
+                JSONArray routes = next.getJSONArray("presets");
+                for (int i = 0; i < routes.length(); i++) {
+                    JSONObject route = routes.getJSONObject(i);
+                    if (route.optBoolean("active") && preset.get("id").equals(route.get("id")))
+                        return next;
+                }
+                throw new IOException("Панель не подтвердила выбранный маршрут.");
+            }
+            return next;
         }
     }
 
@@ -570,6 +584,13 @@ final class Panel {
                                 new X509EncodedKeySpec(Base64.decode(key, Base64.DEFAULT))));
         verifier.update(payload);
         return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
+    }
+
+    static String endpointWithPort(String config) {
+        var match =
+                java.util.regex.Pattern.compile("(?im)^\\s*Endpoint\\s*=\\s*([^\\s]+)\\s*$")
+                        .matcher(config);
+        return match.find() ? match.group(1) : "";
     }
 
     static String endpoint(String config) {

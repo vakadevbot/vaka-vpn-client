@@ -40,6 +40,12 @@ public class DeviceTest {
         return null;
     }
 
+    private static View item(View root, String caption) {
+        var views = new java.util.ArrayList<View>();
+        root.findViewsWithText(views, caption, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        return views.stream().filter(View::isShown).findFirst().orElse(null);
+    }
+
     @Test
     public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -116,7 +122,7 @@ public class DeviceTest {
                                 android.view.inspector.WindowInspector.getGlobalWindowViews())
                             root.findViewsWithText(
                                     matches,
-                                    "Версия " + BuildConfig.VERSION_NAME,
+                                    "VakaVPN " + BuildConfig.VERSION_NAME,
                                     View.FIND_VIEWS_WITH_TEXT);
                         assertEquals(1, matches.size());
                     });
@@ -153,7 +159,7 @@ public class DeviceTest {
                             field.set(a, view);
                             draw.invoke(a);
                             View root = a.getWindow().getDecorView();
-                            assertNotNull(find(root, Button.class, "Рабочий ПК"));
+                            assertNotNull(item(root, "Рабочий ПК"));
                             assertNull(find(root, Button.class, "Создать устройство"));
                             view.put("can_create_device", true);
                             draw.invoke(a);
@@ -170,7 +176,7 @@ public class DeviceTest {
                                                                     .put("protocol", "1")
                                                                     .put("status", "Active")));
                             draw.invoke(a);
-                            assertNotNull(find(root, Button.class, "Офис"));
+                            assertNotNull(item(root, "Офис"));
                             view.put("can_create_connection", true)
                                     .put(
                                             "routes",
@@ -181,11 +187,11 @@ public class DeviceTest {
                                                                     .put("id", JSONObject.NULL)));
                             draw.invoke(a);
                             assertTrue(
-                                    find(root, Button.class, "Создать подключение").performClick());
+                                    find(root, Button.class, "＋ Новое подключение").performClick());
                             var pickerField = MainActivity.class.getDeclaredField("picker");
                             pickerField.setAccessible(true);
                             PresetPicker sheet = (PresetPicker) pickerField.get(a);
-                            assertTrue(sheet.creating() && sheet.isShowing());
+                            assertTrue(sheet.isShowing());
                             View dialog = sheet.getWindow().getDecorView();
                             assertTrue(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
@@ -202,7 +208,7 @@ public class DeviceTest {
                                 find(
                                                 a.getWindow().getDecorView(),
                                                 Button.class,
-                                                "Создать подключение")
+                                                "＋ Новое подключение")
                                         .isShown());
                     });
         } finally {
@@ -416,46 +422,28 @@ public class DeviceTest {
                         assertFalse(pages.isEmpty());
                         pages.get(0).performClick();
                         main = a.getWindow().getDecorView();
-                        ((Button) find(main, Button.class, "Сменить маршрут")).performClick();
-                    });
-            screen.onActivity(
-                    a -> {
-                        for (View root :
-                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
-                            var list =
-                                    (android.widget.ListView)
-                                            find(root, android.widget.ListView.class, null);
-                            if (list == null) continue;
-                            assertEquals(10, list.getCount());
-                            Button apply = (Button) find(root, Button.class, "Переключиться");
-                            assertFalse(apply.isEnabled());
-                            ((EditText) find(root, EditText.class, null)).setText("нидер");
-                            assertEquals(1, list.getCount());
-                            list.performItemClick(list.getAdapter().getView(0, null, list), 0, 0);
-                            assertTrue(apply.isEnabled());
-                            return;
-                        }
-                        fail("Preset picker missing");
-                    });
-
-            screen.onActivity(
-                    a -> {
-                        for (View root :
-                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
-                            Button apply = (Button) find(root, Button.class, "Переключиться");
-                            if (apply == null || !apply.isShown()) continue;
-                            apply.performClick();
-                            View main = a.getWindow().getDecorView();
-                            Button choose = (Button) find(main, Button.class, "Сменить маршрут");
-                            Button undo =
-                                    (Button) find(main, Button.class, "Отменить переключение");
-                            assertTrue(choose.isEnabled() && choose.isShown());
-                            assertTrue(undo.isEnabled() && undo.isShown());
-                            undo.performClick();
-                            assertTrue(choose.performClick());
-                            return;
-                        }
-                        fail("No route selection to confirm");
+                        Button apply = (Button) find(main, Button.class, "Готово");
+                        assertTrue(apply.isEnabled());
+                        EditText query = (EditText) find(main, EditText.class, null);
+                        query.setText("нидер");
+                        View row = item(main, "Через Нидерланды");
+                        assertNotNull(row);
+                        assertNull(item(main, "Через Германию"));
+                        row.performClick();
+                        assertEquals("Переключиться", apply.getText().toString());
+                        assertTrue(apply.isEnabled());
+                        apply.performClick();
+                        main = a.getWindow().getDecorView();
+                        assertTrue(find(main, Button.class, "Отменить").isShown());
+                        item(main, "Маршруты").performClick();
+                        Button undo =
+                                (Button)
+                                        find(
+                                                a.getWindow().getDecorView(),
+                                                Button.class,
+                                                "Отменить переключение");
+                        assertTrue(undo.isEnabled());
+                        undo.performClick();
                     });
             assertEquals(4, panel.state().getJSONObject("profile").getInt("connection"));
         } finally {
@@ -529,8 +517,14 @@ public class DeviceTest {
                                     .put("site_action", "direct")
                                     .toString())
                     .commit();
-            ctx.startForegroundService(new Intent(ctx, TunnelService.class).setAction("start"));
-            waitForTraffic("10.77.0.1", 'T', 45);
+            stopTunnel(ctx);
+            try (ActivityScenario<MainActivity> screen =
+                    ActivityScenario.launch(MainActivity.class)) {
+                screen.onActivity(a -> a.routeConfirmed(profile, true));
+                assertFalse("Undo started an idle VPN", TunnelService.running);
+                screen.onActivity(a -> a.routeConfirmed(profile, false));
+                waitForTraffic("10.77.0.1", 'T', 45);
+            }
             waitForTraffic("10.0.2.2", 'D', 10);
             profile.put("config", offline);
             panel.vault.save(panel.state().put("profile", profile));
