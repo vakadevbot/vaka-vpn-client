@@ -100,8 +100,10 @@ public partial class MainWindow : Window
         CancelPreset.IsEnabled = !undoing;
         CatalogRefresh.IsEnabled = !refreshingCatalog && targetPreset == null;
         PresetOptions.IsEnabled = !changingTunnel && !refreshingCatalog;
-        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && (chosenPreset!=null && profile?.CanSwitch==true || chosenPreset==null && profile?.Presets?.Any(p=>p.Active)==true);
         string query = PresetSearch.Text.Trim();
+        PresetSearch.Visibility=Visible((profile?.Presets?.Length??0)>5 || query.Length>0);
+        CatalogStatus.Visibility=Visible(CatalogStatus.Text.Length>0);
         if (ReferenceEquals(profile, renderedCatalog) && query == renderedQuery) return;
         if (profile?.Connection != renderedCatalog?.Connection && renderedCatalog != null) chosenPreset = null;
         renderedCatalog = profile;
@@ -112,8 +114,8 @@ public partial class MainWindow : Window
         if (chosenPreset != null) chosenPreset = rows.FirstOrDefault(p => p.Id == chosenPreset.Id && (!p.Active || switchOperation.HasValue));
         PresetOptions.ItemsSource = rows.Select(p => new PresetItem(p, p.Name,
             string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true && (!p.Active || switchOperation.HasValue), chosenPreset == null ? p.Active : chosenPreset.Id == p.Id)).ToArray();
-        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
-        ConfirmPreset.Content = chosenPreset == null ? "Переключиться" : "Переключиться на «" + chosenPreset.Name + "»";
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && (chosenPreset!=null && profile?.CanSwitch==true || chosenPreset==null && profile?.Presets?.Any(p=>p.Active)==true);
+        ConfirmPreset.Content = chosenPreset==null && options.Any(p=>p.Active) ? "Готово" : "Переключиться";
         CatalogInfo.Text = options.Length == 0 ? "Панель пока не опубликовала маршруты для этого устройства."
             : rows.Length == 0 ? "Маршруты не найдены." : profile?.CanSwitch == true ? "" : "Смену маршрута выполняет администратор.";
         CatalogInfo.Visibility = Visible(CatalogInfo.Text.Length > 0);
@@ -153,7 +155,8 @@ public partial class MainWindow : Window
 
     private async void SelectPreset(object sender, RoutedEventArgs args)
     {
-        if (chosenPreset is {} selected && ConfirmPreset.IsEnabled) await RequestRoute(selected);
+        if (!ConfirmPreset.IsEnabled)return;
+        if (chosenPreset is {} selected)await RequestRoute(selected);else OpenPage(0);
     }
 
     private async void UndoPreset(object sender, RoutedEventArgs args)
@@ -252,7 +255,7 @@ public partial class MainWindow : Window
         if(settingsOpen) {Setup.Visibility=Pending.Visibility=WorkspaceCard.Visibility=Visibility.Collapsed;}
         Pages.Visibility=SideNav.Visibility=Visible(profile!=null && !settingsOpen);
         string gear=settingsOpen?"close":"gear";
-        if (!Equals(Gear.Tag,gear)) { Gear.Tag=gear; Gear.Content=Icon(gear,19); }
+        if (!Equals(Gear.Tag,gear)) { Gear.Tag=gear; Gear.Content=NavigationIcon(gear,19); }
         Gear.ToolTip=settingsOpen?"Закрыть":"Настройки";
         System.Windows.Automation.AutomationProperties.SetName(Gear,(string)Gear.ToolTip);
         Body.VerticalAlignment=!settingsOpen && page==0 && profile!=null?VerticalAlignment.Center:VerticalAlignment.Top;
@@ -285,13 +288,9 @@ public partial class MainWindow : Window
         Orbit.Action.IsEnabled = switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
-        Entries.Visibility = Visible(page==2 && entries.Length > 0);
-        Entries.IsEnabled = !busy && !active;
-        string[] labels = ["Основной вход", .. entries.Select((_, i) => $"Резервный вход {i + 1}")];
-        if (!Entries.Items.Cast<string>().SequenceEqual(labels)) {
-            int index = Math.Clamp(Entries.SelectedIndex, 0, labels.Length - 1);
-            Entries.ItemsSource = labels; Entries.SelectedIndex = index;
-        }
+        EntryChooser.Visibility=Visible(settingsOpen && detail=="route" && entries.Length>0);
+        EntryChooser.IsEnabled=!busy && !active;
+        selectedEntryIndex=Math.Clamp(selectedEntryIndex,0,entries.Length);
     }
 
     internal async Task Run(Func<Task> action, bool wait = false)
@@ -518,7 +517,7 @@ public partial class MainWindow : Window
         translate.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(20*direction,0,duration){EasingFunction=ease});
         Body.BeginAnimation(OpacityProperty,new DoubleAnimation(.45,1,duration){EasingFunction=ease});
     }
-    private W.Image Icon(string key,int size) => new(){
+    private W.Image NavigationIcon(string key,int size) => new(){
         Source=(ImageSource)FindResource("Icon"+key),Width=size,Height=size,IsHitTestVisible=false
     };
     private W.Button Row(W.Panel panel,string title,string sub,string icon,string end,Action action,bool selected=false){
@@ -528,7 +527,7 @@ public partial class MainWindow : Window
         var border=new W.Border{Background=fill,BorderBrush=stroke,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(10)};
         var dock=new W.DockPanel{MinHeight=32};border.Child=dock;b.Content=border;
         var lead=new W.Border{Width=32,Height=32,CornerRadius=new CornerRadius(9),Background=new SolidColorBrush(Color.FromRgb(42,37,48)),
-            Child=Icon(icon,17)};
+            Child=NavigationIcon(icon,17)};
         W.DockPanel.SetDock(lead,W.Dock.Left);dock.Children.Add(lead);
         var trail=new W.TextBlock{Text=end,VerticalAlignment=VerticalAlignment.Center};W.DockPanel.SetDock(trail,W.Dock.Right);dock.Children.Add(trail);
         var copy=new W.StackPanel{Margin=new Thickness(10,0,8,0),VerticalAlignment=VerticalAlignment.Center};dock.Children.Add(copy);
@@ -556,6 +555,7 @@ public partial class MainWindow : Window
     private void OpenBackend(){ShowDetail("backend","Панель управления");Address.Text=state.Address;}
     private void BackFromDetail(object s,RoutedEventArgs e){
         if(detail=="traffic" && DetailContent.Children.OfType<TrafficDialog>().FirstOrDefault()?.Back()==true)return;
+        if(detail=="entries"){ShowRoute(s,e);return;}
         if(detail=="route")OpenPage(0);
         else if(detail is "new" or "devices")OpenPage(1);
         else if(detail=="event")OpenJournal(s,e);
@@ -701,12 +701,26 @@ public partial class MainWindow : Window
     private static string EntryHost(string config) =>
         System.Text.RegularExpressions.Regex.Match(config, @"(?im)^\s*Endpoint\s*=\s*(\[[^\]]+\]|[a-zA-Z0-9.:-]+):[0-9]+\s*$").Groups[1].Value.Trim('[',']');
 
+    private int selectedEntryIndex;
+    private void PickEntry(object sender,RoutedEventArgs args){
+        if(profile==null)return;
+        ShowDetail("entries","Вход VPN");BackDetail.Content="‹  Текущий маршрут";
+        var endpoints=new[]{PanelEndpoint(profile.Config)}.Concat(profile.Relays??[]).ToArray();
+        for(int i=0;i<endpoints.Length;i++){
+            int index=i;
+            Row(DetailContent,i==0?"Основной вход":"Резервный вход "+i,endpoints[i],"routes",i==selectedEntryIndex?"✓":"○",
+                ()=>{selectedEntryIndex=index;ShowRoute(sender,args);},i==selectedEntryIndex);
+        }
+    }
+    private static string PanelEndpoint(string config) =>
+        System.Text.RegularExpressions.Regex.Match(config,@"(?im)^\s*Endpoint\s*=\s*(\S+)\s*$").Groups[1].Value;
+
     private void ShowRoute(object sender, RoutedEventArgs args)
     {
         if (profile == null) return;
-        int index=Amnezia.PreparedEntryIndex(profile) ?? 0;
-        string config=Amnezia.ForEntry(profile.Config, index==0?null:profile.Relays[index-1]);
-        var endpoint=System.Text.RegularExpressions.Regex.Match(config,@"(?im)^\s*Endpoint\s*=\s*(\S+)\s*$").Groups[1].Value;
+        int index=Amnezia.IsActive(Amnezia.Status()) ? Amnezia.PreparedEntryIndex(profile)??0 : selectedEntryIndex;
+        string config=Amnezia.ForEntry(profile.Config, index==0||index>(profile.Relays?.Length??0)?null:profile.Relays![index-1]);
+        var endpoint=PanelEndpoint(config);
         ShowDetail("route","Текущий маршрут");
         Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",()=>OpenPage(2));
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){
@@ -730,13 +744,13 @@ public partial class MainWindow : Window
         polling?.Cancel();
         changingTunnel = true;
         Orbit.Update(true, false);
-        int selectedIndex=Math.Max(0,Entries.SelectedIndex);
+        int selectedIndex=selectedEntryIndex;
         string endpoint=profile==null?"":EntryHost(Amnezia.ForEntry(profile.Config, selectedIndex>0 && selectedIndex<=profile.Relays.Length?profile.Relays[selectedIndex-1]:null));
         ClientJournal.Record("VPN · Запрошено переключение"+(endpoint.Length>0?" · Вход "+endpoint:""));
         await Dispatcher.Yield(DispatcherPriority.Render);
         bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
         TunnelIntent(!up);
-        int index = Math.Max(0, Entries.SelectedIndex);
+        int index = selectedEntryIndex;
         Draw();
         try {
             await Run(async () => {

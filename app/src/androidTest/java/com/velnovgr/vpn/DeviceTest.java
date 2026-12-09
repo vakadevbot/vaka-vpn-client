@@ -446,14 +446,15 @@ public class DeviceTest {
                         assertFalse(pages.isEmpty());
                         pages.get(0).performClick();
                         main = a.getWindow().getDecorView();
-                        Button apply = (Button) find(main, Button.class, "Переключиться");
-                        assertFalse(apply.isEnabled());
+                        Button apply = (Button) find(main, Button.class, "Готово");
+                        assertTrue(apply.isEnabled());
                         EditText query = (EditText) find(main, EditText.class, null);
                         query.setText("нидер");
                         View row = item(main, "Через Нидерланды");
                         assertNotNull(row);
                         assertNull(item(main, "Через Германию"));
                         row.performClick();
+                        assertEquals("Переключиться", apply.getText().toString());
                         assertTrue(apply.isEnabled());
                         apply.performClick();
                         main = a.getWindow().getDecorView();

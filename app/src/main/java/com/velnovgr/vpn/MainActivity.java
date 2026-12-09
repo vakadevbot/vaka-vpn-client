@@ -670,6 +670,8 @@ public final class MainActivity extends Activity {
         TextView key = label(row, title, 12, MUTED, false);
         key.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         TextView text = label(row, value, 12, Color.WHITE, false);
+        text.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 55 / 100);
+        text.setGravity(Gravity.END);
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextIsSelectable(true);
         View line = new View(this);
@@ -692,20 +694,8 @@ public final class MainActivity extends Activity {
                     openPage(2);
                 });
         String entry = Panel.endpointWithPort(profile.optString("config"));
-        String active = TunnelService.activeEndpoint;
-        if (TunnelService.running
-                && !active.isEmpty()
-                && !active.equals(Panel.endpoint(profile.optString("config")))) {
-            JSONArray relays = profile.optJSONArray("relays");
-            if (relays != null)
-                for (int i = 0; i < relays.length(); i++) {
-                    String candidate = relays.optString(i);
-                    if (active.equals(Panel.endpoint("Endpoint = " + candidate))) {
-                        entry = candidate;
-                        break;
-                    }
-                }
-        }
+        if (TunnelService.running && !TunnelService.activeEndpoint.isEmpty())
+            entry = TunnelService.activeEndpoint;
         detailValue(body, "Адрес входа", entry.isEmpty() ? "Нет данных" : entry);
         detailValue(
                 body,
@@ -818,14 +808,24 @@ public final class MainActivity extends Activity {
                         if (list.getChildCount() == 0)
                             label(list, "Маршруты не найдены", 14, MUTED, false);
                         JSONObject target = chosen;
-                        boolean enabled =
+                        boolean current =
                                 target != null
-                                        && profile.optBoolean("can_switch")
-                                        && canChooseRoute(target);
+                                        && target.optBoolean("active")
+                                        && switchOperation == null;
+                        apply.setText(current ? "Готово" : "Переключиться");
+                        boolean enabled =
+                                current
+                                        || target != null
+                                                && profile.optBoolean("can_switch")
+                                                && canChooseRoute(target);
                         apply.setEnabled(enabled);
                         apply.setAlpha(enabled ? 1 : .45f);
                         apply.setOnClickListener(
                                 v -> {
+                                    if (current) {
+                                        openPage(0);
+                                        return;
+                                    }
                                     if (target != null) {
                                         openPage(0);
                                         changePreset(
@@ -1552,6 +1552,7 @@ public final class MainActivity extends Activity {
     }
 
     private void resetBinding(Dialog settings) {
+        closeDetails();
         if (settings != null) settings.dismiss();
         if (TunnelService.running)
             startService(new Intent(this, TunnelService.class).setAction("stop"));
@@ -1617,6 +1618,15 @@ public final class MainActivity extends Activity {
         window.setLayout(Math.min(dp(392), width - dp(32)), -2);
     }
 
+    private final java.util.ArrayList<Dialog> openDetails = new java.util.ArrayList<>();
+
+    private void closeDetails() {
+        for (int i = openDetails.size() - 1; i >= 0; i--) {
+            Dialog detail = openDetails.remove(i);
+            if (detail.isShowing()) detail.dismiss();
+        }
+    }
+
     void showPage(Dialog dialog, LinearLayout body, String back) {
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout shell = column(20);
@@ -1630,10 +1640,15 @@ public final class MainActivity extends Activity {
         TextView brand = label(header, "VakaVPN", 17, Color.WHITE, true);
         brand.setPadding(dp(9), 0, 0, 0);
         brand.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        Button close = button(header, "×", false, dialog::dismiss);
+        openDetails.removeIf(page -> !page.isShowing());
+        openDetails.add(dialog);
+        ImageButton close = new ImageButton(this);
+        close.setImageResource(R.drawable.orbita_close);
+        close.setBackground(shape(CARD, 12));
+        close.setOnClickListener(v -> closeDetails());
+        header.addView(close);
         close.setContentDescription("Закрыть");
-        close.setMinHeight(0);
-        close.setPadding(0, 0, 0, 0);
+        close.setPadding(dp(9), dp(9), dp(9), dp(9));
         close.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         ScrollView scroll = new ScrollView(this);
         LinearLayout inner = column(0);
@@ -1935,6 +1950,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        closeDetails();
         routeWorker.shutdownNow();
         worker.shutdownNow();
         updateWorker.shutdownNow();
