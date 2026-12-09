@@ -11,15 +11,25 @@ internal sealed record TrafficPolicy(
     [property:JsonPropertyName("app_action")] string AppAction = "direct",
     string[]? Sites = null,
     [property:JsonPropertyName("windows_apps")] string[]? WindowsApps = null,
-    [property:JsonPropertyName("android_apps")] string[]? AndroidApps = null)
+    [property:JsonPropertyName("android_apps")] string[]? AndroidApps = null,
+    [property:JsonPropertyName("vpn_sites")] string[]? VpnSites=null,
+    [property:JsonPropertyName("vpn_windows_apps")] string[]? VpnWindowsApps=null,
+    [property:JsonPropertyName("vpn_android_apps")] string[]? VpnAndroidApps=null)
 {
+    internal TrafficPolicy Separate() => this with {
+        Sites=SiteAction=="vpn"?[]:Sites, WindowsApps=AppAction=="vpn"?[]:WindowsApps, AndroidApps=AppAction=="vpn"?[]:AndroidApps,
+        VpnSites=SiteAction=="vpn"?(Sites??[]).Concat(VpnSites??[]).Distinct().ToArray():VpnSites,
+        VpnWindowsApps=AppAction=="vpn"?(WindowsApps??[]).Concat(VpnWindowsApps??[]).Distinct().ToArray():VpnWindowsApps,
+        VpnAndroidApps=AppAction=="vpn"?(AndroidApps??[]).Concat(VpnAndroidApps??[]).Distinct().ToArray():VpnAndroidApps,
+        SiteAction="direct",AppAction="direct"
+    };
     [JsonIgnore] public bool Enabled => Split || KillSwitch;
 }
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
 internal sealed class CatalogOnly(Catalog catalog) : Exception
 {
     internal Catalog Value { get; } = catalog;
@@ -31,7 +41,7 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null)
 {
     internal string Address => Override ?? Channel.Origin;
 }
@@ -65,9 +75,9 @@ internal sealed record Health(string Service, int Version, string Origin, string
 
 internal static class Panel
 {
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    private static readonly HttpClient Http = new(new JournalHandler())
         { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 262144 };
-    private static readonly HttpClient Commands = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    private static readonly HttpClient Commands = new(new JournalHandler())
         { Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 8192 };
     internal const string Repository = "https://api.github.com/repositories/1488748906";
 
@@ -96,11 +106,11 @@ internal static class Panel
     internal sealed record Workspace(long? Device, string? Name, long? Selected, DeviceItem[]? Devices,
         ConnectionItem[]? Connections, RouteItem[]? Routes,
         [property: JsonPropertyName("can_create_device")] bool CanCreateDevice,
-        [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection);
+        [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
 
     internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace");
+        using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace?orbita=true");
         request.Headers.Authorization = new("Bearer", device.Secret);
         using var response = await Http.SendAsync(request, token);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound) return null;
@@ -208,7 +218,7 @@ internal static class Panel
     {
         string nonce = Nonce(16);
         Profile? prior = d.Envelope == null ? null : Verify(d, d.Envelope);
-        string url = d.Origin + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
+        string url = d.Origin + "/api/portal/mobile/profile?catalog=true&orbita=true&nonce=" + nonce;
         if (prior is { Connection: > 0 }) url += "&cached_connection=" + prior.Connection;
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new("Bearer", d.Secret);

@@ -86,6 +86,16 @@ final class Updates {
         }
     }
 
+    static Release fromPanel(String tag) {
+        try {
+            return tag != null && newer(tag)
+                    ? new Release(tag, URI.create(WEB + "download/" + tag + "/" + APK))
+                    : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
     private static boolean newer(String tag) throws IOException {
         if (!tag.matches(TAG)) throw new IOException("Неизвестный формат версии на GitHub");
         String[] installed = BuildConfig.VERSION_NAME.split("\\."),

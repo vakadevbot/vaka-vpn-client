@@ -41,6 +41,8 @@ Reject(() => Amnezia.ForEntry(conf,"good.example:443\nBad = value"));
 Require(Amnezia.ForEntry(conf,p.Relays[0]).Contains("Endpoint = 127.0.0.1:51893"), "Reserve endpoint");
 byte[] sealedData = ProtectedData.Protect(content,null,DataProtectionScope.CurrentUser);
 Require(ProtectedData.Unprotect(sealedData,null,DataProtectionScope.CurrentUser).SequenceEqual(content),"DPAPI");
+Require(Updates.IsNewer("v0.1.15",new Version(0,1,14,0)) && !Updates.IsNewer("v0.1.14",new Version(0,1,14,0))
+    && !Updates.IsNewer("v0.1.9",new Version(0,1,14,0)) && !Updates.IsNewer("https://example.com",new Version(0,1,14,0)), "Panel release comparison");
 using var rsa = RSA.Create(3072);
 var meta = new WindowsAsset("VakaVPN-Windows-x64","0.1.3",Updates.AssetName,12,new string('0',64));
 var bytes = JsonSerializer.SerializeToUtf8Bytes(meta,Vault.Json);

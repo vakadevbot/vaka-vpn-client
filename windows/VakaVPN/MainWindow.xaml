@@ -2,8 +2,9 @@
     xmlns:local="clr-namespace:VakaVPN" Title="VakaVPN" Icon="/VakaVPN;component/brand.ico" Width="380" Height="680" MinWidth="360" MinHeight="410" WindowStartupLocation="CenterScreen" Background="#121018" FontFamily="Segoe UI" FontSize="15">
   <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="24" MaxWidth="1040">
     <DockPanel><Image DockPanel.Dock="Left" x:Name="Brand" Width="36" Height="36" Source="{StaticResource BrandMark}"/>
-      <Button DockPanel.Dock="Right" Content="Настройки" Click="OpenSettings" Padding="12,7" Margin="8,0,0,0"/>
+      <Button DockPanel.Dock="Right" Content="⚙" AutomationProperties.Name="Настройки" ToolTip="Настройки" Click="OpenSettings" Padding="12,7" Margin="8,0,0,0"/>
       <TextBlock Text="VakaVPN" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="22" FontWeight="Bold"/></DockPanel>
+    <Button x:Name="InstallUpdateButton" Visibility="Collapsed" Style="{StaticResource Primary}" Click="InstallUpdate"/>
     <Border x:Name="EntryBanner" Style="{StaticResource Card}" Visibility="Collapsed">
       <StackPanel><TextBlock x:Name="EntryTitle" Text="Адрес входа обновлён" Style="{StaticResource Heading}"/>
         <TextBlock x:Name="EntryMessage" Style="{StaticResource Hint}"/>
@@ -44,28 +45,24 @@
     </StackPanel></Border>
     <Button x:Name="ManageConnections" Content="Мои подключения" Click="ShowWorkspace" Visibility="Collapsed"/>
     <StackPanel x:Name="Connection" Visibility="Collapsed" Margin="0,16,0,0">
-      <Grid x:Name="Hero" Background="#17131D">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
-        <StackPanel x:Name="Copy" VerticalAlignment="Center" Margin="22,16">
-          <TextBlock x:Name="Account" Foreground="#CBB8DF"/>
-          <TextBlock x:Name="Device" Margin="0,4,0,13" FontWeight="SemiBold"/>
-          <TextBlock x:Name="ConnectionStatus" FontWeight="SemiBold" FontSize="36" LineHeight="39" AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock x:Name="Duration" Margin="0,10,0,0" Foreground="#BDACC8"/>
+      <Grid x:Name="Hero"><local:OrbitDial x:Name="Orbit" Height="295"/></Grid>
+      <Button x:Name="RouteDetails" Click="ShowRoute" Background="Transparent" ToolTip="Показать адрес входа">
+        <StackPanel HorizontalAlignment="Center">
+          <TextBlock x:Name="Route" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="ConnectionStatus" FontSize="15" HorizontalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+            <TextBlock x:Name="Device" Style="{StaticResource Hint}"/>
+            <TextBlock x:Name="Duration" Margin="8,0,0,0" Style="{StaticResource Hint}"/>
+          </StackPanel>
         </StackPanel>
-        <local:OrbitDial x:Name="Orbit" Grid.Column="1" Height="318"/>
-      </Grid>
-      <Button Click="ShowRoute" ToolTip="Показать адрес входа" HorizontalContentAlignment="Stretch" Padding="18,12"><Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
-        <StackPanel Margin="0,0,8,0"><TextBlock Text="Маршрут" Foreground="#BCB4C9" FontSize="12"/><TextBlock x:Name="Route" FontWeight="SemiBold"/></StackPanel>
-        <StackPanel Grid.Column="1"><TextBlock Text="Протокол" Foreground="#BCB4C9" FontSize="12"/><TextBlock x:Name="Protocol" FontWeight="SemiBold"/></StackPanel>
-      </Grid></Button>
+      </Button>
+      <Button x:Name="HomeRefresh" Content="↻" ToolTip="Обновить маршруты" AutomationProperties.Name="Обновить маршруты" HorizontalAlignment="Center" Click="RefreshCatalog"/>
       <TextBlock x:Name="EntryAddress" Visibility="Collapsed" Margin="12,7" TextWrapping="Wrap"/>
-      <Button Content="Журнал клиента" Click="OpenJournal"/>
+
       <Border x:Name="CatalogCard" Style="{StaticResource Card}" Padding="15,10">
         <StackPanel>
           <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Button x:Name="CatalogToggle" Content="Маршруты ▾" Click="ToggleCatalog" AutomationProperties.Name="Маршруты маршрута"/>
+            <Button x:Name="CatalogToggle" Content="Маршруты" Click="ToggleCatalog" AutomationProperties.Name="Маршруты маршрута"/>
             <Button Grid.Column="1" x:Name="CatalogRefresh" Margin="6,0,0,0" Content="Обновить" Click="RefreshCatalog" AutomationProperties.Name="Обновить маршруты"/>
           </Grid>
           <TextBlock x:Name="CatalogStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
@@ -88,7 +85,15 @@
       </Border>
       <ComboBox x:Name="Entries" Margin="0,8,0,2" Padding="8" AutomationProperties.Name="Вход VPN"/>
     </StackPanel>
+    <StackPanel x:Name="Pages" Orientation="Horizontal" HorizontalAlignment="Center">
+      <Button Content="‹" Click="PreviousPage" AutomationProperties.Name="Предыдущий экран"/>
+      <Button x:Name="HomeDot" Content="●" Tag="0" Click="GoPage" AutomationProperties.Name="VPN" ToolTip="VPN"/>
+      <Button x:Name="ConnectionsDot" Content="○" Tag="1" Click="GoPage" AutomationProperties.Name="Подключения" ToolTip="Подключения"/>
+      <Button x:Name="RoutesDot" Content="○" Tag="2" Click="GoPage" AutomationProperties.Name="Маршруты" ToolTip="Маршруты"/>
+      <Button Content="›" Click="NextPage" AutomationProperties.Name="Следующий экран"/>
+    </StackPanel>
     <Border x:Name="Settings" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel><TextBlock Text="Настройки" Style="{StaticResource Heading}"/>
+      <Button Content="Журнал клиента" Click="OpenJournal"/>
       <Button Content="Раздельное туннелирование и Kill Switch" Click="OpenTraffic"/>
       <TextBlock x:Name="InstalledVersion" Style="{StaticResource Hint}"/>
       <TextBlock Text="Адрес панели управления" Margin="0,10,0,4"/>
@@ -98,7 +103,6 @@
       <TextBlock x:Name="UpdateNote" Style="{StaticResource Hint}"/>
       <Button x:Name="ResetBinding" Content="Сбросить привязку" Click="Reset"/>
     </StackPanel></Border>
-    <Button x:Name="InstallUpdateButton" Visibility="Collapsed" Style="{StaticResource Primary}" Click="InstallUpdate"/>
     <TextBlock x:Name="Message" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
   </StackPanel></ScrollViewer>
 </Window>

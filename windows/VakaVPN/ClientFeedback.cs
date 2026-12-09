@@ -7,7 +7,7 @@ internal static class ClientFeedback
     private sealed record Pending(Guid Id,string Binding,string Path,JsonElement Body);
     private static readonly object Gate=new();
     private static readonly SemaphoreSlim Sending=new(1,1);
-    private static readonly HttpClient Client=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
+    private static readonly HttpClient Client=new(new JournalHandler())
         {Timeout=TimeSpan.FromSeconds(8), MaxResponseContentBufferSize=16384};
     private static readonly string Folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VakaVPN");
     private static readonly string FileName=Path.Combine(Folder,"pending-feedback.json");

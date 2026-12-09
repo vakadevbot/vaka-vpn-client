@@ -9,13 +9,20 @@
       <TextBlock Style="{StaticResource Hint}" Text="При обрыве VPN прямой доступ сохраняется для явных исключений."/>
       <StackPanel x:Name="Editor">
         <Expander x:Name="ProfilePicker" Foreground="White" Margin="0,10">
-          <StackPanel x:Name="Profiles"/>
+          <StackPanel><StackPanel x:Name="Profiles"/>
+            <TextBox x:Name="TemplateName" AutomationProperties.Name="Название шаблона"/>
+            <Button Content="Сохранить на устройстве" Click="StoreLocal"/>
+            <Button x:Name="Publish" Content="Опубликовать в облаке" Click="StoreCloud"/>
+          </StackPanel>
         </Expander>
         <UniformGrid Columns="2"><Button x:Name="SitesButton" Content="Сайты" Click="SitesTab"/><Button x:Name="AppsButton" Content="Приложения" Click="AppsTab"/></UniformGrid>
-        <UniformGrid Columns="2"><Button x:Name="DirectButton" Content="В обход VPN" Click="Direct"/><Button x:Name="VPNButton" Content="Через VPN" Click="VPN"/></UniformGrid>
-        <TextBlock x:Name="RulesLabel" Margin="0,8,0,0"/>
-        <TextBox x:Name="Entries" AutomationProperties.Name="Правила, по одному в строке" AcceptsReturn="True" MinLines="3" MaxLines="5" VerticalScrollBarVisibility="Auto"/>
-        <TextBlock Style="{StaticResource Hint}" Text="По одному правилу в строке"/>
+        <TextBlock x:Name="RulesLabel" Margin="0,8,0,4"/>
+        <TextBlock Text="В обход VPN" FontWeight="SemiBold"/>
+        <TextBox x:Name="Entries" AutomationProperties.Name="В обход VPN, по одному в строке" AcceptsReturn="True" MinLines="2" MaxLines="5" VerticalScrollBarVisibility="Auto"/>
+        <Button Content="＋ Из списка" Tag="direct" Click="PickRules"/>
+        <TextBlock Text="Через VPN" Margin="0,8,0,0" FontWeight="SemiBold"/>
+        <TextBox x:Name="VpnEntries" AutomationProperties.Name="Через VPN, по одному в строке" AcceptsReturn="True" MinLines="2" MaxLines="5" VerticalScrollBarVisibility="Auto"/>
+        <Button Content="＋ Из списка" Tag="vpn" Click="PickRules"/>
         <Expander x:Name="Chooser" Margin="0,7" Foreground="White" Expanded="ExpandChoices">
           <StackPanel><TextBox x:Name="Query" AutomationProperties.Name="Найти правило" TextChanged="Search"/><ScrollViewer MaxHeight="160"><StackPanel x:Name="Choices"/></ScrollViewer></StackPanel>
         </Expander>

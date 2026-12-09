@@ -112,3 +112,16 @@ func TestUnavailablePeer(t *testing.T) {
 		t.Fatal("exception unavailable after protected flow failed")
 	}
 }
+
+func TestIndependentDirections(t *testing.T) {
+	p := Policy{Split: true, KillSwitch: true, Preset: Preset{SiteAction: "direct", AppAction: "direct", Sites: []string{"*.ru"}, VPNSites: []string{"office.ru"}, AndroidApps: []string{"org.example.direct"}, VPNAndroidApps: []string{"org.example.via"}, WindowsApps: []string{"direct.exe"}, VPNWindowsApps: []string{"via.exe"}}}
+	for _, platform := range []string{"android", "windows"} {
+		rules, err := p.Rules(platform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rules[0] != "DOMAIN,office.ru,VakaVPN" || !slices.Contains(rules, "DOMAIN-WILDCARD,*.ru,DIRECT") || len(rules) != 5 || rules[4] != "MATCH,VakaVPN" {
+			t.Fatal(platform, rules)
+		}
+	}
+}

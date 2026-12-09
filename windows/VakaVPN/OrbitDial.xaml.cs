@@ -26,7 +26,7 @@ public partial class OrbitDial : UserControl
         DiskTop.Color = on ? Color.FromRgb(112,71,148) : changing ? Color.FromRgb(89,67,109) : Color.FromRgb(60,59,69);
         DiskBase.Color = on ? Color.FromRgb(56,33,70) : changing ? Color.FromRgb(43,32,52) : Color.FromRgb(32,31,41);
         Disk.Stroke = new SolidColorBrush(on ? Color.FromRgb(174,101,255) : changing ? Color.FromRgb(175,131,254) : Color.FromRgb(119,116,129));
-        Comet.Opacity = changing || on ? 1 : .24;
+        Comet.Opacity = changing ? 1 : 0;
         SetRendering(IsVisible);
     }
 
@@ -50,11 +50,11 @@ public partial class OrbitDial : UserControl
         double dt = Math.Clamp((now - (lastFrame ?? now)).TotalSeconds, 0, .05);
         lastFrame = now;
         double blend = 1 - Math.Exp(-dt / .13);
-        velocity += ((working ? 180 : connected ? 90 : 0) - velocity) * blend;
+        velocity += ((working ? 160 : 0) - velocity) * blend;
         Rotation.Angle = (Rotation.Angle + velocity * dt) % 360;
         Halo.Opacity += ((connected ? 1 : working ? .42 : 0) - Halo.Opacity) * blend;
-        if (!working && !connected && velocity < .1 && Halo.Opacity < .004) {
-            Halo.Opacity = 0;
+        if (!working && velocity < .1 && Math.Abs(Halo.Opacity-(connected?1:0)) < .004) {
+            Halo.Opacity = connected ? 1 : 0;
             SetRendering(false);
         }
     }

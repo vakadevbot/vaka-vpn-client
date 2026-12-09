@@ -13,5 +13,18 @@ public partial class NoticeDialog : Window
         Confirm.Content=failure?(alternatives?"Выбрать маршрут":"Понятно"):"Прочитано";
         Later.Visibility=alternatives?Visibility.Visible:Visibility.Collapsed;
     }
+    internal NoticeDialog(string title,string text)
+    {
+        InitializeComponent();
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        ShowInTaskbar=true;
+        Icon=System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/VakaVPN;component/brand.ico"));
+        SourceLabel.Text="VakaVPN";
+        Heading.Text=title;
+        Body.Text=text;
+        Confirm.Content="Закрыть";
+        Later.Visibility=Visibility.Collapsed;
+    }
+
     private void Accept(object sender,RoutedEventArgs args)=>DialogResult=true;
 }

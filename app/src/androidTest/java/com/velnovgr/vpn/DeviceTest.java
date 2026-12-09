@@ -410,6 +410,12 @@ public class DeviceTest {
                                         main,
                                         androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class,
                                         null));
+                        var pages = new java.util.ArrayList<View>();
+                        main.findViewsWithText(
+                                pages, "Маршруты", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                        assertFalse(pages.isEmpty());
+                        pages.get(0).performClick();
+                        main = a.getWindow().getDecorView();
                         ((Button) find(main, Button.class, "Сменить маршрут")).performClick();
                     });
             screen.onActivity(
