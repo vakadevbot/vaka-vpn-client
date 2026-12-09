@@ -119,7 +119,7 @@ internal static class PairingUiTest
             var cancel = (Button)window.FindName("CancelPreset");
             if (!cancel.IsVisible || !cancel.IsEnabled || !list.IsEnabled)
                 throw new Exception("Route choice and cancellation must remain available during switching");
-            Click(cancel);
+            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (cancel.IsEnabled || !list.IsEnabled) throw new Exception("A new route must be selectable while undoing");
         } finally { pending.SetResult(); window.Close(); }
     }
