@@ -1,7 +1,6 @@
 package com.velnovgr.vpn;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
@@ -30,6 +29,7 @@ public final class MainActivity extends Activity {
     private static final int BG = 0xff100f18, CARD = 0xff1d1b28, BORDER = 0xff383544;
     private static final int MUTED = 0xffb4afc2, ACCENT = 0xffc7b5ff, INK = 0xff211730;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateWorker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Panel panel;
     private LinearLayout root, card;
@@ -42,7 +42,11 @@ public final class MainActivity extends Activity {
     private String displayedHealth = "";
     private long nextHealth;
     private Button retryConnection;
-    private String update, draftName = "";
+    private Updates.Release update;
+    private String draftName = "", updateMessage = "";
+    private boolean checkingUpdate;
+    private Button updateButton;
+    private TextView updateStatus;
     private long nextPoll;
 
     @Override
@@ -54,7 +58,7 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(BG);
         BackendHealth.schedule(this);
         draw();
-        checkUpdates(false);
+        checkUpdates();
         if (Build.VERSION.SDK_INT >= 33
                 && !getPreferences(MODE_PRIVATE).getBoolean("askedAlerts", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("askedAlerts", true).apply();
@@ -273,7 +277,7 @@ public final class MainActivity extends Activity {
                     () -> confirmReset(false, () -> resetBinding(null)));
         }
         if (update != null)
-            button(root, "Установить обновление " + update, false, this::installUpdate);
+            button(root, "Установить обновление " + update.tag(), false, this::installUpdate);
     }
 
     private void orbitHeader() {
@@ -511,6 +515,10 @@ public final class MainActivity extends Activity {
                     confirm.run();
                 });
         button(body, "Отмена", false, dialog::dismiss);
+        showDialog(dialog, body);
+    }
+
+    private void showDialog(Dialog dialog, LinearLayout body) {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
         dialog.setContentView(scroll);
@@ -523,102 +531,134 @@ public final class MainActivity extends Activity {
     }
 
     private void settings(boolean addressOnly) {
-        LinearLayout box = column(16);
-        if (!addressOnly) label(box, "VakaVPN " + BuildConfig.VERSION_NAME, 14, ACCENT, true);
-        label(box, "HTTPS-адрес кабинета", 16, Color.WHITE, true);
-        EditText url = field(box, "https://", panel.vault.origin());
-        button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout box = column(22);
+        box.setFocusableInTouchMode(true);
+        box.setBackground(shape(CARD, 20));
+        String title = addressOnly ? "Новый адрес" : "Настройки";
+        dialog.setTitle(title);
+        label(box, title, 26, Color.WHITE, true);
+        label(box, "VakaVPN · Версия " + BuildConfig.VERSION_NAME, 15, ACCENT, true);
         if (!addressOnly) {
-            button(
-                    box,
-                    "Проверить обновления",
-                    false,
-                    () -> {
-                        checkHealth(true);
-                        checkUpdates(true);
+            updateButton =
+                    button(
+                            box,
+                            "Проверить обновления",
+                            false,
+                            () -> {
+                                if (update != null) installUpdate();
+                                else checkUpdates();
+                            });
+            updateStatus = label(box, "", 14, MUTED, false);
+            updateStatus.setAccessibilityLiveRegion(
+                    android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            updateControls();
+            dialog.setOnDismissListener(
+                    ignored -> {
+                        updateButton = null;
+                        updateStatus = null;
                     });
         }
-        AlertDialog dialog =
-                new AlertDialog.Builder(this)
-                        .setTitle(addressOnly ? "Новый адрес" : "Настройки")
-                        .setView(box)
-                        .setNegativeButton("Закрыть", null)
-                        .setPositiveButton("Сохранить", null)
-                        .create();
+        TextView addressHeading =
+                label(box, "HTTPS-адрес панели управления", 15, Color.WHITE, true);
+        addressHeading.setPadding(0, dp(18), 0, dp(8));
+        EditText url = field(box, "https://", panel.vault.origin());
+        button(box, "Адрес разработчиков", false, () -> url.setText(panel.vault.recommended()));
         if (!addressOnly)
             button(
                     box,
                     "Сбросить привязку",
                     false,
                     () -> confirmReset(false, () -> resetBinding(dialog)));
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(
-                        v -> {
-                            try {
-                                String address = Panel.origin(url.getText().toString());
-                                if (address.equals(panel.vault.origin())) {
-                                    dialog.dismiss();
-                                    checkHealth(true);
-                                    return;
-                                }
-                                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-                                BackendHealth.worker.execute(
-                                        () -> {
-                                            try {
-                                                JSONObject proof =
-                                                        BackendHealth.probe(panel, address);
-                                                synchronized (panel) {
-                                                    panel.vault.setOrigin(address);
-                                                    panel.adopt(address, proof);
-                                                }
-                                                runOnUiThread(
-                                                        () -> {
-                                                            if (!isDestroyed()) {
-                                                                dialog.dismiss();
-                                                                checkHealth(true);
-                                                            }
-                                                        });
-                                            } catch (Exception e) {
-                                                runOnUiThread(
-                                                        () -> {
-                                                            if (!isDestroyed()) {
-                                                                url.setError(
-                                                                        "Панель по этому адресу не"
-                                                                                + " ответила");
-                                                                dialog.getButton(
-                                                                                AlertDialog
-                                                                                        .BUTTON_POSITIVE)
-                                                                        .setEnabled(true);
-                                                            }
-                                                        });
-                                            }
-                                        });
-                            } catch (Exception e) {
-                                url.setError("Введите HTTPS-адрес кабинета");
-                            }
-                        });
+        Button save = button(box, "Сохранить", true, () -> {});
+        button(box, "Закрыть", false, dialog::dismiss);
+        save.setOnClickListener(
+                v -> {
+                    try {
+                        String address = Panel.origin(url.getText().toString());
+                        if (address.equals(panel.vault.origin())) {
+                            dialog.dismiss();
+                            checkHealth(true);
+                            return;
+                        }
+                        save.setEnabled(false);
+                        BackendHealth.worker.execute(
+                                () -> {
+                                    try {
+                                        JSONObject proof = BackendHealth.probe(panel, address);
+                                        synchronized (panel) {
+                                            panel.vault.setOrigin(address);
+                                            panel.adopt(address, proof);
+                                        }
+                                        runOnUiThread(
+                                                () -> {
+                                                    if (!isDestroyed()) {
+                                                        dialog.dismiss();
+                                                        checkHealth(true);
+                                                    }
+                                                });
+                                    } catch (Exception e) {
+                                        runOnUiThread(
+                                                () -> {
+                                                    if (!isDestroyed()) {
+                                                        url.setError(
+                                                                "Панель по этому адресу не"
+                                                                        + " ответила");
+                                                        save.setEnabled(true);
+                                                    }
+                                                });
+                                    }
+                                });
+                    } catch (Exception e) {
+                        url.setError("Введите HTTPS-адрес панели управления");
+                    }
+                });
+        showDialog(dialog, box);
     }
 
-    private void checkUpdates(boolean explicit) {
-        worker.execute(
+    private void updateControls() {
+        if (updateButton == null) return;
+        updateButton.setEnabled(!checkingUpdate);
+        updateButton.setText(
+                checkingUpdate
+                        ? "Проверяем GitHub…"
+                        : update == null ? "Проверить обновления" : "Установить " + update.tag());
+        updateStatus.setText(updateMessage);
+        updateStatus.setVisibility(
+                updateMessage.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    private void checkUpdates() {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        updateMessage = "";
+        updateControls();
+        updateWorker.execute(
                 () -> {
                     try {
-                        String version = Updates.latest(panel.network(false));
+                        Updates.Release release = Updates.latest(Updates::open);
                         runOnUiThread(
                                 () -> {
                                     if (isDestroyed()) return;
-                                    if (version != null && !version.equals(update)) {
-                                        update = version;
-                                        draw();
-                                    } else if (explicit)
-                                        message(
-                                                version == null
-                                                        ? "Установлена последняя версия"
-                                                        : "Обновление доступно на главном экране");
+                                    checkingUpdate = false;
+                                    boolean changed = !java.util.Objects.equals(update, release);
+                                    update = release;
+                                    updateMessage =
+                                            release == null
+                                                    ? "Установлена последняя версия"
+                                                    : "Доступно обновление " + release.tag();
+                                    updateControls();
+                                    if (changed) draw();
                                 });
                     } catch (Exception e) {
-                        if (explicit) runOnUiThread(() -> message("GitHub временно недоступен"));
+                        runOnUiThread(
+                                () -> {
+                                    if (isDestroyed()) return;
+                                    checkingUpdate = false;
+                                    updateMessage = Updates.error(e);
+                                    updateControls();
+                                });
                     }
                 });
     }
@@ -633,12 +673,12 @@ public final class MainActivity extends Activity {
                     11);
             return;
         }
-        String version = update;
+        Updates.Release release = update;
         message("Загружаем обновление…");
-        worker.execute(
+        updateWorker.execute(
                 () -> {
                     try {
-                        File apk = Updates.download(this, panel.network(false), version);
+                        File apk = Updates.download(this, release);
                         Uri uri =
                                 FileProvider.getUriForFile(
                                         this, getPackageName() + ".updates", apk);
@@ -723,6 +763,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         worker.shutdownNow();
+        updateWorker.shutdownNow();
         super.onDestroy();
     }
 }

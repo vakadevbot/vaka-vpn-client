@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         };
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
+        InstalledVersion.Text = $"VakaVPN · Версия {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
         Suggested.Content = $"Использовать «{Environment.MachineName}»";
         tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
         tray.DoubleClick += (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); };

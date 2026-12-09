@@ -3,8 +3,8 @@ package com.velnovgr.vpn;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.net.Network;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.*;
@@ -17,73 +17,125 @@ final class Updates {
     static final String API = "https://api.github.com/repositories/1488748906";
     private static final String TAG = "v[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}";
 
-    static String latest(Network net) throws Exception {
-        HttpURLConnection c = Panel.open(net, API + "/releases/latest");
+    private static final String WEB = "https://github.com/vakadevbot/vaka-vpn-client/releases/";
+    private static final String APK = "vpn-panel-android.apk";
+
+    record Release(String tag, URI asset) {}
+
+    interface Connection {
+        HttpURLConnection open(String url) throws IOException;
+    }
+
+    static HttpURLConnection open(String url) throws IOException {
+        // Use the same Android default network as a browser, including an active VPN.
+        HttpURLConnection c = Panel.open(null, url);
+        c.setRequestProperty("User-Agent", "VakaVPN-Android/" + BuildConfig.VERSION_NAME);
+        return c;
+    }
+
+    static Release latest(Connection http) throws IOException {
         try {
-            if (c.getResponseCode() == 404) return null;
-            if (c.getResponseCode() != 200) throw new IOException();
-            JSONObject r =
-                    new JSONObject(
-                            new String(
-                                    Panel.read(c.getInputStream(), 262144),
-                                    StandardCharsets.UTF_8));
-            String v = r.getString("tag_name");
-            if (!v.matches(TAG)) return null;
-            String[] installed = BuildConfig.VERSION_NAME.split("\\."),
-                    candidate = v.substring(1).split("\\.");
-            for (int i = 0; i < 3; i++) {
-                int cmp =
-                        Integer.compare(
-                                Integer.parseInt(candidate[i]), Integer.parseInt(installed[i]));
-                if (cmp != 0) return cmp > 0 ? v : null;
+            HttpURLConnection c = http.open(API + "/releases/latest");
+            try {
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                int status = c.getResponseCode();
+                if (status != 200) throw new IOException("GitHub API: HTTP " + status);
+                JSONObject r =
+                        new JSONObject(
+                                new String(
+                                        Panel.read(c.getInputStream(), 262144),
+                                        StandardCharsets.UTF_8));
+                String tag = r.getString("tag_name");
+                if (!newer(tag)) return null;
+                org.json.JSONArray assets = r.getJSONArray("assets");
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject asset = assets.getJSONObject(i);
+                    if (APK.equals(asset.getString("name"))) {
+                        URI uri = URI.create(asset.getString("browser_download_url"));
+                        if (!trusted(uri, "github.com"))
+                            throw new SecurityException("Некорректный адрес APK");
+                        return new Release(tag, uri);
+                    }
+                }
+                throw new FileNotFoundException("В релизе отсутствует APK");
+            } finally {
+                c.disconnect();
             }
-            return null;
-        } finally {
-            c.disconnect();
+        } catch (FileNotFoundException missingAsset) {
+            throw missingAsset;
+        } catch (IOException | JSONException apiFailure) {
+            // The public releases page also works when the anonymous API quota is exhausted.
+            HttpURLConnection c = http.open(WEB + "latest");
+            try {
+                c.setRequestMethod("HEAD");
+                int status = c.getResponseCode();
+                String location = c.getHeaderField("Location");
+                if (status < 300 || status >= 400 || location == null)
+                    throw new IOException("Страница релизов GitHub: HTTP " + status, apiFailure);
+                URI target = URI.create(WEB).resolve(location);
+                String prefix = WEB + "tag/";
+                if (!target.toString().startsWith(prefix))
+                    throw new IOException("Неизвестный адрес релиза GitHub");
+                String tag = target.toString().substring(prefix.length());
+                return newer(tag)
+                        ? new Release(tag, URI.create(WEB + "download/" + tag + "/" + APK))
+                        : null;
+            } finally {
+                c.disconnect();
+            }
         }
     }
 
-    static File download(Context context, Network net, String version) throws Exception {
-        if (!version.matches(TAG)) throw new SecurityException();
-        URI uri = null;
-        HttpURLConnection metadata = Panel.open(net, API + "/releases/tags/" + version);
-        try {
-            if (metadata.getResponseCode() != 200) throw new IOException();
-            JSONObject release =
-                    new JSONObject(
-                            new String(
-                                    Panel.read(metadata.getInputStream(), 262144),
-                                    StandardCharsets.UTF_8));
-            if (!version.equals(release.getString("tag_name"))) throw new SecurityException();
-            org.json.JSONArray assets = release.getJSONArray("assets");
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.getJSONObject(i);
-                if ("vpn-panel-android.apk".equals(asset.getString("name"))) {
-                    uri = URI.create(asset.getString("browser_download_url"));
-                    break;
-                }
-            }
-        } finally {
-            metadata.disconnect();
+    private static boolean newer(String tag) throws IOException {
+        if (!tag.matches(TAG)) throw new IOException("Неизвестный формат версии на GitHub");
+        String[] installed = BuildConfig.VERSION_NAME.split("\\."),
+                candidate = tag.substring(1).split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int cmp =
+                    Integer.compare(Integer.parseInt(candidate[i]), Integer.parseInt(installed[i]));
+            if (cmp != 0) return cmp > 0;
         }
-        if (uri == null
-                || !"https".equals(uri.getScheme())
-                || !"github.com".equals(uri.getHost())
-                || uri.getRawUserInfo() != null
-                || uri.getPort() != -1) throw new SecurityException();
+        return false;
+    }
+
+    private static boolean trusted(URI uri, String host) {
+        return "https".equals(uri.getScheme())
+                && host.equals(uri.getHost())
+                && uri.getPort() == -1
+                && uri.getRawUserInfo() == null;
+    }
+
+    static String error(Exception e) {
+        if (e instanceof FileNotFoundException) return "В релизе отсутствует APK";
+        if (e instanceof java.net.UnknownHostException)
+            return "Не удалось найти сервер GitHub (DNS)";
+        if (e instanceof java.net.SocketTimeoutException) return "GitHub не ответил вовремя";
+        if (e instanceof javax.net.ssl.SSLException)
+            return "Не удалось установить защищённое соединение с GitHub";
+        if (e instanceof java.net.SocketException)
+            return "Не удалось подключиться к GitHub через текущую сеть";
+        if (e instanceof IOException && e.getMessage() != null && e.getMessage().contains("HTTP "))
+            return e.getMessage();
+        return "Не удалось проверить ответ GitHub";
+    }
+
+    static File download(Context context, Release release) throws Exception {
+        String version = release.tag();
+        URI uri = release.asset();
+        if (!version.matches(TAG) || !trusted(uri, "github.com")) throw new SecurityException();
         for (int hop = 0; hop < 4; hop++) {
-            HttpURLConnection c = Panel.open(net, uri.toString());
+            HttpURLConnection c = open(uri.toString());
             try {
                 int status = c.getResponseCode();
                 if (status >= 300 && status < 400) {
-                    uri = uri.resolve(c.getHeaderField("Location"));
-                    if (!"https".equals(uri.getScheme())
-                            || !"release-assets.githubusercontent.com".equals(uri.getHost())
-                            || uri.getRawUserInfo() != null
-                            || uri.getPort() != -1) throw new SecurityException();
+                    String location = c.getHeaderField("Location");
+                    if (location == null) throw new IOException("Нет ссылки на APK");
+                    uri = uri.resolve(location);
+                    if (!trusted(uri, "release-assets.githubusercontent.com"))
+                        throw new SecurityException();
                     continue;
                 }
-                if (status != 200) throw new IOException();
+                if (status != 200) throw new IOException("Загрузка APK: HTTP " + status);
                 File dir = new File(context.getCacheDir(), "updates");
                 if (!dir.exists() && !dir.mkdirs()) throw new IOException();
                 File apk = new File(dir, "client.apk");

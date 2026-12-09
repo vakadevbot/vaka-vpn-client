@@ -85,6 +85,30 @@ public class DeviceTest {
                         assertEquals("Использовать «" + name.getText() + "»", shown);
                     });
             saveScreen("device-name");
+            screen.onActivity(
+                    a -> {
+                        var gears = new java.util.ArrayList<View>();
+                        a.getWindow()
+                                .getDecorView()
+                                .findViewsWithText(
+                                        gears,
+                                        "Настройки",
+                                        View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                        assertEquals(1, gears.size());
+                        gears.get(0).performClick();
+                    });
+            screen.onActivity(
+                    a -> {
+                        var matches = new java.util.ArrayList<View>();
+                        for (View root :
+                                android.view.inspector.WindowInspector.getGlobalWindowViews())
+                            root.findViewsWithText(
+                                    matches,
+                                    "Версия " + BuildConfig.VERSION_NAME,
+                                    View.FIND_VIEWS_WITH_TEXT);
+                        assertEquals(1, matches.size());
+                    });
+            saveScreen("settings");
             assertFalse(panel.state().has("secret"));
         }
     }
@@ -151,7 +175,27 @@ public class DeviceTest {
         panel.vault.clear();
         panel.vault.setOrigin(origin);
         try {
+            var health = ctx.getSharedPreferences("health", Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            // Ignore an outage saved by a previous version after just one failed check.
+            health.edit()
+                    .clear()
+                    .putString("origin", origin)
+                    .putString("status", "down")
+                    .putLong("checked", now)
+                    .commit();
+            assertEquals("checking", BackendHealth.status(ctx));
             BackendHealth.check(ctx, true);
+            assertNotEquals("down", BackendHealth.status(ctx));
+
+            health.edit().clear().commit();
+            now = System.currentTimeMillis();
+            BackendHealth.record(ctx, origin, "down", now - 62000, now - 62000);
+            BackendHealth.record(ctx, origin, "down", now - 61000, now - 61000);
+            assertEquals(1, health.getInt("failures", 0));
+            BackendHealth.record(ctx, origin, "down", now - 31000, now - 31000);
+            assertNotEquals("down", BackendHealth.status(ctx));
+            BackendHealth.record(ctx, origin, "down", now, now);
             assertEquals("down", BackendHealth.status(ctx));
             try (ActivityScenario<MainActivity> screen =
                     ActivityScenario.launch(MainActivity.class)) {
@@ -174,6 +218,12 @@ public class DeviceTest {
                         });
             }
             assertEquals(origin, panel.vault.origin());
+            BackendHealth.reachable(ctx, origin);
+            BackendHealth.record(ctx, origin, "down", now - 1000, System.currentTimeMillis());
+            assertEquals("up", BackendHealth.status(ctx));
+            assertEquals(0, health.getInt("failures", -1));
+            BackendHealth.record(ctx, origin, "offline", now, System.currentTimeMillis());
+            assertEquals("offline", BackendHealth.status(ctx));
         } finally {
             panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
             ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
