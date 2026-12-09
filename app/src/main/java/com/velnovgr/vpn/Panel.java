@@ -34,6 +34,12 @@ final class Panel {
 
     static final class Pending extends IOException {}
 
+    static final class ProfileStatus extends IOException {
+        ProfileStatus(String message) {
+            super(message);
+        }
+    }
+
     private static Panel instance;
     final Vault vault;
     private final Object profileRequests = new Object();
@@ -189,6 +195,7 @@ final class Panel {
                 Reply reply = request.run(attempt);
                 int status = reply.status();
                 if (attempt == 2
+                        || status == 503 && hasCatalog(reply)
                         || !(status == 408 || status == 429 || status >= 500 && status <= 599))
                     return reply;
                 if (reply.retryAfter() != null) {
@@ -203,6 +210,17 @@ final class Panel {
                 if (attempt == 2) throw e;
             }
             Thread.sleep(delay);
+        }
+    }
+
+    private static boolean hasCatalog(Reply reply) {
+        if (reply.body() == null) return false;
+        try {
+            return new JSONObject(new String(reply.body(), StandardCharsets.UTF_8))
+                            .optJSONObject("catalog")
+                    != null;
+        } catch (org.json.JSONException ignored) {
+            return false;
         }
     }
 
@@ -221,8 +239,10 @@ final class Panel {
                     }
                     HttpURLConnection c = open(path, address);
                     try {
-                        if (bearer != null)
+                        if (bearer != null) {
                             c.setRequestProperty("Authorization", "Bearer " + bearer);
+                            c.setReadTimeout(20_000);
+                        }
                         if (payload != null) {
                             c.setRequestMethod("POST");
                             c.setRequestProperty("Origin", origin);
@@ -237,8 +257,9 @@ final class Panel {
                         int status = c.getResponseCode();
                         byte[] body = null;
                         if (status == 200) body = read(c.getInputStream(), limit);
-                        else if (payload != null && c.getErrorStream() != null)
-                            body = read(c.getErrorStream(), 8192);
+                        else if ((payload != null || status == 503 && bearer != null)
+                                && c.getErrorStream() != null)
+                            body = read(c.getErrorStream(), limit);
                         return new Reply(
                                 status,
                                 body,
@@ -302,10 +323,13 @@ final class Panel {
     private JSONObject fetchProfile() throws Exception {
         JSONObject data = state();
         if (!vault.origin().equals(data.getString("origin")))
-            throw new IOException("Ожидаем подтверждения адреса");
+            throw new ProfileStatus("Ожидаем подтверждения адреса панели");
         String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
         String address =
                 data.getString("origin") + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
+        JSONObject cached = data.optJSONObject("profile");
+        if (cached != null && cached.optLong("connection") > 0)
+            address += "&cached_connection=" + cached.getLong("connection");
         Reply reply = get(address, data.getString("secret"), 262144);
         int status = reply.status();
         if (status == 401 || status == 410) {
@@ -335,12 +359,53 @@ final class Panel {
             }
             throw new Denied();
         }
-        if (status != 200) throw new IOException("Панель вернула " + status);
+        if (status == 503 && reply.body() != null) {
+            JSONObject problem = null;
+            try {
+                problem = new JSONObject(new String(reply.body(), StandardCharsets.UTF_8));
+            } catch (org.json.JSONException ignored) {
+            }
+            if (problem != null && problem.optJSONObject("catalog") != null) {
+                saveCatalog(data, nonce, problem.getJSONObject("catalog"));
+                BackendHealth.reachable(context, data.getString("origin"));
+                throw new ProfileStatus("Пресеты обновлены. Новый профиль VPN пока недоступен.");
+            }
+            if (problem != null
+                    && "Нода подтверждает новый профиль".equals(problem.optString("detail")))
+                throw new ProfileStatus("Нода ещё подтверждает профиль VPN");
+        }
+        if (status != 200)
+            throw new ProfileStatus("Панель не выдала профиль (HTTP " + status + ")");
         JSONObject profile =
                 verifyAndSave(
                         data, new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)));
         BackendHealth.reachable(context, data.getString("origin"));
         return profile;
+    }
+
+    synchronized void saveCatalog(JSONObject requested, String nonce, JSONObject envelope)
+            throws Exception {
+        JSONObject data = state();
+        JSONObject profile = data.getJSONObject("profile");
+        String key = data.getString("key");
+        byte[] bytes = Base64.decode(envelope.getString("payload"), Base64.DEFAULT);
+        if (!vault.origin().equals(data.getString("origin"))
+                || !data.getString("origin").equals(requested.getString("origin"))
+                || !data.getString("challenge").equals(requested.getString("challenge"))
+                || !key.equals(envelope.getString("key"))
+                || !signed(key, bytes, envelope.getString("signature")))
+            throw new SecurityException();
+        JSONObject catalog = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        if (!"preset-catalog".equals(catalog.getString("kind"))
+                || !nonce.equals(catalog.getString("nonce"))
+                || !data.getString("challenge").equals(catalog.getString("challenge"))
+                || profile.getLong("connection") != catalog.getLong("connection"))
+            throw new SecurityException();
+        String previous = screenFields(profile);
+        profile.put("presets", catalog.getJSONArray("presets"))
+                .put("can_switch", catalog.getBoolean("can_switch"));
+        vault.save(data);
+        if (!previous.equals(screenFields(profile))) revision++;
     }
 
     private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope)

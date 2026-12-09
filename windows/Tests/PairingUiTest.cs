@@ -83,6 +83,10 @@ internal static class PairingUiTest
         _ = window.Run(() => pending.Task);
         try {
             window.Show();
+            if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
+                || ((FrameworkElement)window.FindName("CatalogBody")).IsVisible
+                || !((Button)window.FindName("CatalogRefresh")).IsVisible)
+                throw new Exception("Signed preset list should be collapsed with refresh available");
             foreach (var width in new[] { 380, 360, 820 }) {
                 window.Width = width;
                 window.UpdateLayout();

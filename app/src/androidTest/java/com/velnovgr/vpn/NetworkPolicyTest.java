@@ -70,6 +70,74 @@ public class NetworkPolicyTest {
         }
     }
 
+    @Test
+    public void pendingProfileUpdatesOnlySignedCatalogForCurrentBinding() throws Exception {
+        var ctx =
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                        .getTargetContext();
+        Panel panel = Panel.get(ctx);
+        var original = panel.state();
+        try {
+            var signer = java.security.KeyPairGenerator.getInstance("EC");
+            signer.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            var keys = signer.generateKeyPair();
+            var token =
+                    new org.json.JSONObject()
+                            .put("origin", panel.vault.origin())
+                            .put("challenge", "unit-device")
+                            .put(
+                                    "key",
+                                    android.util.Base64.encodeToString(
+                                            keys.getPublic().getEncoded(),
+                                            android.util.Base64.NO_WRAP))
+                            .put(
+                                    "profile",
+                                    new org.json.JSONObject()
+                                            .put("connection", 7)
+                                            .put("config", "keep-existing"));
+            panel.vault.save(token);
+            var catalog =
+                    new org.json.JSONObject()
+                            .put("kind", "preset-catalog")
+                            .put("nonce", "fresh")
+                            .put("challenge", "unit-device")
+                            .put("connection", 7)
+                            .put("can_switch", false)
+                            .put(
+                                    "presets",
+                                    new org.json.JSONArray()
+                                            .put(new org.json.JSONObject().put("name", "Маршрут")));
+            byte[] data = catalog.toString().getBytes(StandardCharsets.UTF_8);
+            var sig = java.security.Signature.getInstance("SHA256withECDSA");
+            sig.initSign(keys.getPrivate());
+            sig.update(data);
+            var receipt =
+                    new org.json.JSONObject()
+                            .put("key", token.getString("key"))
+                            .put(
+                                    "payload",
+                                    android.util.Base64.encodeToString(
+                                            data, android.util.Base64.NO_WRAP))
+                            .put(
+                                    "signature",
+                                    android.util.Base64.encodeToString(
+                                            sig.sign(), android.util.Base64.NO_WRAP));
+            assertThrows(
+                    SecurityException.class,
+                    () -> panel.saveCatalog(token, "other-nonce", receipt));
+            assertFalse(panel.state().getJSONObject("profile").has("presets"));
+            panel.saveCatalog(token, "fresh", receipt);
+            var profile = panel.state().getJSONObject("profile");
+            assertEquals("keep-existing", profile.getString("config"));
+            assertEquals(
+                    "Маршрут", profile.getJSONArray("presets").getJSONObject(0).getString("name"));
+            assertFalse(profile.getBoolean("can_switch"));
+        } finally {
+            if (original.length() == 0) panel.vault.clear();
+            else panel.vault.save(original);
+        }
+    }
+
     private static HttpURLConnection response(String url, int status, String location, String body)
             throws IOException {
         return new HttpURLConnection(new URL(url)) {

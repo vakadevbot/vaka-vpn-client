@@ -190,7 +190,11 @@ public final class BackendHealth extends JobService {
             if (count == 0) change.putLong("success", "up".equals(state) ? now : 0);
             else if (!same) change.remove("success");
             change.apply();
-            notifyState(c, origin, state, p);
+            try {
+                notifyState(c, origin, state, p);
+            } catch (RuntimeException unavailable) {
+                android.util.Log.w("VakaVPN", "Служба уведомлений недоступна");
+            }
         }
     }
 
@@ -230,7 +234,7 @@ public final class BackendHealth extends JobService {
                             .setAutoCancel(true)
                             .build());
             p.edit().putString("notified", origin).apply();
-        } else {
+        } else if (p.contains("notified")) {
             manager.cancel(NOTICE);
             p.edit().remove("notified").apply();
         }

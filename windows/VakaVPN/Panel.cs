@@ -1,7 +1,18 @@
+using System.Text.Json.Serialization;
+
 namespace VakaVPN;
 
+internal sealed record Preset(string? Id, string Name, string[] Route, string Protocol, bool Active);
+
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
-    string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null);
+    string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null);
+internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
+    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets);
+internal sealed class CatalogOnly(Catalog catalog) : Exception
+{
+    internal Catalog Value { get; } = catalog;
+}
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
 internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope)
@@ -44,6 +55,8 @@ internal static class Panel
 {
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 262144 };
+    private static readonly HttpClient Commands = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        { Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 8192 };
     internal const string Repository = "https://api.github.com/repositories/1488748906";
 
     internal static string Origin(string text)
@@ -109,10 +122,49 @@ internal static class Panel
         return p;
     }
 
+    internal static async Task<long> SwitchPreset(Identity device, Profile current, Preset selected, CancellationToken token)
+    {
+        if (current.Challenge != device.Challenge || current.Connection <= 0 || !current.CanSwitch ||
+            selected.Active || current.Presets?.Any(p => p.Id == selected.Id && !p.Active) != true)
+            throw new InvalidDataException("Выбор пресета изменился. Обновите список.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/preset");
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        request.Headers.Add("Origin", device.Origin);
+        request.Content = new StringContent(JsonSerializer.Serialize(new { connection = current.Connection, preset = selected.Id }), Encoding.UTF8, "application/json");
+        using var response = await Commands.SendAsync(request, token);
+        if (!response.IsSuccessStatusCode)
+        {
+            string reason = $"Смена пресета не подтверждена (HTTP {(int)response.StatusCode}).";
+            try {
+                using var error = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+                if (error.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String &&
+                    detail.GetString() is { Length: > 0 and <= 240 } text) reason = text;
+            } catch (JsonException) { }
+            throw new InvalidDataException(reason);
+        }
+        using var result = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+        return result.RootElement.GetProperty("id").GetInt64();
+    }
+
+    internal static Catalog VerifyCatalog(Identity d, Profile prior, Envelope envelope, string nonce)
+    {
+        byte[] bytes = Convert.FromBase64String(envelope.Payload);
+        if (d.Envelope?.Key != envelope.Key || !Signed(envelope.Key, bytes, envelope.Signature))
+            throw new CryptographicException("Не удалось подтвердить подпись каталога.");
+        var catalog = JsonSerializer.Deserialize<Catalog>(bytes, Vault.Json);
+        if (catalog == null || catalog.Kind != "preset-catalog" || catalog.Nonce != nonce ||
+            catalog.Challenge != d.Challenge || catalog.Connection != prior.Connection || catalog.Presets == null)
+            throw new InvalidDataException("Каталог относится к другому запросу или устройству.");
+        return catalog;
+    }
+
     internal static async Task<Identity?> Sync(Identity d, CancellationToken token = default)
     {
         string nonce = Nonce(16);
-        using var req = new HttpRequestMessage(HttpMethod.Get, d.Origin + "/api/portal/mobile/profile?nonce=" + nonce);
+        Profile? prior = d.Envelope == null ? null : Verify(d, d.Envelope);
+        string url = d.Origin + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
+        if (prior is { Connection: > 0 }) url += "&cached_connection=" + prior.Connection;
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new("Bearer", d.Secret);
         using var r = await Http.SendAsync(req, token);
         if (r.StatusCode == HttpStatusCode.Unauthorized && d.Envelope == null) return d;
@@ -122,11 +174,17 @@ internal static class Panel
             if (r.Headers.TryGetValues("X-Panel-Access-Proof", out var values) &&
                 Signed(d.Envelope.Key, Encoding.UTF8.GetBytes(proof), values.Single())) return null;
         }
+        if (r.StatusCode == HttpStatusCode.ServiceUnavailable && prior != null) {
+            using var problem = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync(token));
+            if (problem.RootElement.TryGetProperty("catalog", out var item) &&
+                item.Deserialize<Envelope>(Vault.Json) is {} receipt)
+                throw new CatalogOnly(VerifyCatalog(d, prior, receipt, nonce));
+        }
         r.EnsureSuccessStatusCode();
         var e = JsonSerializer.Deserialize<Envelope>(await r.Content.ReadAsByteArrayAsync(), Vault.Json)
             ?? throw new InvalidDataException();
         var next = Verify(d, e);
-        if (d.Envelope != null && next.Issued < Verify(d, d.Envelope).Issued)
+        if (prior != null && next.Issued < prior.Issued)
             throw new InvalidDataException("Получен устаревший профиль.");
         return d with { Envelope = e };
     }
