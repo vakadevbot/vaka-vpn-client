@@ -73,6 +73,9 @@ public partial class MainWindow : Window
     private void Save(Saved next) { Vault.Save(next); state = next; }
     private bool entryApplyPaused, refreshingCatalog;
     private string? targetPreset;
+    private Guid? switchOperation, sentOperation;
+    private long switchSequence;
+    private bool undoing;
     private Preset? targetRoute;
     private long? awaitingPresetConnection;
     private bool catalogOnly;
@@ -84,8 +87,10 @@ public partial class MainWindow : Window
     private void DrawCatalog()
     {
         CatalogCard.Visibility = Visible(profile != null);
+        CancelPreset.Visibility = Visible(switchOperation.HasValue);
+        CancelPreset.IsEnabled = !undoing;
         CatalogRefresh.IsEnabled = !refreshingCatalog && targetPreset == null;
-        PresetOptions.IsEnabled = !changingTunnel && !refreshingCatalog && targetPreset == null;
+        PresetOptions.IsEnabled = !changingTunnel && !refreshingCatalog;
         ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
         string query = PresetSearch.Text.Trim();
         if (ReferenceEquals(profile, renderedCatalog) && query == renderedQuery) return;
@@ -95,9 +100,9 @@ public partial class MainWindow : Window
         var options = (profile?.Presets ?? []).Where(p => Amnezia.Versions.Contains(p.Protocol)).ToArray();
         var rows = options.Where(p => (p.Name + " " + string.Join(" → ", p.Route ?? []))
             .Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (chosenPreset != null) chosenPreset = rows.FirstOrDefault(p => p.Id == chosenPreset.Id && !p.Active);
+        if (chosenPreset != null) chosenPreset = rows.FirstOrDefault(p => p.Id == chosenPreset.Id && (!p.Active || switchOperation.HasValue));
         PresetOptions.ItemsSource = rows.Select(p => new PresetItem(p, p.Active ? "✓ " + p.Name : p.Name,
-            string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true && !p.Active)).ToArray();
+            string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true && (!p.Active || switchOperation.HasValue))).ToArray();
         ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
         ConfirmPreset.Content = chosenPreset == null ? "Переключиться" : "Переключиться на «" + chosenPreset.Name + "»";
         CatalogInfo.Text = options.Length == 0 ? "Панель пока не опубликовала маршруты для этого устройства."
@@ -109,7 +114,7 @@ public partial class MainWindow : Window
 
     private void ChoosePreset(object sender, RoutedEventArgs args)
     {
-        if (sender is not System.Windows.Controls.Button { Tag: Preset selected } || selected.Active) return;
+        if (sender is not System.Windows.Controls.Button { Tag: Preset selected } || (selected.Active && !switchOperation.HasValue)) return;
         chosenPreset = selected;
         ConfirmPreset.Content = "Переключиться на «" + selected.Name + "»";
         ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && profile?.CanSwitch == true;
@@ -150,25 +155,50 @@ public partial class MainWindow : Window
 
     private async void SelectPreset(object sender, RoutedEventArgs args)
     {
-        if (chosenPreset is not {} selected || targetPreset != null || !ConfirmPreset.IsEnabled ||
-            state.Device is not {} device || profile is not {} current) return;
-        targetPreset = selected.Name; targetRoute = selected; CatalogStatus.Text = "Переключаем на «" + selected.Name + "»…"; Draw();
-        try {
-            await Run(async () => {
+        if (chosenPreset is {} selected && ConfirmPreset.IsEnabled) await RequestRoute(selected);
+    }
+
+    private async void UndoPreset(object sender, RoutedEventArgs args)
+    {
+        if (switchOperation.HasValue && !undoing) await RequestRoute(null);
+    }
+
+    internal async Task RequestRoute(Preset? selected)
+    {
+        if (state.Device is not {} device || profile is not { CanSwitch: true } current) return;
+        var operationId = switchOperation ??= Guid.NewGuid();
+        long sequence = ++switchSequence;
+        awaitingPresetConnection = null;
+        undoing = selected == null;
+        targetPreset = selected?.Name ?? "Прежний маршрут";
+        targetRoute = selected;
+        chosenPreset = null;
+        renderedCatalog = null;
+        CatalogStatus.Text = undoing ? "Возвращаем прежний маршрут…" : $"Переключаем на «{targetPreset}»…";
+        Draw();
+        await Run(async () => {
+            if (sequence != switchSequence) return;
+            try {
                 if (state.Device?.Challenge != device.Challenge || profile?.Connection != current.Connection)
                     throw new InvalidDataException("Подключение изменилось. Обновите список.");
-                awaitingPresetConnection = await Panel.SwitchPreset(device, current, selected, CancellationToken.None);
-                CatalogStatus.Text = "Ожидаем профиль для «" + selected.Name + "»…";
+                long id = current.Connection;
+                if (selected != null || sentOperation == operationId) {
+                    sentOperation = operationId;
+                    id = await Panel.SwitchPreset(device, current, selected, operationId, CancellationToken.None);
+                }
+                if (sequence != switchSequence) return;
+                awaitingPresetConnection = id;
+                CatalogStatus.Text = $"Ожидаем профиль для «{targetPreset}»…";
                 await SyncDevice(device, CancellationToken.None);
-
-            }, wait: true);
-        } finally {
-            if (awaitingPresetConnection == null) { targetPreset = null; targetRoute = null; }
-            nextCheck = DateTime.MinValue;
-            if (CatalogStatus.Text.StartsWith("Переключаем")) CatalogStatus.Text =
-                string.IsNullOrEmpty(Message.Text) ? "Переключение не подтверждено." : Message.Text;
-            Draw();
+            } catch (Exception) when (sequence != switchSequence) { }
+        }, wait: true);
+        if (sequence != switchSequence) return;
+        if (awaitingPresetConnection == null && switchOperation != null) {
+            targetPreset = null; targetRoute = null; undoing = false;
+            CatalogStatus.Text = string.IsNullOrEmpty(Message.Text) ? "Переключение не подтверждено." : Message.Text;
         }
+        nextCheck = DateTime.MinValue;
+        Draw();
     }
 
     private async void RetryEntry(object sender, RoutedEventArgs args) { entryApplyPaused = false; await Refresh(); }
@@ -184,6 +214,8 @@ public partial class MainWindow : Window
         EntryMessage.Text = state.EntryNotice ?? "Требуется применить новый маршрут.";
         EntryTitle.Text = state.EntryNotice == null ? "Маршрут обновлён" : "Адрес входа обновлён";
         if (state.Device == null) {
+            if (switchOperation != null) switchSequence++;
+            switchOperation = null; undoing = false;
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null; CatalogStatus.Text = "";
             CatalogBody.Visibility = Visibility.Collapsed; CatalogToggle.Content = "Маршруты ▾";
         }
@@ -316,9 +348,10 @@ public partial class MainWindow : Window
             Save(state with { ApplyEntry = false });
             entryApplyPaused = false;
         }
-        if (awaitingPresetConnection == profile?.Connection && profile != null && targetRoute != null &&
-            profile.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true && !state.ApplyEntry) {
-            CatalogStatus.Text = "Выбран маршрут «" + targetPreset + "».";
+        if (awaitingPresetConnection == profile?.Connection && updated?.Envelope != null && !catalogOnly && profile != null &&
+            (undoing || (targetRoute != null && profile.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true)) && !state.ApplyEntry) {
+            CatalogStatus.Text = undoing ? "Прежний маршрут восстановлен." : "Выбран маршрут «" + targetPreset + "».";
+            switchOperation = null; undoing = false; renderedCatalog = null;
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null;
         }
     }

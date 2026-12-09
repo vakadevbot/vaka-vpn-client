@@ -6,7 +6,7 @@ internal sealed record Preset(string? Id, string Name, string[] Route, string Pr
 
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false);
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
     [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets);
 internal sealed class CatalogOnly(Catalog catalog) : Exception
@@ -122,15 +122,16 @@ internal static class Panel
         return p;
     }
 
-    internal static async Task<long> SwitchPreset(Identity device, Profile current, Preset selected, CancellationToken token)
+    internal static async Task<long> SwitchPreset(Identity device, Profile current, Preset? selected, Guid operation, CancellationToken token)
     {
+        if (selected == null && !current.RouteUndo) throw new InvalidDataException("Для отмены переключения обновите панель управления.");
         if (current.Challenge != device.Challenge || current.Connection <= 0 || !current.CanSwitch ||
-            selected.Active || current.Presets?.Any(p => p.Id == selected.Id && !p.Active) != true)
+            (selected != null && current.Presets?.Any(p => p.Id == selected.Id) != true))
             throw new InvalidDataException("Выбор маршрута изменился. Обновите список.");
         using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/preset");
         request.Headers.Authorization = new("Bearer", device.Secret);
         request.Headers.Add("Origin", device.Origin);
-        request.Content = new StringContent(JsonSerializer.Serialize(new { connection = current.Connection, preset = selected.Id }), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(JsonSerializer.Serialize(new { connection = current.Connection, preset = selected?.Id, undo = selected == null, operation }), Encoding.UTF8, "application/json");
         using var response = await Commands.SendAsync(request, token);
         if (!response.IsSuccessStatusCode)
         {

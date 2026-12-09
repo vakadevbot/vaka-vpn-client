@@ -373,6 +373,25 @@ public class DeviceTest {
                         fail("Preset picker missing");
                     });
             saveScreen("presets");
+            screen.onActivity(
+                    a -> {
+                        for (View root :
+                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                            Button apply = (Button) find(root, Button.class, "Переключиться");
+                            if (apply == null || !apply.isShown()) continue;
+                            apply.performClick();
+                            View main = a.getWindow().getDecorView();
+                            Button choose = (Button) find(main, Button.class, "Сменить маршрут");
+                            Button undo =
+                                    (Button) find(main, Button.class, "Отменить переключение");
+                            assertTrue(choose.isEnabled() && choose.isShown());
+                            assertTrue(undo.isEnabled() && undo.isShown());
+                            undo.performClick();
+                            assertTrue(choose.performClick());
+                            return;
+                        }
+                        fail("No route selection to confirm");
+                    });
             assertEquals(4, panel.state().getJSONObject("profile").getInt("connection"));
         } finally {
             panel.vault.clear();

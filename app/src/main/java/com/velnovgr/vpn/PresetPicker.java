@@ -174,7 +174,8 @@ final class PresetPicker extends Dialog {
                     visible.add(p);
             }
         count.setText(String.valueOf(total));
-        empty.setText(total == 0 ? "Пока нет маршрутов для этого приложения" : "Маршруты не найдены");
+        empty.setText(
+                total == 0 ? "Пока нет маршрутов для этого приложения" : "Маршруты не найдены");
         adapter.notifyDataSetChanged();
         updateControls();
     }
@@ -187,16 +188,15 @@ final class PresetPicker extends Dialog {
     private void updateControls() {
         JSONObject p = chosen();
         boolean permitted = profile.optBoolean("can_switch");
-        boolean enable = permitted && p != null && !p.optBoolean("active");
+        boolean enable = permitted && p != null && host.canChooseRoute(p);
         apply.setEnabled(enable);
         apply.setAlpha(enable ? 1 : .45f);
         note.setText(
                 !permitted
                         ? "Смену маршрута разрешает администратор."
                         : TunnelService.running
-                                ? "VPN ненадолго переподключится. Смена учитывается в лимите"
-                                      + " выдачи."
-                                : "Смена учитывается в лимите выдачи.");
+                                ? "VPN ненадолго переподключится."
+                                : "Подключение и ключи сохранятся.");
         note.setVisibility(!permitted || enable ? View.VISIBLE : View.GONE);
     }
 
