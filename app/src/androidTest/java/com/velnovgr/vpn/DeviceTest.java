@@ -66,21 +66,47 @@ public class DeviceTest {
         var dir = new java.io.File(ctx.getFilesDir(), "updates");
         dir.mkdirs();
         var cached = new java.io.File(dir, "v0.1.999999.apk");
-        java.nio.file.Files.copy(
-                fixture.toPath(),
-                cached.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Updates.verify(ctx, cached, "v0.1.999999");
+        cached.delete();
         var release =
                 new Updates.Release(
                         "v0.1.999999",
                         java.net.URI.create(
-                                "https://github.com/vakadevbot/vaka-vpn-client/releases/download/v0.1.999999/no-remote-fixture.apk"));
-        var progress = new java.util.ArrayList<Integer>();
+                                "https://github.com/vakadevbot/vaka-vpn-client/releases/download/v0.1.999999/fixture.apk"));
+        var fetches = new java.util.concurrent.atomic.AtomicInteger();
+        Updates.Connection transport =
+                url -> {
+                    if (fetches.incrementAndGet() != 1)
+                        throw new AssertionError("Retry downloaded the same signed APK again");
+                    return new java.net.HttpURLConnection(new java.net.URL(url)) {
+                        public int getResponseCode() {
+                            return 200;
+                        }
+
+                        public long getContentLengthLong() {
+                            return fixture.length();
+                        }
+
+                        public java.io.InputStream getInputStream() throws java.io.IOException {
+                            return new java.io.FileInputStream(fixture);
+                        }
+
+                        public void connect() {}
+
+                        public void disconnect() {}
+
+                        public boolean usingProxy() {
+                            return false;
+                        }
+                    };
+                };
         try {
-            for (int i = 0; i < 2; i++)
-                assertEquals(cached, Updates.download(ctx, release, progress::add));
-            assertEquals(java.util.Arrays.asList(100, 100), progress);
+            var progress = new java.util.concurrent.atomic.AtomicInteger();
+            for (int i = 0; i < 2; i++) {
+                progress.set(-1);
+                assertEquals(cached, Updates.download(ctx, release, progress::set, transport));
+                assertEquals(100, progress.get());
+            }
+            assertEquals(1, fetches.get());
         } finally {
             cached.delete();
         }

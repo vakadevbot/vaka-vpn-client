@@ -131,6 +131,15 @@ final class Updates {
 
     static File download(Context context, Release release, java.util.function.IntConsumer progress)
             throws Exception {
+        return download(context, release, progress, Updates::open);
+    }
+
+    static File download(
+            Context context,
+            Release release,
+            java.util.function.IntConsumer progress,
+            Connection http)
+            throws Exception {
         String version = release.tag();
         URI uri = release.asset();
         if (!version.matches(TAG) || !trusted(uri, "github.com")) throw new SecurityException();
@@ -153,10 +162,10 @@ final class Updates {
             }
         }
         prune(dir, apk);
-        File part = new File(dir, "download.part");
+        File part = new File(dir, "download.part.apk");
         try {
             for (int hop = 0; hop < 4; hop++) {
-                HttpURLConnection c = open(uri.toString());
+                HttpURLConnection c = http.open(uri.toString());
                 try {
                     c.setReadTimeout(45000);
                     int status = c.getResponseCode();
