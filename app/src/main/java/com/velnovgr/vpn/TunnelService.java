@@ -251,7 +251,7 @@ public final class TunnelService extends VpnService {
                 appliedPolicy = policyKey;
                 appliedConnection = profile.optLong("connection");
                 applied = configs.get(index);
-                activeEndpoint = Panel.endpoint(applied);
+                activeEndpoint = Panel.endpointWithPort(applied);
                 if (!activeEndpoint.isEmpty())
                     ClientJournal.add(this, "VPN · Вход " + activeEndpoint);
                 failures = 0;

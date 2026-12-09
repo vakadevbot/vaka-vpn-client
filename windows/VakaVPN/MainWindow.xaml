@@ -83,12 +83,13 @@
           </StackPanel>
         </StackPanel>
       </Border>
-      <ComboBox x:Name="Entries" Margin="0,8,0,2" Padding="8" AutomationProperties.Name="Вход VPN"/>
+
     </StackPanel>
     <StackPanel x:Name="Settings" Visibility="Collapsed">
       <Button x:Name="BackDetail" Content="‹  Настройки" HorizontalAlignment="Left" Click="BackFromDetail" Padding="8,4"/>
       <TextBlock x:Name="DetailTitle" Style="{StaticResource Heading}" Margin="0,12,0,8"/>
       <StackPanel x:Name="DetailContent"/>
+      <Button x:Name="EntryChooser" Click="PickEntry" Content="Выбрать вход VPN" Visibility="Collapsed"/>
       <StackPanel x:Name="NewProfileForm" Visibility="Collapsed"><TextBlock Text="Название подключения"/><TextBox x:Name="NewProfileName" MaxLength="100"/>
         <TextBlock Text="Маршрут для нового подключения" Style="{StaticResource Hint}"/>
         <StackPanel x:Name="AvailableRouteRows"/><Button x:Name="SubmitNew" Content="Создать подключение" Style="{StaticResource Primary}" Click="AddConnection"/></StackPanel>
