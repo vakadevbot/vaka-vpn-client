@@ -786,6 +786,8 @@ public final class MainActivity extends Activity {
                     } catch (Panel.Denied e) {
                         failed = true;
                         result = "Доступ отозван";
+                    } catch (Panel.CatalogRefreshed e) {
+                        result = e.getMessage();
                     } catch (Panel.ProfileStatus e) {
                         failed = true;
                         result = e.getMessage();
@@ -1108,18 +1110,87 @@ public final class MainActivity extends Activity {
                 });
         String events = ClientJournal.text(this);
         EditText search = field(body, "Поиск по API, IP или событию", "");
-        TextView list = label(body, "", 14, MUTED, false);
-        list.setTextIsSelectable(true);
+        LinearLayout filters = new LinearLayout(this);
+        HorizontalScrollView bar = new HorizontalScrollView(this);
+        bar.addView(filters);
+        body.addView(bar);
+        String[] category = {"Все"};
+        java.util.ArrayList<String> rows = new java.util.ArrayList<>();
+        ListView list = new ListView(this);
+        list.setDividerHeight(dp(1));
+        body.addView(list, new LinearLayout.LayoutParams(-1, dp(260)));
+        ArrayAdapter<String> adapter =
+                new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, rows) {
+                    @Override
+                    public View getView(int position, View old, android.view.ViewGroup parent) {
+                        TextView row =
+                                old instanceof TextView
+                                        ? (TextView) old
+                                        : new TextView(MainActivity.this);
+                        row.setTextColor(Color.WHITE);
+                        row.setTextSize(14);
+                        row.setPadding(dp(8), dp(10), dp(8), dp(10));
+                        row.setMaxLines(2);
+                        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                        row.setText(getItem(position));
+                        return row;
+                    }
+                };
+        list.setAdapter(adapter);
+        list.setOnItemClickListener(
+                (parent, v, index, id) -> {
+                    Dialog detail = new Dialog(this);
+                    LinearLayout content = column(20);
+                    content.setBackground(shape(CARD, 20));
+                    label(content, "Событие журнала", 22, Color.WHITE, true);
+                    label(content, rows.get(index).replace(" · ", "\n"), 16, MUTED, false)
+                            .setTextIsSelectable(true);
+                    button(content, "Закрыть", false, detail::dismiss);
+                    showDialog(detail, content);
+                });
         Runnable filter =
                 () -> {
                     String q = search.getText().toString().toLowerCase(java.util.Locale.ROOT);
-                    java.util.ArrayList<String> rows = new java.util.ArrayList<>();
-                    for (String line : events.split("\n"))
-                        if (!line.isEmpty() && line.toLowerCase(java.util.Locale.ROOT).contains(q))
-                            rows.add(line);
+                    rows.clear();
+                    for (String line : events.split("\n")) {
+                        String lower = line.toLowerCase(java.util.Locale.ROOT);
+                        boolean api = line.contains("  API · ");
+                        boolean error =
+                                lower.contains("ошиб")
+                                        || lower.contains("недоступ")
+                                        || lower.contains("не удалось")
+                                        || lower.matches(".*http [45][0-9]{2}.*");
+                        boolean match =
+                                switch (category[0]) {
+                                    case "API" -> api;
+                                    case "VPN" -> !api;
+                                    case "Ошибки" -> error;
+                                    default -> true;
+                                };
+                        if (!line.isEmpty() && match && lower.contains(q)) rows.add(line);
+                    }
                     java.util.Collections.reverse(rows);
-                    list.setText(rows.isEmpty() ? "Нет событий" : String.join("\n\n", rows));
+                    adapter.notifyDataSetChanged();
                 };
+        for (String tag : new String[] {"Все", "VPN", "API", "Ошибки"}) {
+            Button chip =
+                    button(
+                            filters,
+                            tag,
+                            false,
+                            () -> {
+                                category[0] = tag;
+                                for (int n = 0; n < filters.getChildCount(); n++) {
+                                    Button other = (Button) filters.getChildAt(n);
+                                    other.setTextColor(
+                                            tag.contentEquals(other.getText())
+                                                    ? ACCENT
+                                                    : Color.WHITE);
+                                }
+                                filter.run();
+                            });
+            chip.setTextColor(tag.equals("Все") ? ACCENT : Color.WHITE);
+        }
         search.addTextChangedListener(
                 new android.text.TextWatcher() {
                     public void beforeTextChanged(

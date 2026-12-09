@@ -481,12 +481,12 @@ public partial class MainWindow : Window
     private DateTime hintRetry;
     private void ObserveRelease(string? tag)
     {
-        if (tag == null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) ||
-            version <= typeof(MainWindow).Assembly.GetName().Version || checkingUpdate || installingUpdate ||
-            available?.Asset.Version == tag[1..] || hintedTag == tag && DateTime.UtcNow < hintRetry) return;
-        hintedTag = tag;
+        if (tag == null || !Updates.IsNewer(tag, typeof(MainWindow).Assembly.GetName().Version!)) return;
+        bool coolingDown=hintedTag == tag && DateTime.UtcNow < hintRetry;
+        hintedTag=tag;
         InstallUpdateButton.Content="Обновить VakaVPN до "+tag;
         InstallUpdateButton.Visibility=Visibility.Visible;
+        if(checkingUpdate || installingUpdate || available?.Asset.Version==tag[1..] || coolingDown)return;
         hintRetry = DateTime.UtcNow.AddMinutes(2);
         _ = CheckUpdates(false);
     }
@@ -500,10 +500,10 @@ public partial class MainWindow : Window
             VakaVPN.Updates.Cleanup();
             available = await VakaVPN.Updates.Latest();
             InstallUpdateButton.Visibility = Visible(available != null || hintedTag != null);
-            UpdateNote.Text = available == null ? "Установлена последняя версия." : "Обновление готово к загрузке.";
+            UpdateNote.Text = available != null ? "Обновление готово к загрузке." : hintedTag!=null ? "Панель сообщает о версии "+hintedTag : "Установлена последняя версия.";
             if (available != null) {
                 InstallUpdateButton.Content = "Установить VakaVPN " + available.Asset.Version;
-                if (state.AutoInstall && !busy) await ApplyUpdate();
+                if (!manual && state.AutoInstall && !busy) await ApplyUpdate();
             }
         } catch { if (manual) UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
         finally { checkingUpdate = false; }
@@ -569,8 +569,31 @@ public partial class MainWindow : Window
         var label=new System.Windows.Controls.TextBlock{Text="Поиск по API, IP или событию"};
         System.Windows.Controls.DockPanel.SetDock(label,System.Windows.Controls.Dock.Top);body.Children.Add(label);
         System.Windows.Controls.DockPanel.SetDock(search,System.Windows.Controls.Dock.Top);body.Children.Add(search);
-        var rows=new System.Windows.Controls.TextBox {IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto};
-        void Filter(){rows.Text=string.Join("\n\n",log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Reverse().Where(x=>x.Contains(search.Text,StringComparison.OrdinalIgnoreCase)));if(rows.Text.Length==0)rows.Text="Нет событий";}
+        string category="Все";
+        var filters=new System.Windows.Controls.WrapPanel();
+        System.Windows.Controls.DockPanel.SetDock(filters,System.Windows.Controls.Dock.Top);body.Children.Add(filters);
+        var rows=new System.Windows.Controls.ListBox{Background=Background,Foreground=Foreground};
+        void Filter(){
+            rows.ItemsSource=log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Reverse().Where(x=>{
+                bool api=x.Contains("  API · ");
+                bool error=System.Text.RegularExpressions.Regex.IsMatch(x,"ошиб|не удалось|недоступ|HTTP [45][0-9]{2}",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                return x.Contains(search.Text,StringComparison.OrdinalIgnoreCase) && (category switch{"API"=>api,"VPN"=>!api,"Ошибки"=>error,_=>true});
+            }).ToArray();
+        }
+        foreach(string value in new[]{"Все","VPN","API","Ошибки"}){
+            var chip=new System.Windows.Controls.Button{Content=value};
+            chip.Click+=(_,_)=>{category=value;foreach(System.Windows.Controls.Button other in filters.Children)other.FontWeight=Equals(other.Content,value)?FontWeights.Bold:FontWeights.Normal;Filter();};
+            filters.Children.Add(chip);
+        }
+        rows.SelectionChanged+=(_,_)=>{
+            if(rows.SelectedItem is not string line)return;
+            var details=new Window{Owner=dialog,Title="Событие журнала",Width=330,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=Background};
+            var content=new System.Windows.Controls.StackPanel{Margin=new Thickness(18)};
+            content.Children.Add(new System.Windows.Controls.TextBox{Text=line.Replace(" · ","\n"),IsReadOnly=true,TextWrapping=TextWrapping.Wrap});
+            var close=new System.Windows.Controls.Button{Content="Закрыть",IsCancel=true};content.Children.Add(close);
+            details.Content=content;details.SourceInitialized+=(_,_)=>WindowFrame.Apply(details);
+            details.ShowDialog();rows.SelectedIndex=-1;
+        };
         search.TextChanged+=(_,_)=>Filter();Filter();body.Children.Add(rows);
         dialog.Content=body; dialog.ShowDialog();
     }

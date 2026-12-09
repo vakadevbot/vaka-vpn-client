@@ -17,6 +17,13 @@ internal static class Updates
     private static string Cache => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VakaVPN", "updates");
     private static Version Installed => typeof(Updates).Assembly.GetName().Version!;
 
+    internal static bool IsNewer(string? tag, Version installed)
+    {
+        if (tag == null || !Regex.IsMatch(tag, @"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$") ||
+            !Version.TryParse(tag[1..], out var version)) return false;
+        return new Version(version.Major, version.Minor, version.Build, 0) > installed;
+    }
+
     private static RSA PublicKey()
     {
         using var stream = typeof(Updates).Assembly.GetManifestResourceStream("VakaVPN.release.cer")!;
@@ -46,8 +53,7 @@ internal static class Updates
         using var doc = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync());
         var root = doc.RootElement;
         string? tag = root.GetProperty("tag_name").GetString();
-        if (tag == null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) ||
-            new Version(version.Major,version.Minor,Math.Max(0,version.Build),0) <= Installed) return null;
+        if (!IsNewer(tag, Installed)) return null;
         var match = Regex.Match(root.GetProperty("body").GetString() ?? "", @"<!-- vakavpn-windows-v1:([a-zA-Z0-9+/=]+)\.([a-zA-Z0-9+/=]+) -->");
         if (!match.Success) throw new InvalidDataException("У релиза отсутствует подпись для Windows.");
         var proof = new UpdateProof(match.Groups[1].Value, match.Groups[2].Value);

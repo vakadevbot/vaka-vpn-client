@@ -34,6 +34,12 @@ final class Panel {
 
     static final class Pending extends IOException {}
 
+    static final class CatalogRefreshed extends IOException {
+        CatalogRefreshed() {
+            super("Маршруты обновлены. Новый профиль VPN пока недоступен.");
+        }
+    }
+
     static final class ProfileStatus extends IOException {
         ProfileStatus(String message) {
             super(message);
@@ -446,7 +452,7 @@ final class Panel {
             if (problem != null && problem.optJSONObject("catalog") != null) {
                 saveCatalog(data, nonce, problem.getJSONObject("catalog"));
                 BackendHealth.reachable(context, data.getString("origin"));
-                throw new ProfileStatus("Маршруты обновлены. Новый профиль VPN пока недоступен.");
+                throw new CatalogRefreshed();
             }
             if (problem != null
                     && "Нода подтверждает новый профиль".equals(problem.optString("detail")))

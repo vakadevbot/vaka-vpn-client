@@ -169,6 +169,15 @@ public class NetworkPolicyTest {
         };
     }
 
+    @Test
+    public void routeRefreshOnlyOffersNewerOfficialApk() {
+        assertNull(Updates.fromPanel("v" + BuildConfig.VERSION_NAME));
+        assertNull(Updates.fromPanel("v0.0.1"));
+        assertNull(Updates.fromPanel("https://example.com/client.apk"));
+        var next = Updates.fromPanel("v99.1.1");
+        assertEquals(WEB + "download/v99.1.1/vpn-panel-android.apk", next.asset().toString());
+    }
+
     private static final String WEB = "https://github.com/vakadevbot/vaka-vpn-client/releases/";
 
     @Test
