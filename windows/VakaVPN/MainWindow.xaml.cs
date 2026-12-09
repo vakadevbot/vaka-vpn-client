@@ -26,7 +26,8 @@ public partial class MainWindow : Window
     private string health = "checking";
     private DateTime nextCheck, nextChannel, nextUpdate, retryAutoInstall;
     private Release? available;
-    private bool checkingUpdate, installingUpdate;
+    private bool checkingUpdate, installingUpdate, stopping;
+    private long lastWheel;
     private const string Advice = "Если Вы не знаете новый адрес, пожалуйста, ничего не трогайте. Свяжитесь с администратором или дождитесь обновления";
 
     public MainWindow()
@@ -37,6 +38,18 @@ public partial class MainWindow : Window
             WindowActivation.Listen(this);
         };
         Orbit.Action.Click += Toggle;
+        PreviewMouseWheel += (_,e)=>{
+            if (!Pages.IsVisible || e.Delta==0 || KeyboardInput(e.OriginalSource as DependencyObject)) return;
+            // Keep nested route lists and a vertically overflowing page scrollable to their edge.
+            for(var item=e.OriginalSource as DependencyObject;item!=null;item=ParentOf(item)){
+                if(item is W.ScrollViewer scroll && scroll.ScrollableHeight>1 &&
+                  (e.Delta>0 ? scroll.VerticalOffset>1 : scroll.VerticalOffset<scroll.ScrollableHeight-1)) return;
+            }
+            e.Handled=true;
+            long now=Environment.TickCount64;
+            if(now-lastWheel>=280) OpenPage(page+Math.Sign(e.Delta));
+            lastWheel=now;
+        };
         PreviewKeyDown += (_, e) => {
             if (Pages.IsVisible && System.Windows.Input.Keyboard.FocusedElement is not (System.Windows.Controls.TextBox or System.Windows.Controls.ComboBox) &&
                 e.Key is System.Windows.Input.Key.Left or System.Windows.Input.Key.Right) {
@@ -52,7 +65,15 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
         Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
         Auto.IsChecked = state.AutoInstall;
-        Loaded += async (_, _) => { timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
+        Loaded += async (_, _) => {
+            if(state.ResumeAfterUpdate is {} old && old!=typeof(MainWindow).Assembly.GetName().Version!.ToString(3) && profile!=null){
+                try {
+                    if(!Amnezia.IsActive(Amnezia.Status()))await Task.Run(()=>Amnezia.Request("--connect",selectedEntryIndex));
+                    TunnelIntent(true);
+                    Save(state with {ResumeAfterUpdate=null});
+                } catch(Exception){Message.Text="Не удалось восстановить VPN после обновления.";}
+            }
+            timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         Activated += (_, _) => { if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
         timer.Tick += async (_, _) => {
             if (resetting) return;
@@ -63,6 +84,12 @@ public partial class MainWindow : Window
             if (DateTime.UtcNow >= nextCheck) await Refresh(); else if (!busy) Draw();
         };
         Draw();
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject item) => item is Visual ? VisualTreeHelper.GetParent(item) : LogicalTreeHelper.GetParent(item);
+    private static bool KeyboardInput(DependencyObject? item){
+        for(;item!=null;item=ParentOf(item)) if(item is W.TextBox or W.ComboBox)return true;
+        return false;
     }
 
     internal void RestoreFromTray()
@@ -270,8 +297,8 @@ public partial class MainWindow : Window
 
         bool on = status == ServiceControllerStatus.Running && tunnelVerified && !changingTunnel;
         bool transition = changingTunnel || (targetOn && !tunnelVerified) || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
-        Orbit.Update(transition || targetPreset != null, on);
-        ConnectionStatus.Text = transition ? "Подключаемся…" : on ? "Подключён" : "Отключён";
+        Orbit.Update(transition || targetPreset != null, on,stopping || status==ServiceControllerStatus.StopPending);
+        ConnectionStatus.Text = stopping || status==ServiceControllerStatus.StopPending ? "Отключаемся…" : transition ? "Подключаемся…" : on ? "Подключён" : "Отключён";
         if (!on) { sessionTime.Reset(); seconds.Stop(); }
         else if (!sessionTime.IsRunning) { sessionTime.Start(); seconds.Start(); }
         Duration.Text="";
@@ -510,6 +537,14 @@ public partial class MainWindow : Window
                 var stored=new Dictionary<string,TrafficPolicy[]>(state.LocalTemplates??new());
                 stored[binding]=items; Save(state with{LocalTemplates=stored});
             },kill);
+        var refreshRules=new W.Button{Content="↻",Style=(Style)FindResource("Quiet"),ToolTip="Обновить шаблоны"};
+        System.Windows.Automation.AutomationProperties.SetName(refreshRules,"Обновить шаблоны");
+        refreshRules.Click+=async (_,_)=>{
+            refreshRules.IsEnabled=false;
+            try{await ManualCatalog();if(profile!=null && health=="up") editor.UpdateTemplates(profile.TrafficPresets??[],profile.PersonalTemplates??[]);}
+            finally{refreshRules.IsEnabled=true;}
+        };
+        DetailAction.Children.Add(refreshRules);
         editor.Navigated+=(title,back)=>{DetailTitle.Text=title;BackDetail.Content="‹  "+back;BodyScroll.ScrollToTop();AnimatePage(1);};
         editor.Saved+=async (_,_)=>{
             editor.IsEnabled=false;
@@ -625,7 +660,7 @@ public partial class MainWindow : Window
         if (tag == null || !Updates.IsNewer(tag, typeof(MainWindow).Assembly.GetName().Version!)) return;
         bool coolingDown=hintedTag == tag && DateTime.UtcNow < hintRetry;
         hintedTag=tag;
-        InstallUpdateButton.Content="Обновить VakaVPN до "+tag;
+        if(!installingUpdate && !checkingUpdate) InstallUpdateButton.Content="Обновить VakaVPN до "+tag;
         InstallUpdateButton.Visibility=Visibility.Visible;
         if(checkingUpdate || installingUpdate || available?.Asset.Version==tag[1..] || coolingDown)return;
         hintRetry = DateTime.UtcNow.AddMinutes(2);
@@ -635,7 +670,9 @@ public partial class MainWindow : Window
     private async Task CheckUpdates(bool manual)
     {
         if (checkingUpdate || installingUpdate) return;
-        checkingUpdate = true; nextUpdate = DateTime.UtcNow.AddHours(4);
+        checkingUpdate = true;
+        if(hintedTag!=null || manual) UpdateActivity("Проверяем GitHub…");
+        nextUpdate = DateTime.UtcNow.AddHours(4);
         try {
             if (manual) UpdateNote.Text = "Проверяем GitHub…";
             VakaVPN.Updates.Cleanup();
@@ -647,7 +684,7 @@ public partial class MainWindow : Window
                 if (!manual && state.AutoInstall && !busy) await ApplyUpdate();
             }
         } catch { if (manual) UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
-        finally { checkingUpdate = false; VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
+        finally { checkingUpdate = false; if(!installingUpdate) EndUpdateActivity(); VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
     }
 
     private async void InstallUpdate(object s, RoutedEventArgs e) {
@@ -655,18 +692,31 @@ public partial class MainWindow : Window
         if(available!=null && !installingUpdate) await ApplyUpdate();
         else if(available==null) Message.Text="Не удалось получить подписанное обновление. Попробуйте ещё раз.";
     }
+    private void UpdateActivity(string caption,int? percent=null){
+        InstallUpdateButton.Content=VersionAction.Content=caption;
+        InstallUpdateButton.IsEnabled=VersionAction.IsEnabled=false;
+        UpdateProgress.Visibility=Visibility.Visible;UpdateProgress.IsIndeterminate=!percent.HasValue;
+        UpdateProgress.Value=percent??0;
+    }
+    private void EndUpdateActivity(){
+        UpdateProgress.Visibility=Visibility.Collapsed;
+        InstallUpdateButton.IsEnabled=VersionAction.IsEnabled=true;
+        if(available!=null || hintedTag!=null)InstallUpdateButton.Content="Установить VakaVPN "+(available?.Asset.Version??hintedTag);
+        VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version;
+    }
     private async Task ApplyUpdate()
     {
         if (available == null || installingUpdate || resetting) return;
-        installingUpdate = true; InstallUpdateButton.IsEnabled = false;
+        installingUpdate = true; UpdateActivity("Загрузка…");
         retryAutoInstall = DateTime.UtcNow.AddHours(4);
         try {
             Message.Text = "Скачиваем и проверяем обновление…";
-            await VakaVPN.Updates.Begin(available);
+            await VakaVPN.Updates.Begin(available,new Progress<int>(p=>{if(installingUpdate)UpdateActivity($"Загрузка · {p}%",p);}));
+            Save(state with {ResumeAfterUpdate=targetOn || Amnezia.IsActive(Amnezia.Status()) ? typeof(MainWindow).Assembly.GetName().Version!.ToString(3) : null});
             Close();
         } catch (UnauthorizedAccessException) { Message.Text = "Запустите VakaVPN без повышения прав из доступной для записи папки."; }
         catch { Message.Text = "Установка обновления не завершена. Повторите попытку."; }
-        finally { installingUpdate = false; InstallUpdateButton.IsEnabled = true; }
+        finally { installingUpdate = false; EndUpdateActivity(); }
     }
     private async void Reset(object s, RoutedEventArgs e)
     {
@@ -773,12 +823,13 @@ public partial class MainWindow : Window
         if (changingTunnel) return;
         polling?.Cancel();
         changingTunnel = true;
-        Orbit.Update(true, false);
+        bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
+        stopping=up;
+        Orbit.Update(true, false,up);
         int selectedIndex=selectedEntryIndex;
         string endpoint=profile==null?"":EntryHost(Amnezia.ForEntry(profile.Config, selectedIndex>0 && selectedIndex<=profile.Relays.Length?profile.Relays[selectedIndex-1]:null));
         ClientJournal.Record("VPN · Запрошено переключение"+(endpoint.Length>0?" · Вход "+endpoint:""));
         await Dispatcher.Yield(DispatcherPriority.Render);
-        bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
         TunnelIntent(!up);
         int index = selectedEntryIndex;
         Draw();
@@ -786,10 +837,19 @@ public partial class MainWindow : Window
             await Run(async () => {
                 if (Amnezia.IsActive(Amnezia.Status()) != up) return;
                 try { await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index)); }
-                catch { if (!up && Amnezia.PreparedEntryIndex(profile!) == null) TunnelIntent(false); throw; }
+                catch(Win32Exception ex) when(ex.NativeErrorCode==1223){TunnelIntent(up);throw;}
+                catch {
+                    if(!up && profile is {} failed && state.Device is {} d){
+                        ClientFeedback.Enqueue(d,"diagnostics",new {connection=failed.Connection,context=failed.DiagnosticContext,@event=Guid.NewGuid(),platform="windows",version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3),reason="tunnel_start",attempts=1,seconds=0,occurred=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
+                        if(Amnezia.PreparedEntryIndex(failed)==null)TunnelIntent(false);
+                    }
+                    throw;
+                }
             }, wait: true);
         }
         finally {
+            if(stopping && SystemParameters.ClientAreaAnimation)await Task.Delay(320);
+            stopping=false;
             changingTunnel = false;
             Draw();
             if (!up && Amnezia.Status() == ServiceControllerStatus.Running) {

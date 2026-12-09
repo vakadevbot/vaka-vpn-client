@@ -53,6 +53,12 @@ final class OrbitDial extends FrameLayout {
         addView(button, new LayoutParams(1, 1, Gravity.CENTER));
     }
 
+    private boolean stopping;
+
+    void stopping(boolean value) {
+        stopping = value;
+    }
+
     void state(boolean active, boolean verified) {
         if (running == active && connected == verified) return;
         if (active && (!running || connected) && !verified) started = SystemClock.uptimeMillis();
@@ -114,7 +120,15 @@ final class OrbitDial extends FrameLayout {
             paint.setStrokeWidth(2.15f);
             paint.setStrokeCap(Paint.Cap.ROUND);
             float angle = animate ? ((now - started) % 1650) * 360f / 1650f : 0;
-            canvas.drawArc(-74.5f, -74.5f, 74.5f, 74.5f, angle - 90, 57.6f, false, paint);
+            canvas.drawArc(
+                    -74.5f,
+                    -74.5f,
+                    74.5f,
+                    74.5f,
+                    (stopping ? -angle : angle) - 90,
+                    57.6f,
+                    false,
+                    paint);
         }
         mark.draw(canvas);
         canvas.restoreToCount(saved);

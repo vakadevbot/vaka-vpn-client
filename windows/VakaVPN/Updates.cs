@@ -74,7 +74,7 @@ internal static class Updates
             throw new CryptographicException("Контрольная сумма обновления не совпала.");
     }
 
-    private static async Task Download(Uri url, string path, long expected)
+    private static async Task Download(Uri url, string path, long expected,IProgress<int>? progress)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         for (int hop = 0; hop < 4; hop++) {
@@ -86,17 +86,19 @@ internal static class Updates
             if (r.Content.Headers.ContentLength is long length && length != expected) throw new InvalidDataException("Неверный размер обновления.");
             using var input = await r.Content.ReadAsStreamAsync(deadline.Token);
             using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            byte[] buf = new byte[65536]; long total = 0; int n;
+            byte[] buf = new byte[65536]; long total = 0; int n, last=-1;
             while ((n = await input.ReadAsync(buf,deadline.Token)) > 0) {
                 if ((total += n) > expected) throw new InvalidDataException("Файл обновления слишком большой.");
                 await output.WriteAsync(buf.AsMemory(0,n),deadline.Token);
+                int percent=(int)(total*100/expected);
+                if(percent!=last){last=percent;progress?.Report(percent); }
             }
             return;
         }
         throw new IOException("Не удалось скачать обновление.");
     }
 
-    internal static async Task Begin(Release release)
+    internal static async Task Begin(Release release,IProgress<int>? progress=null)
     {
         RequireStandardUser();
         string target = Environment.ProcessPath!;
@@ -109,7 +111,7 @@ internal static class Updates
         Directory.CreateDirectory(dir);
         string exe = Path.Combine(dir,AssetName);
         try {
-            await Download(release.Download,exe,release.Asset.Size);
+            await Download(release.Download,exe,release.Asset.Size,progress);
             VerifyFile(exe,release.Asset);
             await File.WriteAllBytesAsync(Path.Combine(dir,"proof.json"),JsonSerializer.SerializeToUtf8Bytes(release.Proof,Vault.Json));
             var psi = new ProcessStartInfo(exe) { UseShellExecute=false };

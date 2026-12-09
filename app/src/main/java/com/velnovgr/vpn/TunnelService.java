@@ -25,6 +25,66 @@ public final class TunnelService extends VpnService {
     static volatile boolean running;
     static volatile String activeEndpoint = "", verifiedRoute = "";
     private long nextCheck, episodeStarted;
+    static volatile String speed = "";
+    private long[] lastSample;
+    private long lastConnection, nextSample;
+    private long[] reportBase;
+
+    private void measure(long now) {
+        try {
+            if (connectedSince == 0 || verifiedConnection == 0) {
+                speed = "";
+                lastSample = reportBase = null;
+                return;
+            }
+            if (now < nextSample) return;
+            nextSample = now + 2000;
+            long[] bytes = traffic != null ? traffic.sample : engine.transferBytes();
+            if (bytes == null) return;
+            long[] current = {bytes[0], bytes[1], bytes.length == 3 ? bytes[2] : now};
+            if (lastSample != null && current[2] == lastSample[2]) return;
+            if (lastConnection != verifiedConnection
+                    || lastSample == null
+                    || current[0] < lastSample[0]
+                    || current[1] < lastSample[1]
+                    || current[2] <= lastSample[2]) {
+                speed = "";
+                lastConnection = verifiedConnection;
+                lastSample = reportBase = current;
+                return;
+            }
+            long rx = rate(current, lastSample, 0), tx = rate(current, lastSample, 1);
+            speed =
+                    String.format(
+                            java.util.Locale.getDefault(),
+                            "↓ %.2f   ↑ %.2f Мбит/с",
+                            rx / 1e6,
+                            tx / 1e6);
+            lastSample = current;
+            if (current[2] - reportBase[2] >= 60_000) {
+                JSONObject profile = panel.state().optJSONObject("profile");
+                if (profile != null && profile.optLong("connection") == verifiedConnection)
+                    ClientFeedback.enqueue(
+                            this,
+                            profile.getString("challenge"),
+                            "throughput",
+                            new JSONObject()
+                                    .put("connection", verifiedConnection)
+                                    .put("occurred", System.currentTimeMillis() / 1000)
+                                    .put("download_bps", rate(current, reportBase, 0))
+                                    .put("upload_bps", rate(current, reportBase, 1)));
+                reportBase = current;
+            }
+        } catch (Exception ignored) {
+            speed = "";
+            lastSample = reportBase = null;
+        }
+    }
+
+    private static long rate(long[] now, long[] earlier, int index) {
+        return Math.round((now[index] - earlier[index]) * 8000.0 / (now[2] - earlier[2]));
+    }
+
     private int attempts;
     private boolean reported, wasConnected;
     private String checkedRoute = "";
@@ -68,6 +128,7 @@ public final class TunnelService extends VpnService {
 
     @Override
     public void onRevoke() {
+        AppUpdate.enableVpn(this, false);
         stopTunnel();
         stopSelf();
     }
@@ -123,6 +184,7 @@ public final class TunnelService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || "stop".equals(intent.getAction())) {
+            if (intent != null) AppUpdate.enableVpn(this, false);
             stopTunnel();
             stopSelf();
             return START_NOT_STICKY;
@@ -138,6 +200,7 @@ public final class TunnelService extends VpnService {
             return START_NOT_STICKY;
         }
         if (!running) {
+            AppUpdate.enableVpn(this, true);
             running = true;
             status = "Подключаемся…";
             startForeground(1, notification(status));
@@ -173,6 +236,7 @@ public final class TunnelService extends VpnService {
         try {
             if (stopping) return;
             long tick = SystemClock.elapsedRealtime();
+            measure(tick);
             if (tick < nextCheck) return;
             nextCheck = tick + 1000;
             if (android.net.VpnService.prepare(this) != null) {
@@ -335,6 +399,7 @@ public final class TunnelService extends VpnService {
         connectedSince = 0;
         verifiedConnection = 0;
         running = false;
+        speed = "";
         status = "Отключено";
         activeEndpoint = "";
         verifiedRoute = "";

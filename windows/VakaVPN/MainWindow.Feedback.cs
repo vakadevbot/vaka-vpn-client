@@ -1,10 +1,24 @@
 using System.ServiceProcess;
+using System.Net.NetworkInformation;
 using System.Windows;
 
 namespace VakaVPN;
 
 public partial class MainWindow
 {
+    private readonly ClientThroughput meter=new();
+    private bool measuring;
+    private async Task Measure(Identity d,Profile current,int generation){
+        measuring=true;
+        try{
+            var sample=await Task.Run(()=>ClientThroughput.Read(Amnezia.TrafficActive));
+            if(generation!=intentGeneration || profile?.Connection!=current.Connection || !tunnelVerified)return;
+            if(sample==null)meter.Reset();
+            Rate.Text=sample==null?"":meter.Observe(sample,d,current.Connection);
+            Rate.Visibility=Visible(Rate.Text.Length>0);
+        }catch(NetworkInformationException){meter.Reset();Rate.Visibility=Visibility.Collapsed;}
+        finally{measuring=false;}
+    }
     private readonly Guid visit = Guid.NewGuid();
     private DateTime nextInbox, nextProbe, sinceFailure;
     private bool inboxBusy, probeBusy, targetOn, tunnelVerified, failureReported, desiredInitialized;
@@ -14,6 +28,8 @@ public partial class MainWindow
     {
         if (state.Device is not {} d || profile==null)return;
         if(!desiredInitialized){targetOn=Amnezia.IsActive(Amnezia.Status());desiredInitialized=true;}
+        if(tunnelVerified && !measuring && !changingTunnel)_=Measure(d,profile,intentGeneration);
+        if(!tunnelVerified){meter.Reset();Rate.Visibility=Visibility.Collapsed;}
         if(!inboxBusy && DateTime.UtcNow>=nextInbox && IsVisible && IsActive && OwnedWindows.Count==0)
             _=PollInbox(d);
         if(!probeBusy && targetOn && !changingTunnel && !busy && nextProbe<=DateTime.UtcNow)
@@ -54,7 +70,7 @@ public partial class MainWindow
     {
         desiredInitialized=true;targetOn=on;intentGeneration++;nextProbe=DateTime.MinValue;
         failures=0;attempts=on?1:0;sinceFailure=DateTime.UtcNow;failureReported=false;
-        pendingFailure=null;tunnelVerified=false;
+        pendingFailure=null;tunnelVerified=false;meter.Reset();Rate.Visibility=Visibility.Collapsed;
     }
 
     private async Task Probe(Identity d,Profile current,int generation)

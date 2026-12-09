@@ -73,6 +73,14 @@ public class DeviceTest {
                                         find(frontWindow(), android.widget.ListView.class, null);
                         assertNotNull(list);
                         assertTrue(list.getCount() > 0);
+                        android.graphics.Rect visible = new android.graphics.Rect();
+                        assertTrue(list.getGlobalVisibleRect(visible));
+                        int[] screen = new int[2];
+                        frontWindow().getLocationOnScreen(screen);
+                        int bottomGap = screen[1] + frontWindow().getHeight() - visible.bottom;
+                        assertTrue(
+                                "Journal should reach the bottom of the window: " + bottomGap,
+                                bottomGap < a.dp(90));
                         assertEquals(
                                 1f,
                                 ((android.widget.LinearLayout.LayoutParams) list.getLayoutParams())

@@ -19,6 +19,7 @@ import (
 	"github.com/metacubex/mihomo/component/process"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/sys/unix"
 )
 
@@ -135,6 +136,8 @@ func main() {
 	reader.Buffer(make([]byte, 4096), 512*1024)
 	for reader.Scan() {
 		if reader.Text() == "probe" {
+			up, down := statistic.DefaultManager.Total()
+			fmt.Printf("BYTES %d %d\n", down, up)
 			if probe() {
 				fmt.Println("READY")
 			} else {

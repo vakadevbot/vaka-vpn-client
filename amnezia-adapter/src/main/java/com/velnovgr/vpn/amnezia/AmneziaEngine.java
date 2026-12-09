@@ -45,6 +45,12 @@ public final class AmneziaEngine implements VpnEngine, Tunnel {
         backend.setState(this, State.DOWN, null);
     }
 
+    @Override
+    public long[] transferBytes() {
+        var stats = backend.getStatistics(this);
+        return new long[] {stats.totalRx(), stats.totalTx()};
+    }
+
     private static Config parse(String text) throws Exception {
         return Config.parse(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
     }
