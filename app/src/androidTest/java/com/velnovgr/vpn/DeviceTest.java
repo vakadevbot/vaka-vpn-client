@@ -52,6 +52,38 @@ public class DeviceTest {
     }
 
     @Test
+    public void journalRespectsSystemZoneAndUsesRemainingScreenForEvents() {
+        var zone = java.time.ZoneId.of("America/New_York");
+        var format =
+                java.time.format.DateTimeFormatter.ofPattern("HH:mm XXX", java.util.Locale.ROOT);
+        assertEquals("01:59 -05:00", ClientJournal.localTime("2026-03-08T06:59:00Z", zone, format));
+        assertEquals("03:01 -04:00", ClientJournal.localTime("2026-03-08T07:01:00Z", zone, format));
+        try (var screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(
+                    a -> {
+                        ClientJournal.add(
+                                a, "API · GET /api/portal/mobile/profile · HTTP 503 · 34 мс");
+                        item(a.getWindow().getDecorView(), "Настройки").performClick();
+                    });
+            screen.onActivity(a -> item(frontWindow(), "Журнал клиента").performClick());
+            screen.onActivity(
+                    a -> {
+                        android.widget.ListView list =
+                                (android.widget.ListView)
+                                        find(frontWindow(), android.widget.ListView.class, null);
+                        assertNotNull(list);
+                        assertTrue(list.getCount() > 0);
+                        assertEquals(
+                                1f,
+                                ((android.widget.LinearLayout.LayoutParams) list.getLayoutParams())
+                                        .weight,
+                                0f);
+                        assertNotNull(find(frontWindow(), android.widget.EditText.class, null));
+                    });
+        }
+    }
+
+    @Test
     public void activeConnectionWarningDefersHandoffUntilConfirmed() {
         var applied = new java.util.concurrent.atomic.AtomicInteger();
         try (var activity = ActivityScenario.launch(MainActivity.class)) {

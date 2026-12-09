@@ -14,6 +14,26 @@ internal static class ClientJournal
         }
     }
 
+    internal static DateTimeOffset? LocalTime(string timestamp, TimeZoneInfo zone)
+    {
+        if (!DateTimeOffset.TryParse(timestamp, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var instant)) return null;
+        return TimeZoneInfo.ConvertTime(instant, zone);
+    }
+
+    internal static string Export()
+    {
+        var result = new StringBuilder();
+        var zone = TimeZoneInfo.Local;
+        foreach (string line in Read().Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
+            int split = line.IndexOf("  ", StringComparison.Ordinal);
+            if (split > 0 && LocalTime(line[..split], zone) is {} time)
+                result.AppendLine(time.ToString("O") + line[split..]);
+            else result.AppendLine(line);
+        }
+        return result.ToString();
+    }
+
     // Only fixed event labels are accepted from call sites; no configuration or credentials.
     internal static void Record(string label)
     {
