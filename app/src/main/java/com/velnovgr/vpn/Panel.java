@@ -272,6 +272,20 @@ final class Panel {
                 700);
     }
 
+    Reply feedback(String binding, String path, JSONObject body) throws Exception {
+        JSONObject data = state();
+        String origin = vault.origin();
+        if (!binding.equals(data.optString("challenge"))
+                || !origin.equals(data.optString("origin")))
+            throw new IOException("Привязка изменилась");
+        return request(
+                origin + "/api/portal/mobile/" + path,
+                data.getString("secret"),
+                8192,
+                body.toString().getBytes(StandardCharsets.UTF_8),
+                origin);
+    }
+
     JSONObject switchPreset(String expectedChallenge, long expected, JSONObject preset)
             throws Exception {
         synchronized (profileRequests) {
@@ -283,7 +297,7 @@ final class Panel {
                     || profile == null
                     || profile.optLong("connection") != expected
                     || !profile.optBoolean("can_switch"))
-                throw new IOException("Подключение изменилось. Обновите список пресетов.");
+                throw new IOException("Подключение изменилось. Обновите список маршрутов.");
             byte[] body =
                     new JSONObject()
                             .put("connection", expected)
@@ -298,7 +312,7 @@ final class Panel {
                             body,
                             origin);
             if (reply.status() != 200) {
-                String reason = "Не удалось сменить пресет (HTTP " + reply.status() + ")";
+                String reason = "Не удалось сменить маршрут (HTTP " + reply.status() + ")";
                 if (reply.body() != null) {
                     try {
                         Object detail =
@@ -368,7 +382,7 @@ final class Panel {
             if (problem != null && problem.optJSONObject("catalog") != null) {
                 saveCatalog(data, nonce, problem.getJSONObject("catalog"));
                 BackendHealth.reachable(context, data.getString("origin"));
-                throw new ProfileStatus("Пресеты обновлены. Новый профиль VPN пока недоступен.");
+                throw new ProfileStatus("Маршруты обновлены. Новый профиль VPN пока недоступен.");
             }
             if (problem != null
                     && "Нода подтверждает новый профиль".equals(problem.optString("detail")))
@@ -479,6 +493,16 @@ final class Panel {
                                 new X509EncodedKeySpec(Base64.decode(key, Base64.DEFAULT))));
         verifier.update(payload);
         return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
+    }
+
+    static String endpoint(String config) {
+        var match =
+                java.util.regex.Pattern.compile(
+                                "(?im)^\\s*Endpoint\\s*=\\s*(\\[[^\\]]+\\]|[a-zA-Z0-9.:-]+):[0-9]+\\s*$")
+                        .matcher(config);
+        if (!match.find()) return "";
+        String host = match.group(1);
+        return host.startsWith("[") ? host.substring(1, host.length() - 1) : host;
     }
 
     static List<String> configs(JSONObject profile) throws Exception {

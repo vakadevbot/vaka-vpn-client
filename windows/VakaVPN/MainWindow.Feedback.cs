@@ -1,0 +1,108 @@
+using System.ServiceProcess;
+using System.Windows;
+
+namespace VakaVPN;
+
+public partial class MainWindow
+{
+    private readonly Guid visit = Guid.NewGuid();
+    private DateTime nextInbox, nextProbe, sinceFailure;
+    private bool inboxBusy, probeBusy, targetOn, tunnelVerified, failureReported, desiredInitialized;
+    private int failures, attempts, intentGeneration;
+    private string? pendingFailure;
+    private void FeedbackTick()
+    {
+        if (state.Device is not {} d || profile==null)return;
+        if(!desiredInitialized){targetOn=Amnezia.IsActive(Amnezia.Status());desiredInitialized=true;}
+        if(!inboxBusy && DateTime.UtcNow>=nextInbox && IsVisible && IsActive && OwnedWindows.Count==0)
+            _=PollInbox(d);
+        if(!probeBusy && targetOn && !changingTunnel && !busy && nextProbe<=DateTime.UtcNow)
+            _=Probe(d,profile,intentGeneration);
+    }
+
+    private async Task PollInbox(Identity d)
+    {
+        inboxBusy=true;nextInbox=DateTime.UtcNow.AddSeconds(60);
+        var visitBody=new {session=visit,platform="windows"};
+        try {
+            await ClientFeedback.Flush(d);
+            if(pendingFailure!=null){
+                var text=pendingFailure;pendingFailure=null;OfferRoute(text);
+                return;
+            }
+            var item=await ClientFeedback.Post(d,"notices",visitBody);
+            if(item.ValueKind!=JsonValueKind.Object || !IsVisible || !IsActive || state.Device?.Challenge!=d.Challenge)return;
+            var path="notices/"+item.GetProperty("id").GetInt32();
+            var shown=await ClientFeedback.Post(d,path+"/show",visitBody);
+            if(!shown.GetProperty("show").GetBoolean() || !IsVisible || state.Device?.Challenge!=d.Challenge)return;
+            var dialog=new NoticeDialog(this,item.GetProperty("title").GetString()!,item.GetProperty("body").GetString()!,false);
+            if(dialog.ShowDialog()==true) ClientFeedback.Enqueue(d,path+"/read",visitBody);
+            nextInbox=DateTime.UtcNow.AddSeconds(2);
+        } catch(Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or IOException) {}
+        finally{inboxBusy=false;}
+    }
+
+    private void OfferRoute(string text)
+    {
+        bool change=profile?.CanSwitch==true && profile.Presets?.Any(p=>!p.Active && Amnezia.Versions.Contains(p.Protocol))==true;
+        if(new NoticeDialog(this,"Не удалось подключиться",text,true,change).ShowDialog()==true && change){
+            CatalogBody.Visibility=Visibility.Visible; CatalogToggle.Content="Маршруты ▴"; CatalogCard.BringIntoView();
+        }
+    }
+
+    private void TunnelIntent(bool on)
+    {
+        desiredInitialized=true;targetOn=on;intentGeneration++;nextProbe=DateTime.MinValue;
+        failures=0;attempts=on?1:0;sinceFailure=DateTime.UtcNow;failureReported=false;
+        pendingFailure=null;tunnelVerified=false;
+    }
+
+    private async Task Probe(Identity d,Profile current,int generation)
+    {
+        probeBusy=true;
+        try {
+            var service=Amnezia.Status();
+            bool ok=service==ServiceControllerStatus.Running && await TunnelInternet.Available(current,CancellationToken.None);
+            if(generation!=intentGeneration || profile?.Config!=current.Config || state.Device?.Challenge!=d.Challenge || changingTunnel)return;
+            if(ok){
+                if(!tunnelVerified)ClientJournal.Record(failures>0?"Интернет через VPN восстановлен":"Интернет через VPN подтверждён");
+                failures=0;attempts=0;failureReported=false;tunnelVerified=true;pendingFailure=null;
+                sinceFailure=DateTime.MinValue;nextProbe=DateTime.UtcNow.AddSeconds(12);return;
+            }
+            if(sinceFailure==DateTime.MinValue)sinceFailure=DateTime.UtcNow;
+            failures++;
+            if(failures<2){nextProbe=DateTime.UtcNow.AddSeconds(1);return;}
+            if(failures==2){
+                ClientJournal.Record("Интернет недоступен · переподключаем VPN");
+                if(!IsVisible)tray.ShowBalloonTip(5000,"VakaVPN","Интернет недоступен · переподключаем VPN",System.Windows.Forms.ToolTipIcon.Warning);
+            }
+            tunnelVerified=false;
+            int seconds=(int)Math.Min(604800,(DateTime.UtcNow-sinceFailure).TotalSeconds);
+            if(!failureReported && (attempts>=3 || seconds>=45)){
+                failureReported=true;
+                var text=$"Извините, не удалось подключиться. Попыток: {Math.Max(attempts,1)}. Ожидание: {seconds} с.";
+                ClientFeedback.Enqueue(d,"diagnostics",new {connection=current.Connection,context=current.DiagnosticContext,@event=Guid.NewGuid(),platform="windows",
+                    version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3),reason="no_internet",attempts=Math.Clamp(attempts,1,10000),seconds,
+                    occurred=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
+                if(IsVisible && IsActive)OfferRoute(text);
+                else {pendingFailure=text;nextInbox=DateTime.MinValue;tray.ShowBalloonTip(6000,"VakaVPN",text,System.Windows.Forms.ToolTipIcon.Warning);}
+            }
+            // Only reuse a prepared service. An automatic retry must never start a UAC prompt.
+            if(Amnezia.PreparedEntryIndex(current)!=null && operation.Wait(0)){
+                try {
+                    if(targetOn && generation==intentGeneration){
+                        attempts++;
+                        await Task.Run(()=>Amnezia.SwitchPrepared(false));
+                        if(targetOn && generation==intentGeneration)await Task.Run(()=>Amnezia.SwitchPrepared(true));
+                        ClientJournal.Record("Повторная попытка подключения VPN");
+                    }
+                }finally{operation.Release();}
+            }
+        }catch(Exception ex) when(ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or System.Net.NetworkInformation.NetworkInformationException or System.Net.Sockets.SocketException or TaskCanceledException){
+            ClientJournal.Record("Проверка соединения не завершена");
+        }finally{
+            if(failures>=2)nextProbe=DateTime.UtcNow.AddSeconds(Math.Min(30,Math.Max(2,attempts)*2));
+            probeBusy=false;
+        }
+    }
+}

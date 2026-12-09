@@ -42,7 +42,8 @@ public final class MainActivity extends Activity {
     private OrbitDial orbit;
     private TextView tunnelTitle;
     private EditText name;
-    private boolean resumed, checking, checkingHealth;
+    private volatile boolean resumed;
+    private boolean checking, checkingHealth;
     private String displayedHealth = "";
     private long nextHealth;
     private Button retryConnection;
@@ -66,13 +67,14 @@ public final class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (saved != null) visitId = saved.getString("noticeVisit", visitId);
         if (saved != null) draftName = saved.getString("draftName", "");
         panel = Panel.get(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         BackendHealth.schedule(this);
         draw();
-        checkUpdates();
+        checkUpdates(false);
         if (Build.VERSION.SDK_INT >= 33
                 && !getPreferences(MODE_PRIVATE).getBoolean("askedAlerts", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("askedAlerts", true).apply();
@@ -389,10 +391,27 @@ public final class MainActivity extends Activity {
         routeLabel = label(details, "Текущий маршрут", 12, MUTED, false);
         routeValue = label(details, routeText(profile), 19, Color.WHITE, true);
         routeCaption = label(details, presetCaption(profile), 14, MUTED, false);
+        TextView entryAddress = label(details, "", 15, ACCENT, false);
+        entryAddress.setVisibility(View.GONE);
+        details.setFocusable(true);
+        details.setOnClickListener(
+                v -> {
+                    String address = TunnelService.activeEndpoint;
+                    if (address.isEmpty()) address = Panel.endpoint(profile.optString("config"));
+                    entryAddress.setText(
+                            address.isEmpty()
+                                    ? "Адрес входа неизвестен"
+                                    : "Адрес входа · " + address);
+                    entryAddress.setVisibility(
+                            entryAddress.getVisibility() == View.VISIBLE
+                                    ? View.GONE
+                                    : View.VISIBLE);
+                });
         if (profile.has("presets")) {
-            presetButton = button(details, "Сменить пресет", false, () -> openPresets());
+            presetButton = button(details, "Сменить маршрут", false, () -> openPresets());
             presetButton.setEnabled(!switching);
         }
+        button(card, "Журнал клиента", false, this::journal);
         showStatus();
     }
 
@@ -457,7 +476,7 @@ public final class MainActivity extends Activity {
                                                 && e.getMessage() != null
                                                 && e.getMessage().matches("(?s).*[А-Яа-яЁё].*")
                                         ? e.getMessage()
-                                        : "Не удалось подтвердить смену пресета. Проверьте связь и"
+                                        : "Не удалось подтвердить смену маршрута. Проверьте связь и"
                                                 + " обновите экран.";
                     }
                     JSONObject next = result;
@@ -479,7 +498,7 @@ public final class MainActivity extends Activity {
                                                     .setAction("reload"));
                                 }
                                 draw();
-                                if (!TunnelService.running) refreshNotice("Пресет изменён", false);
+                                if (!TunnelService.running) refreshNotice("Маршрут изменён", false);
                             });
                 });
     }
@@ -499,11 +518,14 @@ public final class MainActivity extends Activity {
         worker.execute(
                 () -> {
                     String result;
+                    boolean failed = false;
                     try {
                         if (bound) {
                             JSONObject fresh = panel.refresh();
                             result =
-                                    fresh.has("presets") ? "Пресеты обновлены" : "Профиль обновлён";
+                                    fresh.has("presets")
+                                            ? "Маршруты обновлены"
+                                            : "Профиль обновлён";
                         } else {
                             BackendHealth.check(this, true);
                             result =
@@ -516,21 +538,28 @@ public final class MainActivity extends Activity {
                     } catch (Panel.Pending e) {
                         result = "Ожидаем подтверждения привязки";
                     } catch (Panel.Denied e) {
+                        failed = true;
                         result = "Доступ отозван";
                     } catch (Panel.ProfileStatus e) {
+                        failed = true;
                         result = e.getMessage();
                     } catch (java.net.SocketTimeoutException e) {
+                        failed = true;
                         result = "Панель не успела ответить. Повторите обновление.";
                     } catch (java.security.GeneralSecurityException
                             | SecurityException
                             | javax.net.ssl.SSLException e) {
+                        failed = true;
                         result = "Не удалось подтвердить подлинность ответа панели";
                     } catch (java.io.IOException e) {
+                        failed = true;
                         result = "Не удалось получить профиль VPN. Проверьте связь с панелью.";
                     } catch (Exception e) {
+                        failed = true;
                         result = "Не удалось прочитать профиль VPN";
                     }
                     String outcome = result;
+                    boolean error = failed;
                     runOnUiThread(
                             () -> {
                                 checking = false;
@@ -547,7 +576,8 @@ public final class MainActivity extends Activity {
                                         || !displayedHealth.equals(BackendHealth.status(this)))
                                     draw();
                                 swipe.setRefreshing(false);
-                                if (show) refreshNotice(outcome, false);
+                                if (show && error) message(outcome);
+                                else if (show) refreshNotice(outcome, false);
                             });
                 });
     }
@@ -644,35 +674,248 @@ public final class MainActivity extends Activity {
     }
 
     private void message(String text) {
-        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        ClientErrors.report(this, text);
+    }
+
+    private String visitId = java.util.UUID.randomUUID().toString();
+    private long nextInbox;
+    private boolean pollingInbox;
+    private Dialog announcement;
+
+    private void inbox() {
+        if (pollingInbox
+                || displayedProfile == null
+                || announcement != null
+                || errorDialog != null
+                || SystemClock.elapsedRealtime() < nextInbox) return;
+        String binding = displayedProfile.optString("challenge");
+        if (binding.isEmpty()) return;
+        pollingInbox = true;
+        nextInbox = SystemClock.elapsedRealtime() + 60_000;
+        updateWorker.execute(
+                () -> {
+                    try {
+                        JSONObject visit =
+                                new JSONObject().put("session", visitId).put("platform", "android");
+                        Panel.Reply reply = panel.feedback(binding, "notices", visit);
+                        if (reply.status() != 200) return;
+                        String json =
+                                new String(reply.body(), java.nio.charset.StandardCharsets.UTF_8);
+                        if (json.equals("null")) return;
+                        JSONObject n = new JSONObject(json);
+                        if (!resumed || isDestroyed()) return;
+                        String path = "notices/" + n.getInt("id");
+                        Panel.Reply show = panel.feedback(binding, path + "/show", visit);
+                        if (show.status() != 200
+                                || !new JSONObject(
+                                                new String(
+                                                        show.body(),
+                                                        java.nio.charset.StandardCharsets.UTF_8))
+                                        .optBoolean("show")) return;
+                        runOnUiThread(
+                                () -> {
+                                    if (!resumed
+                                            || isDestroyed()
+                                            || displayedProfile == null
+                                            || !binding.equals(
+                                                    displayedProfile.optString("challenge")))
+                                        return;
+                                    Dialog dialog = new Dialog(this);
+                                    announcement = dialog;
+                                    LinearLayout body = column(22);
+                                    body.setBackground(shape(CARD, 20));
+                                    noticeArt(body, false);
+                                    label(body, "Сообщение администратора", 13, ACCENT, true);
+                                    label(body, n.optString("title"), 24, Color.WHITE, true);
+                                    label(body, n.optString("body"), 16, MUTED, false);
+                                    button(
+                                            body,
+                                            "Прочитано",
+                                            true,
+                                            () -> {
+                                                ClientFeedback.enqueue(
+                                                        this, binding, path + "/read", visit);
+                                                dialog.dismiss();
+                                            });
+                                    dialog.setOnDismissListener(
+                                            ignored -> {
+                                                announcement = null;
+                                                nextInbox = 0;
+                                            });
+                                    showDialog(dialog, body);
+                                    var win = dialog.getWindow();
+                                    if (win != null) {
+                                        win.setGravity(Gravity.BOTTOM);
+                                        win.setLayout(-1, -2);
+                                    }
+                                });
+                    } catch (Exception ignored) {
+                    } finally {
+                        runOnUiThread(() -> pollingInbox = false);
+                    }
+                });
+    }
+
+    private void noticeArt(LinearLayout body, boolean failure) {
+        ImageView art = new ImageView(this);
+        art.setImageResource(failure ? R.drawable.notice_failure : R.drawable.notice_bell);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        body.addView(art, new LinearLayout.LayoutParams(-1, dp(100)));
+    }
+
+    private boolean hasAlternativeRoute() {
+        if (displayedProfile == null || !displayedProfile.optBoolean("can_switch")) return false;
+        var choices = displayedProfile.optJSONArray("presets");
+        if (choices != null)
+            for (int i = 0; i < choices.length(); i++) {
+                var p = choices.optJSONObject(i);
+                if (p != null
+                        && !p.optBoolean("active")
+                        && Engines.vpn.versions().contains(p.optString("protocol"))) return true;
+            }
+        return false;
+    }
+
+    private Dialog errorDialog;
+    private TextView errorText;
+    private boolean errorIsTunnelFailure;
+
+    void showClientError(String text) {
+        boolean tunnelFailure = text.startsWith("Извините, не удалось подключиться");
+        if (errorDialog != null && errorDialog.isShowing()) {
+            if (tunnelFailure == errorIsTunnelFailure) {
+                errorText.setText(text);
+                return;
+            }
+            errorDialog.setOnDismissListener(null);
+            errorDialog.dismiss();
+        }
+        errorIsTunnelFailure = tunnelFailure;
+        Dialog dialog = new Dialog(this);
+        errorDialog = dialog;
+        LinearLayout body = column(22);
+        body.setBackground(shape(CARD, 20));
+        noticeArt(body, true);
+        label(body, "VakaVPN", 13, ACCENT, true);
+        label(
+                body,
+                tunnelFailure ? "Не удалось подключиться" : "Не удалось выполнить действие",
+                23,
+                Color.WHITE,
+                true);
+        errorText = label(body, text, 16, MUTED, false);
+        if (tunnelFailure && hasAlternativeRoute()) {
+            button(
+                    body,
+                    "Выбрать маршрут",
+                    true,
+                    () -> {
+                        dialog.dismiss();
+                        openPresets();
+                    });
+            button(body, "Закрыть", false, dialog::dismiss);
+        } else button(body, "Понятно", true, dialog::dismiss);
+        dialog.setOnDismissListener(
+                ignored -> {
+                    if (errorDialog == dialog) {
+                        if (resumed) ClientErrors.dismiss(this);
+                        errorDialog = null;
+                        errorText = null;
+                    }
+                });
+        showDialog(dialog, body);
+    }
+
+    private boolean awaitingConsent;
+    private long startRequestedUntil;
+
+    private void startTunnel() {
+        startRequestedUntil = android.os.SystemClock.elapsedRealtime() + 10_000;
+        try {
+            startForegroundService(new Intent(this, TunnelService.class));
+        } catch (RuntimeException failure) {
+            startRequestedUntil = 0;
+            showStatus();
+            message("Не удалось запустить VPN");
+        }
+    }
+
+    private void journal() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(20);
+        body.setBackground(shape(CARD, 20));
+        label(body, "Журнал клиента", 23, Color.WHITE, true);
+        button(
+                body,
+                "Экспортировать журнал",
+                true,
+                () -> {
+                    Intent save =
+                            new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                    .addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TITLE, "VakaVPN-log.txt");
+                    startActivityForResult(save, 14);
+                });
+        String events = ClientJournal.text(this);
+        label(body, events.isEmpty() ? "Пока нет событий" : events, 14, MUTED, false);
+        button(body, "Закрыть", false, dialog::dismiss);
+        showDialog(dialog, body);
     }
 
     private void toggle() {
+        if (awaitingConsent
+                || (!TunnelService.running
+                        && startRequestedUntil > android.os.SystemClock.elapsedRealtime())) return;
         if (TunnelService.running) {
             stopService(new Intent(this, TunnelService.class));
             return;
         }
+        ClientJournal.add(this, "Запрошено подключение VPN");
         Intent request = VpnService.prepare(this);
-        if (request != null) startActivityForResult(request, 10);
-        else startForegroundService(new Intent(this, TunnelService.class));
+        if (orbit != null) orbit.state(true, false);
+        if (request != null) {
+            awaitingConsent = true;
+            startActivityForResult(request, 10);
+        } else startTunnel();
+        showStatus();
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == 10 && result == RESULT_OK)
-            startForegroundService(new Intent(this, TunnelService.class));
+        if (request == 14 && result == RESULT_OK && data != null && data.getData() != null) {
+            try (var stream = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                if (stream == null) throw new java.io.IOException();
+                stream.write(
+                        ClientJournal.text(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception failure) {
+                message("Не удалось сохранить журнал");
+            }
+        }
+        if (request == 10) {
+            awaitingConsent = false;
+            if (result == RESULT_OK) startTunnel();
+            showStatus();
+        }
         if (request == 11 && getPackageManager().canRequestPackageInstalls()) installUpdate();
     }
 
     private void showStatus() {
         if (connect != null) {
-            boolean active = TunnelService.running;
+            if (TunnelService.running) startRequestedUntil = 0;
+            boolean requested =
+                    awaitingConsent
+                            || startRequestedUntil > android.os.SystemClock.elapsedRealtime();
+            boolean active = TunnelService.running || requested;
             long since = TunnelService.connectedSince;
             boolean waiting =
                     awaitingConnection != 0
                             && active
                             && (TunnelService.verifiedConnection != awaitingConnection
+                                    || (displayedProfile != null
+                                            && !TunnelService.routeKey(displayedProfile)
+                                                    .equals(TunnelService.verifiedRoute))
                                     || since == 0);
             if (awaitingConnection != 0 && !waiting) {
                 awaitingConnection = 0;
@@ -680,7 +923,7 @@ public final class MainActivity extends Activity {
                     routeValue.setText(routeText(displayedProfile));
                     routeCaption.setText(presetCaption(displayedProfile));
                 }
-                refreshNotice(active ? "Маршрут изменён" : "Пресет изменён", false);
+                refreshNotice("Маршрут изменён", false);
             }
             if ((switching || waiting) && routeValue != null && targetName != null) {
                 routeValue.setText(
@@ -725,8 +968,11 @@ public final class MainActivity extends Activity {
                                         : "Устанавливаем соединение…")
                                 : !active && orbit != null
                                         ? "Готов к подключению"
-                                        : TunnelService.status);
-            connect.setText(TunnelService.running ? "Отключить VPN" : "Подключить VPN");
+                                        : requested ? "Запускаем VPN…" : TunnelService.status);
+            connect.setText(
+                    TunnelService.running
+                            ? "Отключить VPN"
+                            : requested ? "Подключаем…" : "Подключить VPN");
         }
     }
 
@@ -809,7 +1055,7 @@ public final class MainActivity extends Activity {
                             false,
                             () -> {
                                 if (update != null) installUpdate();
-                                else checkUpdates();
+                                else checkUpdates(true);
                             });
             updateStatus = label(box, "", 14, MUTED, false);
             updateStatus.setAccessibilityLiveRegion(
@@ -890,7 +1136,7 @@ public final class MainActivity extends Activity {
                 updateMessage.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
     }
 
-    private void checkUpdates() {
+    private void checkUpdates(boolean manual) {
         if (checkingUpdate) return;
         checkingUpdate = true;
         updateMessage = "";
@@ -918,6 +1164,7 @@ public final class MainActivity extends Activity {
                                     if (isDestroyed()) return;
                                     checkingUpdate = false;
                                     updateMessage = Updates.error(e);
+                                    if (manual) message(updateMessage);
                                     updateControls();
                                 });
                     }
@@ -935,7 +1182,8 @@ public final class MainActivity extends Activity {
             return;
         }
         Updates.Release release = update;
-        message("Загружаем обновление…");
+        updateMessage = "Загружаем обновление…";
+        updateControls();
         updateWorker.execute(
                 () -> {
                     try {
@@ -964,6 +1212,7 @@ public final class MainActivity extends Activity {
                 public void run() {
                     if (!resumed) return;
                     showStatus();
+                    inbox();
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (now >= nextHealth) {
                         nextHealth = now + 60_000;
@@ -984,6 +1233,8 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        ClientErrors.resume(this);
+        ClientFeedback.flush(this);
         TunnelService.foregroundPolling = true;
         nextPoll = 0;
         nextHealth = android.os.SystemClock.elapsedRealtime() + 60_000;
@@ -994,12 +1245,19 @@ public final class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putString("noticeVisit", visitId);
         out.putString("draftName", name == null ? draftName : name.getText().toString());
     }
 
     @Override
     protected void onPause() {
         resumed = false;
+        ClientErrors.pause(this);
+        if (errorDialog != null && errorDialog.isShowing()) {
+            String pending = errorText.getText().toString();
+            errorDialog.dismiss();
+            ClientErrors.report(this, pending);
+        }
         TunnelService.foregroundPolling = false;
         ui.removeCallbacks(tick);
         super.onPause();

@@ -66,6 +66,48 @@ public class DeviceTest {
     }
 
     @Test
+    public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var context = instrumentation.getTargetContext();
+        var manager = context.getSystemService(android.app.NotificationManager.class);
+        ClientErrors.dismiss(context);
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(a -> ClientErrors.report(a, "Проверка сообщения"));
+            instrumentation.waitForIdleSync();
+            screen.onActivity(
+                    a -> {
+                        for (View root :
+                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                            Button close = (Button) find(root, Button.class, "Понятно");
+                            if (root != a.getWindow().getDecorView() && close != null) {
+                                close.performClick();
+                                return;
+                            }
+                        }
+                        fail("Foreground error dialog not displayed");
+                    });
+            screen.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+            ClientErrors.report(context, "Ошибка в фоне");
+            instrumentation.waitForIdleSync();
+            assertTrue(
+                    java.util.Arrays.stream(manager.getActiveNotifications())
+                            .anyMatch(
+                                    n ->
+                                            "Ошибка в фоне"
+                                                    .contentEquals(
+                                                            n.getNotification()
+                                                                    .extras
+                                                                    .getCharSequence(
+                                                                            android.app.Notification
+                                                                                    .EXTRA_TEXT,
+                                                                            ""))));
+        } finally {
+            manager.cancel(37);
+            ClientErrors.dismiss(context);
+        }
+    }
+
+    @Test
     public void showsSystemNameBeforeSharing() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);
@@ -279,7 +321,7 @@ public class DeviceTest {
                                     "name",
                                     i == 0
                                             ? "Через Германию"
-                                            : i == 1 ? "Через Нидерланды" : "Пресет " + i)
+                                            : i == 1 ? "Через Нидерланды" : "Маршрут " + i)
                             .put("protocol", "1")
                             .put("active", i == 0)
                             .put(
@@ -309,7 +351,7 @@ public class DeviceTest {
                                         main,
                                         androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class,
                                         null));
-                        ((Button) find(main, Button.class, "Сменить пресет")).performClick();
+                        ((Button) find(main, Button.class, "Сменить маршрут")).performClick();
                     });
             screen.onActivity(
                     a -> {

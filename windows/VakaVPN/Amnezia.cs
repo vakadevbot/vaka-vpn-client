@@ -138,6 +138,16 @@ internal static class Amnezia
     private static string? PreparedProfile => Microsoft.Win32.Registry.GetValue(
         @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + ServiceName, "Description", null) as string;
 
+    internal static int? PreparedEntryIndex(Profile profile)
+    {
+        var prepared=PreparedProfile;
+        for (int i=0;i<=profile.Relays.Length;i++) {
+            var conf=ForEntry(profile.Config,i==0?null:profile.Relays[i-1]);
+            if (Fingerprint(conf)==prepared) return i;
+        }
+        return null;
+    }
+
     private static string SignedConfiguration(int index)
     {
         var device = Vault.Read().Device ?? throw new InvalidDataException("Устройство не привязано.");

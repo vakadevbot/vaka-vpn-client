@@ -37,7 +37,7 @@ final class PresetPicker extends Dialog {
         this.connection = profile.optLong("connection");
         this.challenge = profile.optString("challenge");
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        setTitle("Выберите пресет");
+        setTitle("Выберите маршрут");
         LinearLayout box = host.column(16);
         box.setFocusableInTouchMode(true);
         box.setBackground(host.shape(MainActivity.CARD, 22));
@@ -49,7 +49,7 @@ final class PresetPicker extends Dialog {
         LinearLayout header = new LinearLayout(host);
         header.setGravity(Gravity.CENTER_VERTICAL);
         box.addView(header);
-        host.label(header, "Выберите пресет", 23, Color.WHITE, true);
+        host.label(header, "Выберите маршрут", 23, Color.WHITE, true);
         count = host.label(header, "", 13, MainActivity.MUTED, false);
         count.setPadding(host.dp(9), 0, 0, 0);
         header.addView(new View(host), new LinearLayout.LayoutParams(0, 1, 1));
@@ -65,9 +65,9 @@ final class PresetPicker extends Dialog {
         search = host.field(box, "Поиск по названию или маршруту", "");
         ListView list = new ListView(host);
         list.setDivider(null);
-        list.setContentDescription("Пресеты кабинета");
+        list.setContentDescription("Маршруты кабинета");
         box.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        empty = host.label(box, "Пресеты не найдены", 15, MainActivity.MUTED, false);
+        empty = host.label(box, "Маршруты не найдены", 15, MainActivity.MUTED, false);
         list.setEmptyView(empty);
         note = host.label(box, "", 13, MainActivity.MUTED, false);
         apply = host.button(box, "Переключиться", true, this::confirm);
@@ -174,7 +174,7 @@ final class PresetPicker extends Dialog {
                     visible.add(p);
             }
         count.setText(String.valueOf(total));
-        empty.setText(total == 0 ? "Пока нет пресетов для этого приложения" : "Пресеты не найдены");
+        empty.setText(total == 0 ? "Пока нет маршрутов для этого приложения" : "Маршруты не найдены");
         adapter.notifyDataSetChanged();
         updateControls();
     }
@@ -192,7 +192,7 @@ final class PresetPicker extends Dialog {
         apply.setAlpha(enable ? 1 : .45f);
         note.setText(
                 !permitted
-                        ? "Смену пресета разрешает администратор."
+                        ? "Смену маршрута разрешает администратор."
                         : TunnelService.running
                                 ? "VPN ненадолго переподключится. Смена учитывается в лимите"
                                       + " выдачи."

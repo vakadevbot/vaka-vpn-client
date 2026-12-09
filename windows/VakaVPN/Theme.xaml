@@ -2,12 +2,10 @@
   <DrawingImage x:Key="BrandMark">
     <DrawingImage.Drawing>
       <DrawingGroup>
-        <GeometryDrawing Brush="#542D99" Geometry="M24,5 H84 Q103,5 103,24 V84 Q103,103 84,103 H24 Q5,103 5,84 V24 Q5,5 24,5 Z"/>
-        <GeometryDrawing Geometry="M23,69 C12,57 48,28 76,30 C100,32 72,66 41,74 C33,76 26,75 23,69 Z">
-          <GeometryDrawing.Pen><Pen Brush="#AE89F4" Thickness="2.3"/></GeometryDrawing.Pen>
-        </GeometryDrawing>
-        <GeometryDrawing Brush="#F9F4FF" Geometry="M31,36 H42 L54,61 L66,36 H77 L59,73 H49 Z"/>
-        <GeometryDrawing Brush="#D9C2FF" Geometry="M76,24 L78,29 L83,31 L78,33 L76,38 L74,33 L69,31 L74,29 Z"/>
+        <GeometryDrawing Brush="#290A39" Geometry="M24,4 H84 Q104,4 104,24 V84 Q104,104 84,104 H24 Q4,104 4,84 V24 Q4,4 24,4 Z"/>
+        <GeometryDrawing Brush="#9B31F3" Geometry="M12,26 H37 L68,88 H43 Z"/>
+        <GeometryDrawing Brush="#D8AAFF" Geometry="M71,26 H96 L65,88 H40 Z"/>
+        <GeometryDrawing Brush="#B061F0" Geometry="M40,88 L53,62 L66,88 Z"/>
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>
