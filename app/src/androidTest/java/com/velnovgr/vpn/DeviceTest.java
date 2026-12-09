@@ -195,6 +195,27 @@ public class DeviceTest {
                                                                     .put("status", "Active")));
                             draw.invoke(a);
                             assertNotNull(find(root, Button.class, "Офис"));
+                            view.put("can_create_connection", true)
+                                    .put(
+                                            "routes",
+                                            new JSONArray()
+                                                    .put(
+                                                            new JSONObject()
+                                                                    .put("name", "По умолчанию")
+                                                                    .put("id", JSONObject.NULL)));
+                            draw.invoke(a);
+                            assertTrue(
+                                    find(root, Button.class, "Создать подключение").performClick());
+                            var pickerField = MainActivity.class.getDeclaredField("picker");
+                            pickerField.setAccessible(true);
+                            PresetPicker sheet = (PresetPicker) pickerField.get(a);
+                            assertTrue(sheet.creating() && sheet.isShowing());
+                            View dialog = sheet.getWindow().getDecorView();
+                            assertTrue(
+                                    find(dialog, Button.class, "Создать подключение").isEnabled());
+                            sheet.dismiss();
+                            assertTrue(find(root, Button.class, "Создать подключение").isShown());
+
                         } catch (Exception ex) {
                             throw new AssertionError(ex);
                         }

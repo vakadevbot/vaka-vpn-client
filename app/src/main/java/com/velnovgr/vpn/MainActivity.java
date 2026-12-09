@@ -229,7 +229,8 @@ public final class MainActivity extends Activity {
             if (workspace != null
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
-            if (picker != null && picker.isShowing()) picker.update(profile);
+            if (picker != null && picker.isShowing())
+                picker.update(picker.creating() ? workspace : profile);
             boolean unavailable =
                     displayedHealth.equals("down")
                             || displayedHealth.equals("offline")
@@ -372,14 +373,11 @@ public final class MainActivity extends Activity {
                                 "Создать подключение",
                                 true,
                                 () -> {
-                                    String[] names = new String[routes.length()];
-                                    for (int i = 0; i < names.length; i++)
-                                        names[i] = routes.optJSONObject(i).optString("name");
-                                    new android.app.AlertDialog.Builder(this)
-                                            .setTitle("Выберите маршрут")
-                                            .setItems(
-                                                    names,
-                                                    (dialog, index) -> {
+                                    picker =
+                                            new PresetPicker(
+                                                    this,
+                                                    view,
+                                                    route -> {
                                                         try {
                                                             JSONObject args =
                                                                     new JSONObject()
@@ -391,17 +389,16 @@ public final class MainActivity extends Activity {
                                                                                             .toString())
                                                                             .put(
                                                                                     "preset",
-                                                                                    routes.getJSONObject(
-                                                                                                    index)
-                                                                                            .get(
-                                                                                                    "id"));
+                                                                                    route.get(
+                                                                                            "id"));
                                                             applyWorkspace(
                                                                     view, "connections", args);
-                                                        } catch (Exception e) {
+                                                        } catch (org.json.JSONException invalid) {
                                                             message("Маршрут недоступен");
                                                         }
-                                                    })
-                                            .show();
+                                                    });
+                                    picker.setOnDismissListener(d -> picker = null);
+                                    picker.open();
                                 })
                         .setEnabled(!workspaceBusy);
         }
