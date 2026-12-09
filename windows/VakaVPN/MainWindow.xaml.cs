@@ -251,7 +251,8 @@ public partial class MainWindow : Window
         bool settingsOpen=Settings.Visibility==Visibility.Visible;
         if(settingsOpen) {Setup.Visibility=Pending.Visibility=WorkspaceCard.Visibility=Visibility.Collapsed;}
         Pages.Visibility=SideNav.Visibility=Visible(profile!=null && !settingsOpen);
-        Gear.Content=settingsOpen?"×":"⚙";
+        string gear=settingsOpen?"close":"gear";
+        if (!Equals(Gear.Tag,gear)) { Gear.Tag=gear; Gear.Content=Icon(gear,19); }
         Gear.ToolTip=settingsOpen?"Закрыть":"Настройки";
         System.Windows.Automation.AutomationProperties.SetName(Gear,(string)Gear.ToolTip);
         Body.VerticalAlignment=!settingsOpen && page==0 && profile!=null?VerticalAlignment.Center:VerticalAlignment.Top;
@@ -422,14 +423,14 @@ public partial class MainWindow : Window
         if (workspaceVersion == snapshot) return;
         workspaceVersion = snapshot;
         WorkspaceTitle.Text = view.Device == null ? "Мои устройства" : "Подключения";
-        WorkspaceContext.Text=view.Name;
+        WorkspaceContext.Content=view.Name+"  ⌄";WorkspaceContext.Visibility=Visible(view.Device!=null);
         WorkspaceOptions.Children.Clear();
         foreach (var device in view.Devices ?? [])
-            Row(WorkspaceOptions,device.Name,"","▣","›",()=>_ = ChangeWorkspace("device",new {device=device.Id}));
+            Row(WorkspaceOptions,device.Name,"","desktop","›",()=>_ = ChangeWorkspace("device",new {device=device.Id}));
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
             var row=Row(WorkspaceOptions,c.Name,c.Route is {Length:>0}?string.Join(" → ",c.Route):"AmneziaWG "+c.Protocol,
-                "↗",selected?"✓":"○",()=>{if(!selected)_=ChangeWorkspace("connection",new {connection=c.Id});},selected);
+                "link",selected?"✓":"○",()=>{if(!selected)_=ChangeWorkspace("connection",new {connection=c.Id});},selected);
             row.IsEnabled=c.Status=="Active" && Amnezia.Versions.Contains(c.Protocol);
         }
         if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
@@ -457,13 +458,18 @@ public partial class MainWindow : Window
     }
     private async void AddDevice(object sender, RoutedEventArgs args) => await ChangeWorkspace("device", new { });
     private Panel.RouteItem? newRoute;
+    private void DeviceContext(object sender,RoutedEventArgs args){
+        if(workspace?.Device==null)return;
+        ShowDetail("devices","Мои устройства");Row(DetailContent,workspace.Name??"Устройство","Выбрано","desktop","✓",()=>OpenPage(1),true);
+        var change=new W.Button{Content="Сменить устройство"};change.Click+=Reset;DetailContent.Children.Add(change);
+    }
     private void NewConnection(object sender,RoutedEventArgs args){
         if(workspace is not { CanCreateConnection:true, Routes:{Length:>0} options })return;
         ShowDetail("new","Новое подключение"); NewProfileName.Clear();
         newRoute=options[0];
         void Render(){
             AvailableRouteRows.Children.Clear();
-            foreach(var r in options)Row(AvailableRouteRows,r.Name,"","↗",newRoute.Id==r.Id?"✓":"○",()=>{newRoute=r;Render();},newRoute.Id==r.Id);
+            foreach(var r in options)Row(AvailableRouteRows,r.Name,"","routes",newRoute.Id==r.Id?"✓":"○",()=>{newRoute=r;Render();},newRoute.Id==r.Id);
         }
         Render();
     }
@@ -489,6 +495,7 @@ public partial class MainWindow : Window
                 var stored=new Dictionary<string,TrafficPolicy[]>(state.LocalTemplates??new());
                 stored[binding]=items; Save(state with{LocalTemplates=stored});
             },kill);
+        editor.Navigated+=(title,back)=>{DetailTitle.Text=title;BackDetail.Content="‹  "+back;BodyScroll.ScrollToTop();AnimatePage(1);};
         editor.Saved+=async (_,_)=>{
             await Run(async()=>{
                 int index=profile==null?0:Amnezia.PreparedEntryIndex(profile)??0;
@@ -511,6 +518,9 @@ public partial class MainWindow : Window
         translate.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(20*direction,0,duration){EasingFunction=ease});
         Body.BeginAnimation(OpacityProperty,new DoubleAnimation(.45,1,duration){EasingFunction=ease});
     }
+    private W.Image Icon(string key,int size) => new(){
+        Source=(ImageSource)FindResource("Icon"+key),Width=size,Height=size,IsHitTestVisible=false
+    };
     private W.Button Row(W.Panel panel,string title,string sub,string icon,string end,Action action,bool selected=false){
         var b=new W.Button{HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0),Background=Brushes.Transparent,Margin=new Thickness(0,3,0,3)};
         var fill=new SolidColorBrush(selected?Color.FromRgb(52,40,63):Color.FromRgb(27,25,34));
@@ -518,7 +528,7 @@ public partial class MainWindow : Window
         var border=new W.Border{Background=fill,BorderBrush=stroke,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(10)};
         var dock=new W.DockPanel{MinHeight=32};border.Child=dock;b.Content=border;
         var lead=new W.Border{Width=32,Height=32,CornerRadius=new CornerRadius(9),Background=new SolidColorBrush(Color.FromRgb(42,37,48)),
-            Child=new W.TextBlock{Text=icon,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
+            Child=Icon(icon,17)};
         W.DockPanel.SetDock(lead,W.Dock.Left);dock.Children.Add(lead);
         var trail=new W.TextBlock{Text=end,VerticalAlignment=VerticalAlignment.Center};W.DockPanel.SetDock(trail,W.Dock.Right);dock.Children.Add(trail);
         var copy=new W.StackPanel{Margin=new Thickness(10,0,8,0),VerticalAlignment=VerticalAlignment.Center};dock.Children.Add(copy);
@@ -529,7 +539,7 @@ public partial class MainWindow : Window
     }
     private void ShowDetail(string key,string title){
         detail=key;Settings.Visibility=Visibility.Visible;DetailTitle.Text=title;DetailContent.Children.Clear();
-        BackDetail.Content=key=="route"?"‹  VPN":key=="new"?"‹  Подключения":key=="event"?"‹  Журнал":"‹  Настройки";
+        BackDetail.Content=key=="route"?"‹  VPN":key is "new" or "devices"?"‹  Подключения":key=="event"?"‹  Журнал":"‹  Настройки";
         BackDetail.Visibility=Visible(key!="settings");
         BackendSettings.Visibility=Visible(key=="backend");UpdateSettings.Visibility=Visible(key=="updates");
         NewProfileForm.Visibility=Visible(key=="new");
@@ -537,16 +547,17 @@ public partial class MainWindow : Window
     }
     private void SettingsMenu(){
         ShowDetail("settings","Настройки");
-        Row(DetailContent,"Правила трафика",state.Traffic?.Name??"Свои правила","↗","›",()=>TrafficPage(false));
-        Row(DetailContent,"Kill Switch",state.Traffic?.KillSwitch==true?"Включён":"Выключен","⬡","›",()=>TrafficPage(true));
-        Row(DetailContent,"Журнал клиента","Туннель, сеть и API","≡","›",()=>OpenJournal(this,new RoutedEventArgs()));
-        Row(DetailContent,"Обновления",InstalledVersion.Text,"↻","›",()=>{ShowDetail("updates","Обновления");PanelVersion.Text=profile?.ClientRelease==null?"":"Версия от панели · "+profile.ClientRelease;});
-        Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"↗","›",OpenBackend);
+        Row(DetailContent,"Правила трафика",state.Traffic?.Name??"Свои правила","routes","›",()=>TrafficPage(false));
+        Row(DetailContent,"Kill Switch",state.Traffic?.KillSwitch==true?"Включён":"Выключен","shield","›",()=>TrafficPage(true));
+        Row(DetailContent,"Журнал клиента","Туннель, сеть и API","log","›",()=>OpenJournal(this,new RoutedEventArgs()));
+        Row(DetailContent,"Обновления",InstalledVersion.Text,"refresh","›",()=>{ShowDetail("updates","Обновления");PanelVersion.Text=profile?.ClientRelease==null?"":"Версия от панели · "+profile.ClientRelease;});
+        Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"link","›",OpenBackend);
     }
     private void OpenBackend(){ShowDetail("backend","Панель управления");Address.Text=state.Address;}
     private void BackFromDetail(object s,RoutedEventArgs e){
+        if(detail=="traffic" && DetailContent.Children.OfType<TrafficDialog>().FirstOrDefault()?.Back()==true)return;
         if(detail=="route")OpenPage(0);
-        else if(detail=="new")OpenPage(1);
+        else if(detail is "new" or "devices")OpenPage(1);
         else if(detail=="event")OpenJournal(s,e);
         else SettingsMenu();
     }
@@ -697,7 +708,7 @@ public partial class MainWindow : Window
         string config=Amnezia.ForEntry(profile.Config, index==0?null:profile.Relays[index-1]);
         var endpoint=System.Text.RegularExpressions.Regex.Match(config,@"(?im)^\s*Endpoint\s*=\s*(\S+)\s*$").Groups[1].Value;
         ShowDetail("route","Текущий маршрут");
-        Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","↗","›",()=>OpenPage(2));
+        Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",()=>OpenPage(2));
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){
             var row=new W.DockPanel();
             var name=new W.TextBlock{Text=label,FontSize=12,Foreground=Brushes.Silver};

@@ -38,7 +38,7 @@
     </StackPanel></Border>
     <StackPanel x:Name="WorkspaceCard" Visibility="Collapsed">
       <TextBlock x:Name="WorkspaceTitle" Style="{StaticResource Heading}"/>
-      <TextBlock x:Name="WorkspaceContext" Style="{StaticResource Hint}"/>
+      <Button x:Name="WorkspaceContext" HorizontalAlignment="Left" Padding="9,4" Click="DeviceContext"/>
       <StackPanel x:Name="WorkspaceOptions"/>
       <Button x:Name="CreateDevice" Content="Создать устройство" Click="AddDevice"/>
       <Button x:Name="CreateProfile" Content="＋ Новое подключение" Click="NewConnection"/>
@@ -73,7 +73,7 @@
               <ItemsControl x:Name="PresetOptions"><ItemsControl.ItemTemplate><DataTemplate>
                 <Button Click="ChoosePreset" HorizontalContentAlignment="Stretch" Background="Transparent" Padding="0" Margin="0,3" IsEnabled="{Binding Enabled}" Tag="{Binding Preset}">
                   <Border Background="{Binding Surface}" BorderBrush="{Binding Outline}" BorderThickness="1" CornerRadius="14" Padding="10">
-                    <DockPanel><Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="9" Background="#27232D"><TextBlock Text="↗" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#D7B4FF"/></Border>
+                    <DockPanel><Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="9" Background="#27232D"><Image Source="{StaticResource Iconroutes}" Width="17" Height="17"/></Border>
                     <TextBlock DockPanel.Dock="Right" Text="{Binding Mark}" Foreground="#D7B4FF" VerticalAlignment="Center"/>
                     <StackPanel Margin="10,0"><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Path}" FontSize="12" Foreground="#A9A4B5"/></StackPanel></DockPanel>
                   </Border></Button>
