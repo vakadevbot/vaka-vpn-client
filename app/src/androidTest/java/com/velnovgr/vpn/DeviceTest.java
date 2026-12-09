@@ -122,7 +122,7 @@ public class DeviceTest {
                                 android.view.inspector.WindowInspector.getGlobalWindowViews())
                             root.findViewsWithText(
                                     matches,
-                                    "Версия " + BuildConfig.VERSION_NAME,
+                                    "VakaVPN " + BuildConfig.VERSION_NAME,
                                     View.FIND_VIEWS_WITH_TEXT);
                         assertEquals(1, matches.size());
                     });
