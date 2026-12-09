@@ -6,7 +6,7 @@ internal sealed record Preset(string? Id, string Name, string[] Route, string Pr
 
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null);
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
     [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets);
 internal sealed class CatalogOnly(Catalog catalog) : Exception

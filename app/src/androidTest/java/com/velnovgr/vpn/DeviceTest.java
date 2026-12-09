@@ -66,6 +66,48 @@ public class DeviceTest {
     }
 
     @Test
+    public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var context = instrumentation.getTargetContext();
+        var manager = context.getSystemService(android.app.NotificationManager.class);
+        ClientErrors.dismiss(context);
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(a -> ClientErrors.report(a, "Проверка сообщения"));
+            instrumentation.waitForIdleSync();
+            screen.onActivity(
+                    a -> {
+                        for (View root :
+                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                            Button close = (Button) find(root, Button.class, "Понятно");
+                            if (root != a.getWindow().getDecorView() && close != null) {
+                                close.performClick();
+                                return;
+                            }
+                        }
+                        fail("Foreground error dialog not displayed");
+                    });
+            screen.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+            ClientErrors.report(context, "Ошибка в фоне");
+            instrumentation.waitForIdleSync();
+            assertTrue(
+                    java.util.Arrays.stream(manager.getActiveNotifications())
+                            .anyMatch(
+                                    n ->
+                                            "Ошибка в фоне"
+                                                    .contentEquals(
+                                                            n.getNotification()
+                                                                    .extras
+                                                                    .getCharSequence(
+                                                                            android.app.Notification
+                                                                                    .EXTRA_TEXT,
+                                                                            ""))));
+        } finally {
+            manager.cancel(37);
+            ClientErrors.dismiss(context);
+        }
+    }
+
+    @Test
     public void showsSystemNameBeforeSharing() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);

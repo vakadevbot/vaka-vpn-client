@@ -81,7 +81,7 @@ public partial class MainWindow
             if(!failureReported && (attempts>=3 || seconds>=45)){
                 failureReported=true;
                 var text=$"Извините, не удалось подключиться. Попыток: {Math.Max(attempts,1)}. Ожидание: {seconds} с.";
-                ClientFeedback.Enqueue(d,"diagnostics",new {connection=current.Connection,@event=Guid.NewGuid(),platform="windows",
+                ClientFeedback.Enqueue(d,"diagnostics",new {connection=current.Connection,context=current.DiagnosticContext,@event=Guid.NewGuid(),platform="windows",
                     version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3),reason="no_internet",attempts=Math.Clamp(attempts,1,10000),seconds,
                     occurred=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
                 if(IsVisible && IsActive)OfferRoute(text);

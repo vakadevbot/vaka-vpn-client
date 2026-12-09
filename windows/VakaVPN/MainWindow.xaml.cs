@@ -201,12 +201,13 @@ public partial class MainWindow : Window
         Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
         bool engine = Amnezia.EngineInstalled;
-        bool on = status == ServiceControllerStatus.Running && !changingTunnel && failures < 2;
-        bool transition = changingTunnel || (targetOn && failures>=2) || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
+        bool on = status == ServiceControllerStatus.Running && tunnelVerified && !changingTunnel;
+        bool transition = changingTunnel || (targetOn && !tunnelVerified) || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
         Orbit.Update(transition || targetPreset != null, on);
         ConnectionStatus.Text = transition ? (active ? "Переключение VPN" : "Подключение VPN")
             : on ? "VPN подключён" : "VPN выключен";
         if (!on) { sessionTime.Reset(); seconds.Stop(); }
+        else if (!sessionTime.IsRunning) { sessionTime.Start(); seconds.Start(); }
         Duration.Text = on ? "Туннель активен" : transition ? "Ожидаем службу туннеля"
             : active ? $"Состояние службы · {status}" : "Готов к подключению";
         DisplayElapsed();
@@ -218,7 +219,7 @@ public partial class MainWindow : Window
         }
         DrawCatalog();
         if (targetPreset == null && !engine && profile != null && !active) Duration.Text = "Первое подключение потребует разрешения Windows.";
-        Orbit.Action.Content = active ? "Отключить VPN" : "Подключить VPN";
+        Orbit.Action.Content = active || targetOn ? "Отключить VPN" : "Подключить VPN";
         Orbit.Action.IsEnabled = !changingTunnel && targetPreset == null && (active || profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
@@ -459,7 +460,8 @@ public partial class MainWindow : Window
         try {
             await Run(async () => {
                 if (Amnezia.IsActive(Amnezia.Status()) != up) return;
-                await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index));
+                try { await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index)); }
+                catch { if (!up && Amnezia.PreparedEntryIndex(profile!) == null) TunnelIntent(false); throw; }
             }, wait: true);
         }
         finally {

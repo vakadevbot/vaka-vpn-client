@@ -778,18 +778,24 @@ public final class MainActivity extends Activity {
 
     private Dialog errorDialog;
     private TextView errorText;
+    private boolean errorIsTunnelFailure;
 
     void showClientError(String text) {
+        boolean tunnelFailure = text.startsWith("Извините, не удалось подключиться");
         if (errorDialog != null && errorDialog.isShowing()) {
-            errorText.setText(text);
-            return;
+            if (tunnelFailure == errorIsTunnelFailure) {
+                errorText.setText(text);
+                return;
+            }
+            errorDialog.setOnDismissListener(null);
+            errorDialog.dismiss();
         }
+        errorIsTunnelFailure = tunnelFailure;
         Dialog dialog = new Dialog(this);
         errorDialog = dialog;
         LinearLayout body = column(22);
         body.setBackground(shape(CARD, 20));
         noticeArt(body, true);
-        boolean tunnelFailure = text.startsWith("Извините, не удалось подключиться");
         label(body, "VakaVPN", 13, ACCENT, true);
         label(
                 body,

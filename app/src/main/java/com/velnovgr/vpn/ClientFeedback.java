@@ -51,6 +51,7 @@ final class ClientFeedback {
                             .put("attempts", Math.min(10000, Math.max(tries, 1)))
                             .put("seconds", Math.min(604800, elapsed / 1000))
                             .put("occurred", System.currentTimeMillis() / 1000);
+            data.put("context", profile.opt("diagnosticContext"));
             enqueue(context, profile.getString("challenge"), "diagnostics", data);
         } catch (Exception ignored) {
         }
