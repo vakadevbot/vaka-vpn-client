@@ -184,13 +184,14 @@ public final class TunnelService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
-        if (intent == null || "stop".equals(intent.getAction())) {
-            if (intent != null) AppUpdate.enableVpn(this, false);
+        String action = intent == null ? null : intent.getAction();
+        if ("stop".equals(action) || (intent == null && !AppUpdate.vpnRequested(this))) {
+            AppUpdate.enableVpn(this, false);
             stopTunnel();
             stopSelf();
             return START_NOT_STICKY;
         }
-        if ("reload".equals(intent.getAction())) {
+        if ("reload".equals(action)) {
             if (running)
                 worker.execute(
                         () -> {
@@ -198,7 +199,7 @@ public final class TunnelService extends VpnService {
                             check();
                         });
             else stopSelf();
-            return START_NOT_STICKY;
+            return running ? START_STICKY : START_NOT_STICKY;
         }
         if (!running) {
             AppUpdate.enableVpn(this, true);
@@ -207,7 +208,7 @@ public final class TunnelService extends VpnService {
             startForeground(1, notification(status));
             task = worker.scheduleWithFixedDelay(this::check, 0, 1, TimeUnit.SECONDS);
         }
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private boolean engineActive() {
@@ -241,6 +242,7 @@ public final class TunnelService extends VpnService {
             if (tick < nextCheck) return;
             nextCheck = tick + 1000;
             if (android.net.VpnService.prepare(this) != null) {
+                AppUpdate.enableVpn(this, false);
                 stopSelf();
                 return;
             }
@@ -257,6 +259,7 @@ public final class TunnelService extends VpnService {
                         () -> BackendHealth.check(getApplicationContext(), false));
             }
             if (profile == null) {
+                AppUpdate.enableVpn(this, false);
                 stopSelf();
                 return;
             }
@@ -270,7 +273,10 @@ public final class TunnelService extends VpnService {
                                 try {
                                     panel.refresh();
                                 } catch (Panel.Denied revoked) {
-                                    if (!stopping) stopSelf();
+                                    if (!stopping) {
+                                        AppUpdate.enableVpn(this, false);
+                                        stopSelf();
+                                    }
                                 } catch (Exception unavailable) {
                                     // The data plane continues with the last verified local
                                     // profile.

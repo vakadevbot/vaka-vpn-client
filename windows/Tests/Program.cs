@@ -74,6 +74,7 @@ if (args.Contains("--driver")) {
         Vault.Save(original with { Device = d with { Envelope = env } });
         Amnezia.Apply(Amnezia.ForEntry(conf, null));
         Require(Amnezia.Status()==ServiceControllerStatus.Running,"Official Windows tunnel service");
+        PairingUiTest.CheckRunningService();
         StandardUser.Run(() => {
             Amnezia.Request("--disconnect");
             Require(Amnezia.Status() == ServiceControllerStatus.Stopped, "Standard user stopped prepared tunnel");

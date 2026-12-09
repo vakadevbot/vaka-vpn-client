@@ -21,6 +21,42 @@ internal static class PairingUiTest
         if (error != null) throw new Exception("Reset UI regression", error);
     }
 
+    internal static void CheckRunningService()
+    {
+        Exception? error=null;
+        var thread=new Thread(()=>{
+            try {
+                var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+                app.Resources=new ResourceDictionary { Source=new Uri("/VakaVPN;component/Theme.xaml",UriKind.Relative) };
+                var window=new MainWindow();
+                if (((TextBlock)window.FindName("ConnectionStatus")).Text!="Подключён")
+                    throw new Exception("A running prepared tunnel must appear connected before network checks");
+                window.ExitClient();
+                Amnezia.SwitchPrepared(false);
+                var state=Vault.Read();
+                Vault.Save(state with {AutoConnect=true});
+                var background=new MainWindow(true);
+                background.Show();
+                var frame=new DispatcherFrame();
+                var deadline=DateTime.UtcNow.AddSeconds(12);
+                var timer=new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_,_)=>{
+                    if (Amnezia.Status()==System.ServiceProcess.ServiceControllerStatus.Running || DateTime.UtcNow>=deadline)
+                        frame.Continue=false;
+                },Dispatcher.CurrentDispatcher);
+                Dispatcher.PushFrame(frame);
+                timer.Stop();
+                if (Amnezia.Status()!=System.ServiceProcess.ServiceControllerStatus.Running || background.IsVisible)
+                    throw new Exception("Background startup must reconnect the saved VPN without opening a window");
+                background.ExitClient();
+                app.Shutdown();
+            } catch(Exception ex){error=ex;}
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromSeconds(30))) throw new TimeoutException("Local tunnel state timed out");
+        if(error!=null) throw new Exception("Initial tunnel display failed",error);
+    }
+
     private static void Exercise(Identity paired)
     {
         var original = Vault.Read();
@@ -96,7 +132,7 @@ internal static class PairingUiTest
             timer.Stop();
             if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible)
                 throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
-            window.Close();
+            window.ExitClient();
             Vault.Save(original with { Device = paired, AutoInstall = false });
             CheckDialLayout();
         }
@@ -166,9 +202,18 @@ internal static class PairingUiTest
             Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
-                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
-                throw new Exception("Settings must open the five-section menu");
+                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=6)
+                throw new Exception("Missing settings section");
             var sections=(StackPanel)window.FindName("DetailContent");
+            Click((Button)sections.Children[5]);
+            var launch=(CheckBox)sections.Children[0];
+            var autoVpn=(CheckBox)sections.Children[1];
+            if (launch.Content?.ToString()!="Запускать при входе в Windows" || autoVpn.Content?.ToString()!="Подключать последний VPN при запуске")
+                throw new Exception("Startup preferences missing");
+            autoVpn.IsChecked=true;
+            autoVpn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Vault.Read().AutoConnect) throw new Exception("Auto-connect preference was not saved");
+            Click((Button)window.FindName("BackDetail"));
             ClientJournal.Record("API · GET /api/portal/mobile/profile · HTTP 503 · ID journal-check · 34 мс");
             Click((Button)sections.Children[2]);
             window.UpdateLayout();
@@ -201,7 +246,7 @@ internal static class PairingUiTest
                 throw new Exception("Route choice and cancellation must remain available during switching");
             cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (cancel.IsEnabled || !list.IsEnabled) throw new Exception("A new route must be selectable while undoing");
-        } finally { pending.SetResult(); window.Close(); }
+        } finally { pending.SetResult(); window.ExitClient(); }
     }
 
 }

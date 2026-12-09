@@ -21,7 +21,6 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim operation = new(1, 1);
     private CancellationTokenSource? polling;
     private bool busy, resetting, changingTunnel;
-    private readonly Stopwatch sessionTime = new();
     private readonly DispatcherTimer seconds = new() { Interval = TimeSpan.FromSeconds(1) };
     private string health = "checking";
     private DateTime nextCheck, nextChannel, nextUpdate, retryAutoInstall;
@@ -30,7 +29,7 @@ public partial class MainWindow : Window
     private long lastWheel;
     private const string Advice = "Если Вы не знаете новый адрес, пожалуйста, ничего не трогайте. Свяжитесь с администратором или дождитесь обновления";
 
-    public MainWindow()
+    public MainWindow(bool background = false)
     {
         InitializeComponent();
         SourceInitialized += (_, _) => {
@@ -61,21 +60,16 @@ public partial class MainWindow : Window
 
         using (var resource = System.Windows.Application.GetResourceStream(new Uri("/VakaVPN;component/brand.ico", UriKind.Relative)).Stream)
         using (var icon = new System.Drawing.Icon(resource, 32, 32)) tray.Icon = (System.Drawing.Icon)icon.Clone();
-        tray.DoubleClick += (_, _) => RestoreFromTray();
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
+        ConfigureTray(background);
+        RestoreSession();
         Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
         Auto.IsChecked = state.AutoInstall;
         Loaded += async (_, _) => {
-            if(state.ResumeAfterUpdate is {} old && old!=typeof(MainWindow).Assembly.GetName().Version!.ToString(3) && profile!=null){
-                try {
-                    if(!Amnezia.IsActive(Amnezia.Status())){
-                        int entry=Amnezia.PreparedEntryIndex(profile) ?? selectedEntryIndex;
-                        await Task.Run(()=>Amnezia.Request("--connect",entry));
-                    }
-                    TunnelIntent(true);
-                    Save(state with {ResumeAfterUpdate=null});
-                } catch(Exception){Message.Text="Не удалось восстановить VPN после обновления.";}
-            }
+            if (started) return;
+            started = true;
+            if (background) Hide();
+            await StartSavedTunnel();
+            FeedbackTick();
             timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         Activated += (_, _) => { if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
         timer.Tick += async (_, _) => {
@@ -97,6 +91,8 @@ public partial class MainWindow : Window
 
     internal void RestoreFromTray()
     {
+        Opacity=1; ShowInTaskbar=true; ShowActivated=true;
+        Draw();
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         var dialog = OwnedWindows.OfType<Window>().LastOrDefault(w => w.IsVisible);
@@ -298,12 +294,11 @@ public partial class MainWindow : Window
         Device.Text = " · " + (profile?.ConnectionName ?? profile?.Device ?? "Подключение Windows");
         CatalogContext.Text=(profile?.ConnectionName??"") + (profile?.Device==null?"":" · "+profile.Device);
 
-        bool on = status == ServiceControllerStatus.Running && tunnelVerified && !changingTunnel;
-        bool transition = changingTunnel || (targetOn && !tunnelVerified) || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
+        bool on = status == ServiceControllerStatus.Running && (tunnelVerified || restoringSession) && !changingTunnel;
+        bool transition = changingTunnel || (targetOn && !on) || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
         Orbit.Update(transition || targetPreset != null, on,stopping || status==ServiceControllerStatus.StopPending);
         ConnectionStatus.Text = stopping || status==ServiceControllerStatus.StopPending ? "Отключаемся…" : transition ? "Подключаемся…" : on ? "Подключён" : "Отключён";
-        if (!on) { sessionTime.Reset(); seconds.Stop(); }
-        else if (!sessionTime.IsRunning) { sessionTime.Start(); seconds.Start(); }
+        if (on) seconds.Start(); else seconds.Stop();
         Duration.Text="";
         DisplayElapsed();
         Route.Text = profile?.Route is { Length: > 0 } route ? string.Join(" → ", route) : "По профилю кабинета";
@@ -366,7 +361,7 @@ public partial class MainWindow : Window
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException) {
             token.ThrowIfCancellationRequested();
             health = "down";
-            if (before != "down" && WindowState == WindowState.Minimized) tray.ShowBalloonTip(5000, "VakaVPN", "Панель управления недоступна", Forms.ToolTipIcon.Warning);
+            if (before != "down" && !IsVisible) tray.ShowBalloonTip(5000, "VakaVPN", "Панель управления недоступна", Forms.ToolTipIcon.Warning);
             return;
         }
         if (d == null) return;
@@ -621,6 +616,7 @@ public partial class MainWindow : Window
             DetailValue(DetailContent,"Версия от панели",profile?.ClientRelease??"Нет данных");
         });
         Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"link","›",OpenBackend);
+        Row(DetailContent,"Автозапуск","Приложение и VPN","refresh","›",StartupSettings);
     }
     private void OpenBackend(){ShowDetail("backend","Панель управления");Address.Text=state.Address;}
     private void BackFromDetail(object s,RoutedEventArgs e){
@@ -714,9 +710,9 @@ public partial class MainWindow : Window
         retryAutoInstall = DateTime.UtcNow.AddHours(4);
         try {
             Message.Text = "Скачиваем и проверяем обновление…";
-            await VakaVPN.Updates.Begin(available,new Progress<int>(p=>{if(installingUpdate)UpdateActivity($"Загрузка · {p}%",p);}));
+            await VakaVPN.Updates.Begin(available,new Progress<int>(p=>{if(installingUpdate)UpdateActivity($"Загрузка · {p}%",p);}), () => !IsVisible);
             Save(state with {ResumeAfterUpdate=targetOn || Amnezia.IsActive(Amnezia.Status()) ? typeof(MainWindow).Assembly.GetName().Version!.ToString(3) : null});
-            Close();
+            ExitClient();
         } catch (UnauthorizedAccessException) { Message.Text = "Запустите VakaVPN без повышения прав из доступной для записи папки."; }
         catch { Message.Text = "Установка обновления не завершена. Повторите попытку."; }
         finally { installingUpdate = false; EndUpdateActivity(); }
@@ -817,7 +813,10 @@ public partial class MainWindow : Window
 
     private void DisplayElapsed()
     {
-        if (sessionTime.IsRunning) Duration.Text = " · "+sessionTime.Elapsed.ToString(sessionTime.Elapsed.TotalHours>=1?@"hh\:mm\:ss":@"mm\:ss");
+        if (!seconds.IsEnabled || state.Session is not {} session) return;
+        var elapsed = DateTimeOffset.UtcNow - session.Since;
+        if (elapsed < TimeSpan.Zero) elapsed=TimeSpan.Zero;
+        Duration.Text = " · "+(elapsed.TotalHours>=1 ? (int)elapsed.TotalHours+elapsed.ToString(@"\:mm\:ss") : elapsed.ToString(@"mm\:ss"));
     }
 
     private async void Toggle(object s, RoutedEventArgs e)
@@ -856,11 +855,7 @@ public partial class MainWindow : Window
             stopping=false;
             changingTunnel = false;
             Draw();
-            if (!up && Amnezia.Status() == ServiceControllerStatus.Running) {
-                sessionTime.Restart();
-                seconds.Start();
-                DisplayElapsed();
-            }
+
         }
     }
 }

@@ -98,7 +98,7 @@ internal static class Updates
         throw new IOException("Не удалось скачать обновление.");
     }
 
-    internal static async Task Begin(Release release,IProgress<int>? progress=null)
+    internal static async Task Begin(Release release,IProgress<int>? progress=null,Func<bool>? inBackground=null)
     {
         RequireStandardUser();
         string target = Environment.ProcessPath!;
@@ -116,6 +116,7 @@ internal static class Updates
             await File.WriteAllBytesAsync(Path.Combine(dir,"proof.json"),JsonSerializer.SerializeToUtf8Bytes(release.Proof,Vault.Json));
             var psi = new ProcessStartInfo(exe) { UseShellExecute=false };
             psi.ArgumentList.Add("--apply-update"); psi.ArgumentList.Add(target); psi.ArgumentList.Add(Environment.ProcessId.ToString());
+            if (inBackground?.Invoke()==true) psi.ArgumentList.Add("--background");
             using var locked = File.Open(exe,FileMode.Open,FileAccess.Read,FileShare.Read);
             VerifyFile(exe,release.Asset);
             Process.Start(psi)?.Dispose();
@@ -126,7 +127,8 @@ internal static class Updates
     internal static void Finish(string[] args)
     {
         RequireStandardUser();
-        if (args.Length != 3 || !int.TryParse(args[2],out int pid)) throw new InvalidDataException();
+        bool background=args.Length==4 && args[3]=="--background";
+        if ((!background && args.Length!=3) || !int.TryParse(args[2],out int pid)) throw new InvalidDataException();
         string source = Environment.ProcessPath!, dir = Path.GetDirectoryName(source)!, target = Path.GetFullPath(args[1]);
         if (!string.Equals(Path.GetDirectoryName(dir),Cache,StringComparison.OrdinalIgnoreCase) ||
             !Guid.TryParseExact(Path.GetFileName(dir),"N",out _) || !target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) ||
@@ -150,7 +152,11 @@ internal static class Updates
             File.Copy(source,draft); VerifyFile(draft,expected);
             File.Replace(draft,target,backup);
             WindowFrame.RefreshIcon(target);
-            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute=false })?.Dispose(); }
+            try {
+                var restart=new ProcessStartInfo(target) { UseShellExecute=false };
+                if (background) restart.ArgumentList.Add("--background");
+                Process.Start(restart)?.Dispose();
+            }
             catch { File.Replace(backup,target,null); throw; }
             File.Delete(backup);
         } finally { File.Delete(draft); }

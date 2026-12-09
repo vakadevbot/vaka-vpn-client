@@ -5,9 +5,18 @@ Add-Type -Name Desktop -Namespace VakaTest -MemberDefinition @'
 public static extern bool ShowWindowAsync(System.IntPtr hwnd, int command);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool IsWindowVisible(System.IntPtr hwnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool PostMessage(System.IntPtr hwnd, uint message, System.IntPtr wParam, System.IntPtr lParam);
 '@
-$first = Start-Process $Executable -PassThru
+$first = Start-Process $Executable -ArgumentList "--background" -PassThru
 try {
+    if (!$first.WaitForInputIdle(15000)) { throw 'Background startup did not initialize' }
+    $first.Refresh()
+    if ($first.HasExited -or $first.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Background startup unexpectedly showed a window' }
+    $launcher = Start-Process $Executable -PassThru
+    try {
+        if (!$launcher.WaitForExit(15000) -or $launcher.ExitCode -ne 0) { throw 'Shortcut did not activate background client' }
+    } finally { $launcher.Dispose() }
     $end = [DateTime]::UtcNow.AddSeconds(25)
     do {
         $first.Refresh()
@@ -17,7 +26,8 @@ try {
         Start-Sleep -Milliseconds 100
     } until ($window -ne [IntPtr]::Zero)
     foreach ($attempt in 1..2) {
-        [void][VakaTest.Desktop]::ShowWindowAsync($window, 6)
+        if ($attempt -eq 1) { [void][VakaTest.Desktop]::ShowWindowAsync($window, 6) }
+        else { [void][VakaTest.Desktop]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
         $end = [DateTime]::UtcNow.AddSeconds(5)
         while ([VakaTest.Desktop]::IsWindowVisible($window)) {
             if ([DateTime]::UtcNow -gt $end) { throw 'Window did not hide in tray' }
