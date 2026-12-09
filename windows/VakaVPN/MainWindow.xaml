@@ -15,9 +15,9 @@
     </StackPanel></Border>
     <Border x:Name="Setup" Style="{StaticResource Card}"><StackPanel>
       <Image Source="/VakaVPN;component/Artwork/orbit.png" Height="100" Stretch="Uniform" Margin="0,0,0,10"/>
-      <TextBlock Text="Новое устройство" Style="{StaticResource Heading}"/>
-      <TextBlock Text="Название компьютера"/><TextBox x:Name="DeviceName" MaxLength="100" AutomationProperties.Name="Название компьютера"/>
-      <Button x:Name="Suggested" Click="UseSuggested"/><Button Style="{StaticResource Primary}" Content="Продолжить в кабинете" Click="Pair"/>
+      <TextBlock Text="Войти в VakaVPN" Style="{StaticResource Heading}"/>
+      <TextBlock Text="Войдите в браузере, затем выберите устройство в приложении." Style="{StaticResource Hint}"/>
+      <Button x:Name="SignIn" Style="{StaticResource Primary}" Content="Продолжить в кабинете" Click="Pair"/>
     </StackPanel></Border>
     <Border x:Name="Pending" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
       <Image Source="/VakaVPN;component/Artwork/orbit.png" Height="100" Stretch="Uniform" Margin="0,0,0,10"/>
@@ -29,6 +29,16 @@
       </StackPanel></Border>
       <Button Content="Открыть кабинет" Style="{StaticResource Primary}" Click="Reopen"/><Button x:Name="RestartPairing" Content="Начать заново" Click="Reset"/>
     </StackPanel></Border>
+    <Border x:Name="WorkspaceCard" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
+      <TextBlock x:Name="WorkspaceTitle" Style="{StaticResource Heading}"/>
+      <StackPanel x:Name="WorkspaceOptions"/>
+      <Button x:Name="CreateDevice" Content="Создать устройство" Click="AddDevice"/>
+      <StackPanel x:Name="CreateProfile"><TextBlock Text="Новое подключение из маршрута"/>
+        <ComboBox x:Name="AvailableRoutes" DisplayMemberPath="Name"/>
+        <Button Content="Создать подключение" Click="AddConnection"/></StackPanel>
+      <Button x:Name="LeaveWorkspace" Content="Назад" Click="HideWorkspace"/>
+    </StackPanel></Border>
+    <Button x:Name="ManageConnections" Content="Мои подключения" Click="ShowWorkspace" Visibility="Collapsed"/>
     <StackPanel x:Name="Connection" Visibility="Collapsed" Margin="0,16,0,0">
       <Grid x:Name="Hero" Background="#17131D">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

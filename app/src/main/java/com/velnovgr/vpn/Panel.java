@@ -126,7 +126,7 @@ final class Panel {
                         .appendQueryParameter("time", String.valueOf(data.getLong("created")))
                         .appendQueryParameter("platform", "android")
                         .appendQueryParameter("versions", String.join(",", Engines.vpn.versions()))
-                        .appendQueryParameter("name", data.getString("name"))
+                        .appendQueryParameter("flow", "devices")
                         .build()
                         .getEncodedQuery();
         return Uri.parse(data.getString("origin") + "/#" + fragment);
@@ -331,6 +331,35 @@ final class Panel {
             }
             return fetchProfile();
         }
+    }
+
+    JSONObject workspace() throws Exception {
+        JSONObject data = state();
+        if (!data.has("secret") || !vault.origin().equals(data.optString("origin"))) return null;
+        Reply r =
+                get(
+                        vault.origin() + "/api/portal/mobile/workspace",
+                        data.getString("secret"),
+                        262144);
+        if (r.status() == 401 || r.status() == 404) return null;
+        if (r.status() != 200) throw new IOException("Не удалось загрузить устройства");
+        return new JSONObject(new String(r.body(), StandardCharsets.UTF_8))
+                .put("challenge", data.getString("challenge"));
+    }
+
+    void workspaceAction(String binding, String action, JSONObject arguments) throws Exception {
+        Reply r = feedback(binding, action, arguments);
+        if (r.status() == 200) return;
+        String reason = "Действие не выполнено (HTTP " + r.status() + ")";
+        if (r.body() != null) {
+            try {
+                reason =
+                        new JSONObject(new String(r.body(), StandardCharsets.UTF_8))
+                                .optString("detail", reason);
+            } catch (org.json.JSONException ignored) {
+            }
+        }
+        throw new IOException(reason);
     }
 
     JSONObject refresh() throws Exception {

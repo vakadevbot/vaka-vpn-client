@@ -76,7 +76,40 @@ internal static class Panel
         return new(name, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Nonce(32), Origin(address), null);
     }
 
-    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&name={Uri.EscapeDataString(d.Name)}");
+    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&flow=devices");
+
+    internal sealed record DeviceItem(long Id, string Name);
+    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol);
+    internal sealed record RouteItem(string? Id, string Name);
+    internal sealed record Workspace(long? Device, string? Name, long? Selected, DeviceItem[]? Devices,
+        ConnectionItem[]? Connections, RouteItem[]? Routes,
+        [property: JsonPropertyName("can_create_device")] bool CanCreateDevice,
+        [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection);
+
+    internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace");
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        using var response = await Http.SendAsync(request, token);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return JsonSerializer.Deserialize<Workspace>(await response.Content.ReadAsByteArrayAsync(token), Vault.Json);
+    }
+
+    internal static async Task WorkspaceAction(Identity device, string path, object values)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/" + path);
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        request.Headers.Add("Origin", device.Origin);
+        request.Content = new StringContent(JsonSerializer.Serialize(values), Encoding.UTF8, "application/json");
+        using var response = await Commands.SendAsync(request);
+        if (response.IsSuccessStatusCode) return;
+        string reason = $"Действие не выполнено (HTTP {(int)response.StatusCode})";
+        using var error = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+        if (error.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String)
+            reason = detail.GetString() ?? reason;
+        throw new InvalidDataException(reason);
+    }
 
     internal static async Task<Channel?> ChannelUpdate(long revision, CancellationToken token = default)
     {

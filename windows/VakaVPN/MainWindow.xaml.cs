@@ -10,6 +10,9 @@ public partial class MainWindow : Window
 {
     private Saved state = Vault.Read();
     private Profile? profile;
+    private Panel.Workspace? workspace;
+    private bool choosingConnection;
+    private string? workspaceVersion;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
     private readonly SemaphoreSlim operation = new(1, 1);
@@ -42,7 +45,6 @@ public partial class MainWindow : Window
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
         InstalledVersion.Text = $"VakaVPN · Версия {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
-        Suggested.Content = $"Использовать «{Environment.MachineName}»";
         tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
         tray.DoubleClick += (_, _) => RestoreFromTray();
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
@@ -214,6 +216,7 @@ public partial class MainWindow : Window
         EntryMessage.Text = state.EntryNotice ?? "Требуется применить новый маршрут.";
         EntryTitle.Text = state.EntryNotice == null ? "Маршрут обновлён" : "Адрес входа обновлён";
         if (state.Device == null) {
+            workspace = null; choosingConnection = false;
             if (switchOperation != null) switchSequence++;
             switchOperation = null; undoing = false;
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null; CatalogStatus.Text = "";
@@ -224,12 +227,14 @@ public partial class MainWindow : Window
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
         Setup.Visibility = Visible(!warning && state.Device == null);
-        Pending.Visibility = Visible(!warning && state.Device != null && profile == null);
+        bool choosing = !warning && workspace != null && (choosingConnection || profile == null);
+        DrawWorkspace(choosing);
+        Pending.Visibility = Visible(!warning && !choosing && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
         PairDevice.Text = state.Device?.Name ?? "";
         var status = Amnezia.Status();
         bool active = Amnezia.IsActive(status);
-        Connection.Visibility = Visible(profile != null || active);
+        Connection.Visibility = Visible(!choosing && (profile != null || active));
         Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
         bool engine = Amnezia.EngineInstalled;
@@ -312,7 +317,9 @@ public partial class MainWindow : Window
             return;
         }
         if (d == null) return;
-        if (d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
+        workspace = await Panel.GetWorkspace(d, token);
+        if (workspace != null && workspace.Selected == null) return;
+        if (workspace == null && d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
             Save(state with { Device = null, EntryNotice = null, ApplyEntry = false }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
         }
         await SyncDevice(d, token);
@@ -356,11 +363,59 @@ public partial class MainWindow : Window
         }
     }
 
+    private void DrawWorkspace(bool open)
+    {
+        WorkspaceCard.Visibility = Visible(open);
+        ManageConnections.Visibility = Visible(workspace != null && profile != null && !open);
+        if (!open || workspace is not {} view) { workspaceVersion = null; return; }
+        WorkspaceCard.IsEnabled = !busy;
+        var snapshot = JsonSerializer.Serialize(view);
+        if (workspaceVersion == snapshot) return;
+        workspaceVersion = snapshot;
+        WorkspaceTitle.Text = view.Device == null ? "Выберите устройство" : $"Подключения · {view.Name}";
+        WorkspaceOptions.Children.Clear();
+        void Option(string caption, string action, object data, bool enabled) {
+            var button = new System.Windows.Controls.Button { Content = caption, IsEnabled = enabled };
+            button.Click += async (_, _) => await ChangeWorkspace(action, data);
+            WorkspaceOptions.Children.Add(button);
+        }
+        foreach (var device in view.Devices ?? []) Option(device.Name, "device", new { device = device.Id }, true);
+        foreach (var c in view.Connections ?? []) Option(c.Name, "connection", new { connection = c.Id },
+            c.Status == "Active" && Amnezia.Versions.Contains(c.Protocol));
+        if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
+            Text = view.Device == null ? "Пока нет устройств" : "Пока нет подключений" });
+        CreateDevice.Visibility = Visible(view.CanCreateDevice);
+        CreateProfile.Visibility = Visible(view.CanCreateConnection && view.Routes?.Length > 0);
+        AvailableRoutes.ItemsSource = view.Routes; AvailableRoutes.SelectedIndex = 0;
+        LeaveWorkspace.Visibility = Visible(profile != null);
+    }
+
+    private async Task ChangeWorkspace(string path, object values)
+    {
+        await Run(async () => {
+            if (state.Device is not {} device) return;
+            if (path == "connection" && Amnezia.IsActive(Amnezia.Status()))
+                throw new InvalidDataException("Отключите VPN перед выбором другого подключения");
+            await Panel.WorkspaceAction(device, path, values);
+            workspace = await Panel.GetWorkspace(device, CancellationToken.None);
+            if (path == "connection") {
+                await SyncDevice(device, CancellationToken.None);
+                choosingConnection = false;
+            }
+        });
+    }
+    private async void AddDevice(object sender, RoutedEventArgs args) => await ChangeWorkspace("device", new { });
+    private async void AddConnection(object sender, RoutedEventArgs args) {
+        if (AvailableRoutes.SelectedItem is Panel.RouteItem route)
+            await ChangeWorkspace("connections", new { request = Guid.NewGuid(), preset = route.Id });
+    }
+    private async void ShowWorkspace(object sender, RoutedEventArgs args) { choosingConnection = true; Draw(); await Refresh(); }
+    private void HideWorkspace(object sender, RoutedEventArgs args) { choosingConnection = false; Draw(); }
+
     private static void Browse(Uri link) => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
-    private void UseSuggested(object s, RoutedEventArgs e) => DeviceName.Text = Environment.MachineName;
     private async void Pair(object s, RoutedEventArgs e) => await Run(() => {
         if (state.Device != null) return Task.CompletedTask;
-        var d = Panel.NewDevice(DeviceName.Text, state.Address);
+        var d = Panel.NewDevice("VakaVPN", state.Address);
         Save(state with { Device = d }); Browse(Panel.Pairing(d)); nextCheck = DateTime.MinValue; return Task.CompletedTask;
     }, wait: true);
     private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
@@ -433,13 +488,12 @@ public partial class MainWindow : Window
                 if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
                 Save(state with { Device = null, EntryNotice = null, ApplyEntry = false });
                 profile = null;
-                DeviceName.Text = device.Name;
                 Settings.Visibility = Visibility.Collapsed;
                 health = "checking";
                 nextCheck = DateTime.MinValue;
-                Message.Text = "Привязка сброшена. Подтвердите имя устройства для нового кода.";
+                Message.Text = "Привязка сброшена. Войдите в кабинет для нового кода.";
             }, wait: true);
-            if (Setup.IsVisible) DeviceName.Focus();
+            if (Setup.IsVisible) SignIn.Focus();
         } finally { resetting = false; }
     }
     private void OpenJournal(object sender, RoutedEventArgs args)

@@ -58,18 +58,18 @@ internal static class PairingUiTest
             Respond(true);
             blocker.SetResult();
             var setup = (FrameworkElement)window.FindName("Setup");
-            var name = (TextBox)window.FindName("DeviceName");
+            if (window.FindName("DeviceName") != null) throw new Exception("Login asks for a device name");
             var frame = new DispatcherFrame();
             var deadline = DateTime.UtcNow.AddSeconds(5);
             var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(20), DispatcherPriority.Background,
                 (_, _) => {
-                    if ((running.IsCompleted && setup.IsVisible && name.Text == device.Name) || DateTime.UtcNow >= deadline)
+                    if ((running.IsCompleted && setup.IsVisible) || DateTime.UtcNow >= deadline)
                         frame.Continue = false;
                 }, dispatcher);
             Dispatcher.PushFrame(frame);
             timer.Stop();
-            if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible || name.Text != device.Name)
-                throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, prefilled={name.Text == device.Name}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
+            if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible)
+                throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
             window.Close();
             Vault.Save(original with { Device = paired, AutoInstall = false });
             CheckDialLayout();

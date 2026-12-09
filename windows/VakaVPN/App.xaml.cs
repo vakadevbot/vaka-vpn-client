@@ -13,7 +13,7 @@ public partial class App : Application
             catch { MessageBox.Show("Не удалось заменить EXE. Откройте прежний VakaVPN или скачайте проверенный релиз с GitHub.", "VakaVPN"); Shutdown(1); }
             return;
         }
-        if (e.Args.Length > 0) {
+        if (e.Args.Length > 0 && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized/") && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized")) {
             try { Amnezia.Privileged(e.Args); Shutdown(0); }
             catch { Shutdown(1); }
             return;
@@ -30,6 +30,13 @@ public partial class App : Application
                 return;
             }
         }
+        try {
+            using var protocol = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\vakavpn");
+            protocol.SetValue("", "URL:VakaVPN");
+            protocol.SetValue("URL Protocol", "");
+            using var command = protocol.CreateSubKey(@"shell\open\command");
+            command.SetValue("", $"\"{Environment.ProcessPath}\" \"%1\"");
+        } catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
         try { new MainWindow().Show(); }
         catch { MessageBox.Show("Не удалось открыть хранилище VakaVPN этой учётной записи Windows.", "VakaVPN"); Shutdown(1); }
     }

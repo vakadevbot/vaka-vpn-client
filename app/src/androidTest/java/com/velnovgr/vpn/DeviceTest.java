@@ -108,7 +108,7 @@ public class DeviceTest {
     }
 
     @Test
-    public void showsSystemNameBeforeSharing() throws Exception {
+    public void loginDoesNotRequestDeviceName() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);
         panel.vault.clear();
@@ -118,13 +118,8 @@ public class DeviceTest {
                     a -> {
                         View root = a.getWindow().getDecorView();
                         assertNotNull(root.findViewById(R.id.orbit_art));
-                        EditText name = (EditText) find(root, EditText.class, null);
-                        assertEquals("", name.getText().toString());
-                        Button suggestion = (Button) find(root, Button.class, "Использовать «");
-                        assertNotNull(suggestion);
-                        String shown = suggestion.getText().toString();
-                        suggestion.performClick();
-                        assertEquals("Использовать «" + name.getText() + "»", shown);
+                        assertNull(find(root, EditText.class, null));
+                        assertNotNull(find(root, Button.class, "Продолжить в кабинете"));
                     });
             saveScreen("device-name");
             screen.onActivity(
@@ -203,7 +198,12 @@ public class DeviceTest {
             }
             assertFalse(panel.state().has("challenge"));
             screen.onActivity(
-                    a -> assertNotNull(find(a.getWindow().getDecorView(), EditText.class, null)));
+                    a ->
+                            assertNotNull(
+                                    find(
+                                            a.getWindow().getDecorView(),
+                                            Button.class,
+                                            "Продолжить в кабинете")));
         } finally {
             panel.vault.clear();
         }
