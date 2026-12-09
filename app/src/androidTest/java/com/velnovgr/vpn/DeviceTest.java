@@ -89,6 +89,20 @@ public class DeviceTest {
     }
 
     @Test
+    public void activeConnectionWarningDefersHandoffUntilConfirmed() {
+        var applied = new java.util.concurrent.atomic.AtomicInteger();
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(a -> a.confirmConnection("Русский VPN", applied::incrementAndGet));
+            activity.onActivity(a -> find(frontWindow(), Button.class, "Отмена").performClick());
+            assertEquals(0, applied.get());
+            activity.onActivity(a -> a.confirmConnection("Русский VPN", applied::incrementAndGet));
+            activity.onActivity(
+                    a -> find(frontWindow(), Button.class, "Переключить").performClick());
+            assertEquals(1, applied.get());
+        }
+    }
+
+    @Test
     public void settingsOpensEditableRulesAndLocalTemplateForm() {
         try (var activity = ActivityScenario.launch(MainActivity.class)) {
             activity.onActivity(

@@ -515,7 +515,11 @@ public final class MainActivity extends Activity {
                             selected,
                             bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
-                                if (!selected) applyWorkspace(view, key, args);
+                                if (selected || workspaceBusy) return;
+                                Runnable apply = () -> applyWorkspace(view, key, args);
+                                if (bound && TunnelService.running)
+                                    confirmConnection(item.optString("name"), apply);
+                                else apply.run();
                             });
             row.setEnabled(
                     !workspaceBusy
@@ -575,12 +579,32 @@ public final class MainActivity extends Activity {
         if (displayedProfile != null) button(card, "Выбрать маршрут", true, () -> openPage(2));
     }
 
+    void confirmConnection(String name, Runnable apply) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout box = column(20);
+        box.setBackground(shape(CARD, 18));
+        label(box, "Переключиться на «" + name + "»?", 22, Color.WHITE, true);
+        label(
+                box,
+                "Во время переключения VPN ненадолго отключится и подключится снова автоматически.",
+                15,
+                MUTED,
+                false);
+        button(
+                box,
+                "Переключить",
+                true,
+                () -> {
+                    dialog.dismiss();
+                    apply.run();
+                });
+        button(box, "Отмена", false, dialog::dismiss);
+        showDialog(dialog, box);
+    }
+
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
         if (workspaceBusy) return;
-        if ("connection".equals(action) && TunnelService.running) {
-            message("Отключите VPN перед выбором другого подключения");
-            return;
-        }
         workspaceBusy = true;
         draw();
         worker.execute(
@@ -588,21 +612,28 @@ public final class MainActivity extends Activity {
                     String error = null;
                     boolean selected = false;
                     try {
-                        panel.workspaceAction(view.getString("challenge"), action, args);
-                        workspace = panel.workspace();
                         if ("connection".equals(action)) {
-                            panel.refresh();
+                            panel.selectConnection(view.getString("challenge"), args);
                             selected = true;
-                        }
+                        } else panel.workspaceAction(view.getString("challenge"), action, args);
+                        workspace = panel.workspace();
                     } catch (Exception e) {
-                        error = e.getMessage();
+                        error =
+                                e.getMessage() == null
+                                        ? "Не удалось обновить подключение"
+                                        : e.getMessage();
                     }
                     String problem = error;
                     boolean done = selected;
                     runOnUiThread(
                             () -> {
                                 workspaceBusy = false;
+                                if (isDestroyed()) return;
                                 if (done) {
+                                    if (TunnelService.running)
+                                        startService(
+                                                new Intent(this, TunnelService.class)
+                                                        .setAction("reload"));
                                     page = 0;
                                     choosingConnection = false;
                                 }
@@ -1401,7 +1432,7 @@ public final class MainActivity extends Activity {
                 };
         list.setAdapter(adapter);
         list.setOnItemClickListener(
-                (parent, v, index, id) -> {
+                (parent, clicked, index, id) -> {
                     Dialog detail = new Dialog(this);
                     LinearLayout content = column(20);
                     content.setBackground(shape(CARD, 20));

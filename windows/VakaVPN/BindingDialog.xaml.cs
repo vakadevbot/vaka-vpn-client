@@ -16,5 +16,14 @@ public partial class BindingDialog : Window
         ConfirmAction.Content = pending ? "Начать заново" : "Сбросить привязку";
     }
 
+    internal BindingDialog(Window owner,string connection){
+        InitializeComponent();
+        Owner=owner;
+        Width=Math.Min(Width,owner.ActualWidth);
+        Title=Heading.Text="Переключиться на «"+connection+"»?";
+        Explanation.Text="Во время переключения VPN ненадолго отключится и подключится снова автоматически.";
+        ConfirmAction.Content="Переключить";
+    }
+
     private void Confirm(object sender, RoutedEventArgs e) => DialogResult = true;
 }

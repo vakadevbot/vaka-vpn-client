@@ -349,11 +349,12 @@ public partial class MainWindow : Window
         await SyncDevice(d, token);
     }
 
-    private async Task SyncDevice(Identity d, CancellationToken token, Envelope? confirmed = null) {
+    private async Task SyncDevice(Identity d, CancellationToken token, Envelope? confirmed = null,long? expectedConnection=null,bool keepVpnOn=false) {
         Identity? updated;
         try {
             updated = confirmed == null ? await Panel.Sync(d, token) : Panel.AcceptProfile(d, profile, confirmed);
             catalogOnly = false;
+        } catch(CatalogOnly) when(expectedConnection.HasValue){throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
         } catch (CatalogOnly metadata) when (profile != null) {
             token.ThrowIfCancellationRequested();
             catalogOnly = true;
@@ -362,6 +363,8 @@ public partial class MainWindow : Window
             return;
         }
         token.ThrowIfCancellationRequested();
+        if(expectedConnection.HasValue && updated?.Envelope is {} candidate && Panel.Verify(updated,candidate).Connection!=expectedConnection)
+            throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
         if (updated != d) {
             if (updated?.Envelope == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
@@ -377,7 +380,7 @@ public partial class MainWindow : Window
         bool selected = awaitingPresetConnection != null && awaitingPresetConnection == profile?.Connection &&
             updated?.Envelope != null && !catalogOnly && (undoing ||
                 (targetRoute != null && profile!.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true));
-        bool start = selected && !undoing;
+        bool start = selected && !undoing || keepVpnOn && expectedConnection.HasValue && profile?.Connection==expectedConnection && updated?.Envelope!=null;
         long sequence = switchSequence;
         if (start || state.ApplyEntry && !entryApplyPaused) {
             entryApplyPaused = true;
@@ -388,7 +391,7 @@ public partial class MainWindow : Window
                 Save(state with { ApplyEntry = false });
                 entryApplyPaused = false;
             } catch {
-                if (start && sequence == switchSequence) {
+                if (start && sequence == switchSequence && selected) {
                     awaitingPresetConnection = null;
                     switchOperation = null;
                     targetRoute = null; targetPreset = null;
@@ -428,7 +431,7 @@ public partial class MainWindow : Window
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
             var row=Row(WorkspaceOptions,c.Name,c.Route is {Length:>0}?string.Join(" → ",c.Route):"AmneziaWG "+c.Protocol,
-                "link",selected?"✓":"○",()=>{if(!selected)_=ChangeWorkspace("connection",new {connection=c.Id});},selected);
+                "link",selected?"✓":"○",()=>{if(!selected)_=ChooseConnection(view,c);},selected);
             row.IsEnabled=c.Status=="Active" && Amnezia.Versions.Contains(c.Protocol);
         }
         if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
@@ -439,19 +442,33 @@ public partial class MainWindow : Window
         LeaveWorkspace.Visibility = Visible(profile != null);
     }
 
+    private async Task ChooseConnection(Panel.Workspace selectedWorkspace, Panel.ConnectionItem next){
+        if(state.Device is not {} device || workspace?.Device!=selectedWorkspace.Device)return;
+        bool keepVpnOn=Amnezia.IsActive(Amnezia.Status());
+        if(keepVpnOn && new BindingDialog(this,next.Name).ShowDialog()!=true)return;
+        polling?.Cancel();
+        await Run(async()=>{
+            if(state.Device?.Challenge!=device.Challenge || workspace?.Device!=selectedWorkspace.Device)return;
+            var identity=state.Device;
+            Message.Text="Переключаем на «"+next.Name+"»…";
+            await Panel.WorkspaceAction(identity!,"connection",new {connection=next.Id});
+            entryApplyPaused=false;
+            await SyncDevice(identity!,CancellationToken.None,expectedConnection:next.Id,keepVpnOn:keepVpnOn);
+            if(profile?.Connection!=next.Id)throw new InvalidDataException("Выбранное подключение недоступно");
+            selectedEntryIndex=0;
+            Message.Text="";OpenPage(0);
+            workspace=await Panel.GetWorkspace(identity!,CancellationToken.None);
+        },wait:true);
+    }
+
     private async Task ChangeWorkspace(string path, object values)
     {
         await Run(async () => {
             if (state.Device is not {} device) return;
-            if (path == "connection" && Amnezia.IsActive(Amnezia.Status()))
-                throw new InvalidDataException("Отключите VPN перед выбором другого подключения");
             await Panel.WorkspaceAction(device, path, values);
             workspace = await Panel.GetWorkspace(device, CancellationToken.None);
             if (path == "connections") {Settings.Visibility=Visibility.Collapsed;detail="";page=1;}
-            if (path == "connection") {
-                await SyncDevice(device, CancellationToken.None);
-                page=0;choosingConnection = false;
-            }
+
         });
     }
     private async void AddDevice(object sender, RoutedEventArgs args) => await ChangeWorkspace("device", new { });
