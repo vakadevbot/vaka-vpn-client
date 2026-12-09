@@ -65,6 +65,8 @@ public partial class MainWindow : Window
     private long? awaitingPresetConnection;
     private bool catalogOnly;
     private Profile? renderedCatalog;
+    private Preset? chosenPreset;
+    private string renderedQuery = "";
     private sealed record PresetItem(Preset Preset, string Title, string Path, bool Enabled);
 
     private void DrawCatalog()
@@ -72,14 +74,33 @@ public partial class MainWindow : Window
         CatalogCard.Visibility = Visible(profile != null);
         CatalogRefresh.IsEnabled = !refreshingCatalog && targetPreset == null;
         PresetOptions.IsEnabled = !changingTunnel && !refreshingCatalog && targetPreset == null;
-        if (ReferenceEquals(profile, renderedCatalog)) return;
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
+        string query = PresetSearch.Text.Trim();
+        if (ReferenceEquals(profile, renderedCatalog) && query == renderedQuery) return;
+        if (profile?.Connection != renderedCatalog?.Connection && renderedCatalog != null) chosenPreset = null;
         renderedCatalog = profile;
-        var options = profile?.Presets ?? [];
-        PresetOptions.ItemsSource = options.Select(p => new PresetItem(p, p.Active ? "✓ " + p.Name : p.Name,
+        renderedQuery = query;
+        var options = (profile?.Presets ?? []).Where(p => Amnezia.Versions.Contains(p.Protocol)).ToArray();
+        var rows = options.Where(p => (p.Name + " " + string.Join(" → ", p.Route ?? []))
+            .Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (chosenPreset != null) chosenPreset = rows.FirstOrDefault(p => p.Id == chosenPreset.Id && !p.Active);
+        PresetOptions.ItemsSource = rows.Select(p => new PresetItem(p, p.Active ? "✓ " + p.Name : p.Name,
             string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true && !p.Active)).ToArray();
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
+        ConfirmPreset.Content = chosenPreset == null ? "Переключиться" : "Переключиться на «" + chosenPreset.Name + "»";
         CatalogInfo.Text = options.Length == 0 ? "Панель пока не опубликовала пресеты для этого устройства."
-            : profile?.CanSwitch == true ? "" : "Смену пресета выполняет администратор.";
+            : rows.Length == 0 ? "Пресеты не найдены." : profile?.CanSwitch == true ? "" : "Смену пресета выполняет администратор.";
         CatalogInfo.Visibility = Visible(CatalogInfo.Text.Length > 0);
+    }
+
+    private void SearchPresets(object sender, System.Windows.Controls.TextChangedEventArgs args) => DrawCatalog();
+
+    private void ChoosePreset(object sender, RoutedEventArgs args)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: Preset selected } || selected.Active) return;
+        chosenPreset = selected;
+        ConfirmPreset.Content = "Переключиться на «" + selected.Name + "»";
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && profile?.CanSwitch == true;
     }
 
     private async void ToggleCatalog(object sender, RoutedEventArgs args)
@@ -88,6 +109,10 @@ public partial class MainWindow : Window
         CatalogBody.Visibility = Visible(open);
         CatalogToggle.Content = open ? "Пресеты ▴" : "Пресеты ▾";
         if (open) await ManualCatalog();
+        else {
+            chosenPreset = null; PresetSearch.Clear();
+            ConfirmPreset.Content = "Переключиться"; ConfirmPreset.IsEnabled = false;
+        }
     }
 
     private async void RefreshCatalog(object sender, RoutedEventArgs args) => await ManualCatalog();
@@ -113,7 +138,7 @@ public partial class MainWindow : Window
 
     private async void SelectPreset(object sender, RoutedEventArgs args)
     {
-        if (sender is not System.Windows.Controls.Button { Tag: Preset selected } || targetPreset != null ||
+        if (chosenPreset is not {} selected || targetPreset != null || !ConfirmPreset.IsEnabled ||
             state.Device is not {} device || profile is not {} current) return;
         targetPreset = selected.Name; targetRoute = selected; CatalogStatus.Text = "Переключаем на «" + selected.Name + "»…"; Draw();
         try {

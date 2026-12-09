@@ -54,15 +54,18 @@
           </Grid>
           <TextBlock x:Name="CatalogStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <StackPanel x:Name="CatalogBody" Visibility="Collapsed">
+            <Label Target="{Binding ElementName=PresetSearch}" Content="Поиск по названию или маршруту" Foreground="#BCB4C9" Padding="0,8,0,0"/>
+            <TextBox x:Name="PresetSearch" TextChanged="SearchPresets" AutomationProperties.Name="Поиск пресетов"/>
             <TextBlock x:Name="CatalogInfo" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
             <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
               <ItemsControl x:Name="PresetOptions"><ItemsControl.ItemTemplate><DataTemplate>
-                <Button Click="SelectPreset" HorizontalContentAlignment="Left" Padding="10,6" Margin="0,3" IsEnabled="{Binding Enabled}" Tag="{Binding Preset}">
+                <Button Click="ChoosePreset" HorizontalContentAlignment="Left" Padding="10,6" Margin="0,3" IsEnabled="{Binding Enabled}" Tag="{Binding Preset}">
                   <StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding Path}" FontSize="12" Foreground="#C3BBCF" TextWrapping="Wrap"/></StackPanel>
                 </Button>
               </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
             </ScrollViewer>
+            <Button x:Name="ConfirmPreset" Style="{StaticResource Primary}" Content="Переключиться" IsEnabled="False" Click="SelectPreset"/>
           </StackPanel>
         </StackPanel>
       </Border>
