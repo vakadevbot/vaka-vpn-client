@@ -75,7 +75,7 @@ final class OrbitDial extends FrameLayout {
         long now = SystemClock.uptimeMillis();
         float dt = Math.min(.05f, (now - lastFrame) / 1000f);
         lastFrame = now;
-        float targetSpeed = connected ? 10 : running ? 39 : 0;
+        float targetSpeed = connected ? 12.5f : running ? 48 : 0;
         boolean animate = ValueAnimator.areAnimatorsEnabled();
         float mix = animate ? (float) -Math.expm1(-dt / .42) : 1;
         speed += (targetSpeed - speed) * mix;

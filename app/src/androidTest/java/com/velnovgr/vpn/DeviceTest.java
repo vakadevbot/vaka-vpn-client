@@ -264,6 +264,81 @@ public class DeviceTest {
     }
 
     @Test
+    public void listOfTenPresetsOpensOnDemandAndSelectionRequiresConfirmation() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Panel panel = Panel.get(ctx);
+        panel.vault.setOrigin("https://127.0.0.1:1");
+        panel.pair("Demo Android");
+        JSONObject data = panel.state();
+        JSONArray presets = new JSONArray();
+        for (int i = 0; i < 10; i++)
+            presets.put(
+                    new JSONObject()
+                            .put("id", "option-" + i)
+                            .put(
+                                    "name",
+                                    i == 0
+                                            ? "Через Германию"
+                                            : i == 1 ? "Через Нидерланды" : "Пресет " + i)
+                            .put("protocol", "1")
+                            .put("active", i == 0)
+                            .put(
+                                    "route",
+                                    new JSONArray().put("TW RU").put(i == 0 ? "OVH DE" : "TW NL")));
+        JSONObject profile =
+                new JSONObject()
+                        .put("challenge", data.getString("challenge"))
+                        .put("device", "Телефон")
+                        .put("account", "Vaka")
+                        .put("protocol", "1")
+                        .put("connection", 4)
+                        .put("presets", presets)
+                        .put("can_switch", true)
+                        .put("route", new JSONArray().put("TW RU").put("OVH DE"));
+        panel.vault.save(data.put("profile", profile));
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(
+                    a -> {
+                        View main = a.getWindow().getDecorView();
+                        var matches = new java.util.ArrayList<View>();
+                        main.findViewsWithText(
+                                matches, "Через Нидерланды", View.FIND_VIEWS_WITH_TEXT);
+                        assertTrue(matches.isEmpty());
+                        assertNotNull(
+                                find(
+                                        main,
+                                        androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class,
+                                        null));
+                        ((Button) find(main, Button.class, "Сменить пресет")).performClick();
+                    });
+            screen.onActivity(
+                    a -> {
+                        for (View root :
+                                android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                            var list =
+                                    (android.widget.ListView)
+                                            find(root, android.widget.ListView.class, null);
+                            if (list == null) continue;
+                            assertEquals(10, list.getCount());
+                            Button apply = (Button) find(root, Button.class, "Переключиться");
+                            assertFalse(apply.isEnabled());
+                            ((EditText) find(root, EditText.class, null)).setText("нидер");
+                            assertEquals(1, list.getCount());
+                            list.performItemClick(list.getAdapter().getView(0, null, list), 0, 0);
+                            assertTrue(apply.isEnabled());
+                            return;
+                        }
+                        fail("Preset picker missing");
+                    });
+            saveScreen("presets");
+            assertEquals(4, panel.state().getJSONObject("profile").getInt("connection"));
+        } finally {
+            panel.vault.clear();
+            panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
+        }
+    }
+
+    @Test
     public void cachedBackupCarriesTrafficAfterPrimaryFails() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Context fixture = InstrumentationRegistry.getInstrumentation().getContext();

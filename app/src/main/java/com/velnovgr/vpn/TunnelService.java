@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit;
 public final class TunnelService extends Service {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
-    static volatile long connectedSince;
+    static volatile long connectedSince, verifiedConnection;
+    static volatile boolean foregroundPolling;
     static volatile String status = "Отключено";
     private static final ScheduledExecutorService worker =
             Executors.newSingleThreadScheduledExecutor();
@@ -96,6 +97,11 @@ public final class TunnelService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if ("reload".equals(intent.getAction())) {
+            if (running) worker.execute(this::check);
+            else stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!running) {
             running = true;
             status = "Подключаемся…";
@@ -136,7 +142,9 @@ public final class TunnelService extends Service {
                         () -> BackendHealth.check(getApplicationContext(), false));
             }
             if (profile == null
-                    || (!applied.isEmpty() && (refreshed == 0 || now - refreshed >= 120_000))) {
+                    || (!foregroundPolling
+                            && !applied.isEmpty()
+                            && (refreshed == 0 || now - refreshed >= 30_000))) {
                 refreshed = now;
                 try {
                     profile = panel.refresh();
@@ -156,6 +164,8 @@ public final class TunnelService extends Service {
             if (retained >= 0) index = retained;
             else if (index >= configs.size()) index = 0;
             if (!configs.get(index).equals(applied)) {
+                connectedSince = 0;
+                verifiedConnection = 0;
                 engine.connect(configs.get(index));
                 applied = configs.get(index);
                 failures = 0;
@@ -163,6 +173,7 @@ public final class TunnelService extends Service {
                 return;
             }
             if (hasInternet()) {
+                verifiedConnection = profile.optLong("connection");
                 failures = 0;
                 show(
                         index == 0
@@ -189,6 +200,7 @@ public final class TunnelService extends Service {
         stopping = true;
         if (task != null) task.cancel(false);
         connectedSince = 0;
+        verifiedConnection = 0;
         running = false;
         status = "Отключено";
         worker.execute(
