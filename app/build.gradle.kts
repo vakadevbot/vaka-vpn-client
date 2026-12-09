@@ -33,5 +33,6 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     implementation(project(":vpn-api"))
     implementation(project(":amnezia-adapter"))
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("androidx.core:core:1.13.1")
 }

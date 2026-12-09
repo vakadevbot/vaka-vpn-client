@@ -1,5 +1,6 @@
 package com.velnovgr.vpn;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
@@ -13,11 +14,14 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 
 import androidx.core.content.FileProvider;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import org.json.JSONObject;
 
@@ -26,8 +30,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BG = 0xff100f18, CARD = 0xff1d1b28, BORDER = 0xff383544;
-    private static final int MUTED = 0xffb4afc2, ACCENT = 0xffc7b5ff, INK = 0xff211730;
+    static final int BG = 0xff100f18, CARD = 0xff1d1b28, BORDER = 0xff383544;
+    static final int MUTED = 0xffb4afc2, ACCENT = 0xffc7b5ff, INK = 0xff211730;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService updateWorker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -47,7 +51,16 @@ public final class MainActivity extends Activity {
     private boolean checkingUpdate;
     private Button updateButton;
     private TextView updateStatus;
-    private long nextPoll;
+    private long nextPoll, displayedRevision, awaitingConnection;
+    private JSONObject displayedProfile;
+    private PresetPicker picker;
+    private SwipeRefreshLayout swipe;
+    private TextView feedback, routeValue, routeCaption;
+    private View wash;
+    private boolean manualRefresh, switching;
+    private String previousRoute, previousCaption;
+    private long noticeSequence;
+    private Button presetButton;
 
     @Override
     public void onCreate(Bundle saved) {
@@ -66,11 +79,11 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private int dp(int value) {
+    int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private GradientDrawable shape(int color, int radius) {
+    GradientDrawable shape(int color, int radius) {
         GradientDrawable d = new GradientDrawable();
         d.setCornerRadius(dp(radius));
         d.setColor(color);
@@ -78,7 +91,7 @@ public final class MainActivity extends Activity {
         return d;
     }
 
-    private TextView label(LinearLayout parent, String value, int size, int color, boolean bold) {
+    TextView label(LinearLayout parent, String value, int size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(value);
         t.setTextSize(size);
@@ -89,7 +102,7 @@ public final class MainActivity extends Activity {
         return t;
     }
 
-    private Button button(LinearLayout parent, String title, boolean primary, Runnable fn) {
+    Button button(LinearLayout parent, String title, boolean primary, Runnable fn) {
         Button b = new Button(this);
         b.setText(title);
         b.setAllCaps(false);
@@ -103,7 +116,7 @@ public final class MainActivity extends Activity {
         return b;
     }
 
-    private EditText field(LinearLayout parent, String hint, String value) {
+    EditText field(LinearLayout parent, String hint, String value) {
         EditText edit = new EditText(this);
         edit.setSingleLine(true);
         edit.setHint(hint);
@@ -116,7 +129,7 @@ public final class MainActivity extends Activity {
         return edit;
     }
 
-    private LinearLayout column(int padding) {
+    LinearLayout column(int padding) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setPadding(dp(padding), dp(padding), dp(padding), dp(padding));
@@ -126,6 +139,11 @@ public final class MainActivity extends Activity {
     private void draw() {
         if (name != null) draftName = name.getText().toString();
         displayedHealth = BackendHealth.status(this);
+        displayedRevision = panel.revision;
+        displayedProfile = null;
+        presetButton = null;
+        routeValue = null;
+        routeCaption = null;
         retryConnection = null;
         orbit = null;
         tunnelTitle = null;
@@ -138,9 +156,37 @@ public final class MainActivity extends Activity {
         scroll.setBackgroundColor(BG);
         root = column(22);
         scroll.addView(root);
-        setContentView(scroll);
+        FrameLayout screen = new FrameLayout(this);
+        swipe = new SwipeRefreshLayout(this);
+        swipe.setProgressBackgroundColorSchemeColor(CARD);
+        swipe.setColorSchemeColors(ACCENT);
+        swipe.addView(scroll);
+        swipe.setOnRefreshListener(() -> refreshScreen(true));
+        swipe.setRefreshing(manualRefresh);
+        screen.addView(swipe);
+        wash = new View(this);
+        wash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        wash.setBackground(
+                new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[] {0x664c306c, Color.TRANSPARENT}));
+        wash.setAlpha(manualRefresh ? 1f : 0f);
+        screen.addView(wash, new FrameLayout.LayoutParams(-1, dp(135)));
+        feedback = new TextView(this);
+        feedback.setTextSize(13);
+        feedback.setTextColor(Color.WHITE);
+        feedback.setBackground(shape(0xff372a44, 16));
+        feedback.setPadding(dp(13), dp(5), dp(13), dp(5));
+        feedback.setVisibility(View.GONE);
+        feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams pill =
+                new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        pill.topMargin = dp(72);
+        screen.addView(feedback, pill);
+        setContentView(screen);
+        if (manualRefresh) refreshNotice("Обновляем…", true);
         if (Build.VERSION.SDK_INT >= 35)
-            scroll.setOnApplyWindowInsetsListener(
+            screen.setOnApplyWindowInsetsListener(
                     (v, insets) -> {
                         android.graphics.Insets bars =
                                 insets.getInsets(android.view.WindowInsets.Type.systemBars());
@@ -173,12 +219,17 @@ public final class MainActivity extends Activity {
         try {
             JSONObject data = panel.state();
             JSONObject profile = data.optJSONObject("profile");
+            displayedProfile = profile;
+            if (picker != null && picker.isShowing()) picker.update(profile);
             if (displayedHealth.equals("down")
                     || displayedHealth.equals("offline")
                     || displayedHealth.equals("rebind")) {
                 orbitHeader();
                 outage(data);
             } else if (profile != null) {
+                lp.weight = 1;
+                card.setLayoutParams(lp);
+                card.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
                 connectionScreen(profile);
             } else if (data.has("challenge")) {
                 orbitHeader();
@@ -314,23 +365,155 @@ public final class MainActivity extends Activity {
         orbit.setId(R.id.orbit_dial);
         card.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
         connect = orbit.button;
+        card.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
         LinearLayout details = column(16);
         details.setBackground(shape(CARD, 16));
         card.addView(details);
-        label(details, "Маршрут", 12, MUTED, false);
-        org.json.JSONArray route = profile.optJSONArray("route");
-        java.util.List<String> hops = new java.util.ArrayList<>();
-        if (route != null) {
-            for (int i = 0; i < route.length(); i++) hops.add(route.optString(i));
+        label(details, "Текущий маршрут", 12, MUTED, false);
+        routeValue = label(details, routeText(profile), 19, Color.WHITE, true);
+        routeCaption = label(details, presetCaption(profile), 14, MUTED, false);
+        if (profile.has("presets")) {
+            presetButton = button(details, "Сменить пресет", false, () -> openPresets());
+            presetButton.setEnabled(!switching);
         }
-        label(
-                details,
-                hops.isEmpty() ? "По профилю кабинета" : String.join(" → ", hops),
-                16,
-                Color.WHITE,
-                true);
-        label(details, "Протокол  ·  AmneziaWG " + profile.optString("protocol"), 14, MUTED, false);
         showStatus();
+    }
+
+    private static String routeText(JSONObject profile) {
+        String route = PresetPicker.route(profile);
+        return route.isEmpty() ? "По профилю кабинета" : route;
+    }
+
+    private static String presetCaption(JSONObject profile) {
+        String protocol = "AmneziaWG " + profile.optString("protocol");
+        var presets = profile.optJSONArray("presets");
+        if (presets != null)
+            for (int i = 0; i < presets.length(); i++) {
+                JSONObject p = presets.optJSONObject(i);
+                if (p != null && p.optBoolean("active"))
+                    return p.optString("name") + "  ·  " + protocol;
+            }
+        return protocol;
+    }
+
+    private void openPresets() {
+        if (displayedProfile == null || switching) return;
+        picker = new PresetPicker(this, displayedProfile);
+        picker.setOnDismissListener(d -> picker = null);
+        picker.open();
+    }
+
+    private void refreshNotice(String text, boolean ongoing) {
+        long seq = ++noticeSequence;
+        feedback.setText(text);
+        feedback.setVisibility(View.VISIBLE);
+        wash.animate().cancel();
+        wash.setAlpha(1f);
+        if (!ongoing) {
+            if (ValueAnimator.areAnimatorsEnabled())
+                wash.animate().alpha(0f).setDuration(850).start();
+            else wash.setAlpha(0f);
+            ui.postDelayed(
+                    () -> {
+                        if (seq == noticeSequence && !isDestroyed())
+                            feedback.setVisibility(View.GONE);
+                    },
+                    2500);
+        }
+    }
+
+    void changePreset(String challenge, long current, JSONObject preset) {
+        if (switching || displayedProfile == null) return;
+        previousRoute = routeText(displayedProfile);
+        previousCaption = presetCaption(displayedProfile);
+        switching = true;
+        showStatus();
+        worker.execute(
+                () -> {
+                    JSONObject result = null;
+                    String failure = null;
+                    try {
+                        result = panel.switchPreset(challenge, current, preset);
+                    } catch (Exception e) {
+                        failure =
+                                e instanceof java.io.IOException
+                                                && e.getMessage() != null
+                                                && e.getMessage().matches("(?s).*[А-Яа-яЁё].*")
+                                        ? e.getMessage()
+                                        : "Не удалось подтвердить смену пресета. Проверьте связь и"
+                                              + " обновите экран.";
+                    }
+                    JSONObject next = result;
+                    String error = failure;
+                    runOnUiThread(
+                            () -> {
+                                switching = false;
+                                if (isDestroyed()) return;
+                                if (error != null) {
+                                    nextPoll = 0;
+                                    draw();
+                                    message(error);
+                                    return;
+                                }
+                                if (TunnelService.running) {
+                                    awaitingConnection = next.optLong("connection");
+                                    startService(
+                                            new Intent(this, TunnelService.class)
+                                                    .setAction("reload"));
+                                }
+                                draw();
+                                if (!TunnelService.running) refreshNotice("Пресет изменён", false);
+                            });
+                });
+    }
+
+    private void refreshScreen(boolean manual) {
+        if (manual) {
+            manualRefresh = true;
+            swipe.setRefreshing(true);
+            refreshNotice("Обновляем…", true);
+        }
+        if (checking) return;
+        checking = true;
+        boolean bound = displayedProfile != null || code != null;
+        nextPoll = SystemClock.elapsedRealtime() + (code != null ? 4_000 : 15_000);
+        worker.execute(
+                () -> {
+                    String result;
+                    try {
+                        if (bound) {
+                            panel.refresh();
+                            result = "Пресеты обновлены";
+                        } else {
+                            BackendHealth.check(this, true);
+                            result =
+                                    switch (BackendHealth.status(this)) {
+                                        case "up" -> "Панель доступна";
+                                        case "offline" -> "Нет сети";
+                                        default -> "Связь пока не подтверждена";
+                                    };
+                        }
+                    } catch (Panel.Pending e) {
+                        result = "Ожидаем подтверждения привязки";
+                    } catch (Panel.Denied e) {
+                        result = "Доступ отозван";
+                    } catch (Exception e) {
+                        result = "Не удалось обновить данные";
+                    }
+                    String outcome = result;
+                    runOnUiThread(
+                            () -> {
+                                checking = false;
+                                if (isDestroyed()) return;
+                                boolean show = manualRefresh;
+                                manualRefresh = false;
+                                if (displayedRevision != panel.revision
+                                        || !displayedHealth.equals(BackendHealth.status(this)))
+                                    draw();
+                                swipe.setRefreshing(false);
+                                if (show) refreshNotice(outcome, false);
+                            });
+                });
     }
 
     private void outage(JSONObject data) {
@@ -450,11 +633,34 @@ public final class MainActivity extends Activity {
         if (connect != null) {
             boolean active = TunnelService.running;
             long since = TunnelService.connectedSince;
-            boolean verified = active && since > 0;
+            boolean waiting =
+                    awaitingConnection != 0
+                            && active
+                            && (TunnelService.verifiedConnection != awaitingConnection
+                                    || since == 0);
+            if (awaitingConnection != 0 && !waiting) {
+                awaitingConnection = 0;
+                if (displayedProfile != null && routeValue != null) {
+                    routeValue.setText(routeText(displayedProfile));
+                    routeCaption.setText(presetCaption(displayedProfile));
+                }
+                refreshNotice(active ? "Маршрут изменён" : "Пресет изменён", false);
+            }
+            if (waiting && routeValue != null && previousRoute != null) {
+                routeValue.setText(previousRoute);
+                routeCaption.setText(previousCaption);
+            }
+            boolean changing = switching || waiting;
+            if (presetButton != null) presetButton.setEnabled(!switching);
+            boolean verified = active && since > 0 && !changing;
             if (orbit != null) {
-                orbit.state(active, verified);
+                orbit.state(active || changing, verified);
                 tunnelTitle.setText(
-                        verified ? "VPN подключён" : active ? "Подключение VPN" : "VPN выключен");
+                        changing
+                                ? "Меняем маршрут"
+                                : verified
+                                        ? "VPN подключён"
+                                        : active ? "Подключение VPN" : "VPN выключен");
             }
             if (verified && orbit != null) {
                 long seconds = (android.os.SystemClock.elapsedRealtime() - since) / 1000;
@@ -708,31 +914,13 @@ public final class MainActivity extends Activity {
                         nextHealth = now + 60_000;
                         checkHealth(false);
                     }
-                    if (!BackendHealth.status(MainActivity.this).equals(displayedHealth)) draw();
+                    if (displayedRevision != panel.revision
+                            || !BackendHealth.status(MainActivity.this).equals(displayedHealth))
+                        draw();
                     if (!checking
+                            && !switching
                             && (code != null || connect != null)
-                            && !TunnelService.running
-                            && now >= nextPoll) {
-                        checking = true;
-                        nextPoll = now + (code != null ? 4000 : 120000);
-                        worker.execute(
-                                () -> {
-                                    boolean redraw = false;
-                                    try {
-                                        panel.refresh();
-                                        redraw = code != null;
-                                    } catch (Panel.Denied e) {
-                                        redraw = true;
-                                    } catch (Exception ignored) {
-                                    }
-                                    boolean change = redraw;
-                                    runOnUiThread(
-                                            () -> {
-                                                checking = false;
-                                                if (change && !isDestroyed()) draw();
-                                            });
-                                });
-                    }
+                            && now >= nextPoll) refreshScreen(false);
                     ui.postDelayed(this, 1000);
                 }
             };
@@ -741,6 +929,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        TunnelService.foregroundPolling = true;
         nextPoll = 0;
         nextHealth = android.os.SystemClock.elapsedRealtime() + 60_000;
         checkHealth(true);
@@ -756,6 +945,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        TunnelService.foregroundPolling = false;
         ui.removeCallbacks(tick);
         super.onPause();
     }

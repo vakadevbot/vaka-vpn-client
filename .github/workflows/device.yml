@@ -47,6 +47,8 @@ jobs:
             adb exec-out cat /sdcard/Pictures/VakaVPN-Test/device-name.png > device-name.png
             adb exec-out cat /sdcard/Pictures/VakaVPN-Test/pairing.png > pairing.png
             adb exec-out cat /sdcard/Pictures/VakaVPN-Test/settings.png > settings.png
+            adb exec-out cat /sdcard/Pictures/VakaVPN-Test/presets.png > presets.png
+            file presets.png | grep -q "PNG image data"
             file settings.png | grep -q "PNG image data"
             file device-name.png | grep -q "PNG image data"
             file pairing.png | grep -q "PNG image data"
@@ -57,6 +59,7 @@ jobs:
             device-name.png
             pairing.png
             settings.png
+            presets.png
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

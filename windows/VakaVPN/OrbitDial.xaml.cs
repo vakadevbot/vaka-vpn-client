@@ -45,7 +45,7 @@ public partial class OrbitDial : UserControl
         double dt = Math.Clamp((now - (lastFrame ?? now)).TotalSeconds, 0, .05);
         lastFrame = now;
         double blend = 1 - Math.Exp(-dt / .42);
-        velocity += ((working ? 39 : connected ? 10 : 0) - velocity) * blend;
+        velocity += ((working ? 48 : connected ? 12.5 : 0) - velocity) * blend;
         Rotation.Angle = (Rotation.Angle + velocity * dt) % 360;
         Halo.Opacity += ((connected ? 1 : 0) - Halo.Opacity) * blend;
         if (!working && !connected && velocity < .1 && Halo.Opacity < .004) {

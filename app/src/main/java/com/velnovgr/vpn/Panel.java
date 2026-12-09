@@ -36,6 +36,8 @@ final class Panel {
 
     private static Panel instance;
     final Vault vault;
+    private final Object profileRequests = new Object();
+    volatile long revision;
     private final Context context;
     private final ConnectivityManager networks;
 
@@ -205,6 +207,11 @@ final class Panel {
     }
 
     Reply get(String address, String bearer, int limit) throws IOException, InterruptedException {
+        return request(address, bearer, limit, null, null);
+    }
+
+    private Reply request(String address, String bearer, int limit, byte[] payload, String origin)
+            throws IOException, InterruptedException {
         return retryGet(
                 attempt -> {
                     Network path = null;
@@ -216,10 +223,25 @@ final class Panel {
                     try {
                         if (bearer != null)
                             c.setRequestProperty("Authorization", "Bearer " + bearer);
+                        if (payload != null) {
+                            c.setRequestMethod("POST");
+                            c.setRequestProperty("Origin", origin);
+                            c.setRequestProperty("Content-Type", "application/json");
+                            c.setDoOutput(true);
+                            c.setReadTimeout(90_000);
+                            c.setFixedLengthStreamingMode(payload.length);
+                            try (var out = c.getOutputStream()) {
+                                out.write(payload);
+                            }
+                        }
                         int status = c.getResponseCode();
+                        byte[] body = null;
+                        if (status == 200) body = read(c.getInputStream(), limit);
+                        else if (payload != null && c.getErrorStream() != null)
+                            body = read(c.getErrorStream(), 8192);
                         return new Reply(
                                 status,
-                                status == 200 ? read(c.getInputStream(), limit) : null,
+                                body,
                                 c.getHeaderField("X-Panel-Access-Proof"),
                                 c.getHeaderField("Retry-After"));
                     } finally {
@@ -229,12 +251,61 @@ final class Panel {
                 700);
     }
 
+    JSONObject switchPreset(String expectedChallenge, long expected, JSONObject preset)
+            throws Exception {
+        synchronized (profileRequests) {
+            JSONObject data = state();
+            String origin = vault.origin();
+            JSONObject profile = data.optJSONObject("profile");
+            if (!origin.equals(data.optString("origin"))
+                    || !expectedChallenge.equals(data.optString("challenge"))
+                    || profile == null
+                    || profile.optLong("connection") != expected
+                    || !profile.optBoolean("can_switch"))
+                throw new IOException("Подключение изменилось. Обновите список пресетов.");
+            byte[] body =
+                    new JSONObject()
+                            .put("connection", expected)
+                            .put("preset", preset.get("id"))
+                            .toString()
+                            .getBytes(StandardCharsets.UTF_8);
+            Reply reply =
+                    request(
+                            origin + "/api/portal/mobile/preset",
+                            data.getString("secret"),
+                            8192,
+                            body,
+                            origin);
+            if (reply.status() != 200) {
+                String reason = "Не удалось сменить пресет (HTTP " + reply.status() + ")";
+                if (reply.body() != null) {
+                    try {
+                        Object detail =
+                                new JSONObject(new String(reply.body(), StandardCharsets.UTF_8))
+                                        .opt("detail");
+                        if (detail instanceof String text && !text.trim().isEmpty()) reason = text;
+                    } catch (org.json.JSONException ignored) {
+                    }
+                }
+                throw new IOException(reason);
+            }
+            return fetchProfile();
+        }
+    }
+
     JSONObject refresh() throws Exception {
+        synchronized (profileRequests) {
+            return fetchProfile();
+        }
+    }
+
+    private JSONObject fetchProfile() throws Exception {
         JSONObject data = state();
         if (!vault.origin().equals(data.getString("origin")))
             throw new IOException("Ожидаем подтверждения адреса");
         String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
-        String address = data.getString("origin") + "/api/portal/mobile/profile?nonce=" + nonce;
+        String address =
+                data.getString("origin") + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
         Reply reply = get(address, data.getString("secret"), 262144);
         int status = reply.status();
         if (status == 401 || status == 410) {
@@ -257,8 +328,10 @@ final class Panel {
                     throw new IOException("Панель не подтвердила отзыв");
             }
             synchronized (this) {
-                if (data.getString("challenge").equals(state().optString("challenge")))
+                if (data.getString("challenge").equals(state().optString("challenge"))) {
                     vault.clear();
+                    revision++;
+                }
             }
             throw new Denied();
         }
@@ -291,7 +364,17 @@ final class Panel {
             throw new SecurityException("Профиль устарел");
         configs(profile);
         vault.save(data.put("profile", profile).put("key", key));
+        if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
         return profile;
+    }
+
+    private static String screenFields(JSONObject profile) {
+        JSONArray fields = new JSONArray();
+        for (String key :
+                new String[] {
+                    "connection", "account", "device", "protocol", "route", "presets", "can_switch"
+                }) fields.put(profile.opt(key));
+        return fields.toString();
     }
 
     private static boolean signed(String key, byte[] payload, String signature) throws Exception {
