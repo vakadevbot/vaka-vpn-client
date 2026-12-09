@@ -57,7 +57,9 @@ public partial class MainWindow
             if(previous!=message){request=Guid.NewGuid();previous=message;}
             input.IsEnabled=send.IsEnabled=false;feedback.Text="Отправляем…";
             try{
-                await Panel.WorkspaceAction(identity,$"connections/{current.Connection}/complaints",new {message,platform="windows",@event=request});
+                var result=await ClientFeedback.Post(identity,$"connections/{current.Connection}/complaints",new {message,platform="windows",@event=request});
+                if(!result.TryGetProperty("received",out var accepted) || accepted.ValueKind!=JsonValueKind.True)
+                    throw new InvalidDataException("Панель не подтвердила приём");
                 if(!send.IsVisible)return;
                 ShowRoute(this,new RoutedEventArgs());
                 var receipt=new NoticeDialog(this,"Жалоба отправлена",$"Мы рассмотрим обращение и разберёмся в проблеме с подключением «{name}».",false);

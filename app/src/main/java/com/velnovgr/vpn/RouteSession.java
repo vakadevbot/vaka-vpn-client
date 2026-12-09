@@ -111,16 +111,32 @@ final class RouteSession {
                     new Thread(
                                     () -> {
                                         try {
-                                            Panel.get(host)
-                                                    .workspaceAction(
-                                                            profile.getString("challenge"),
-                                                            "connections/"
-                                                                    + profile.getLong("connection")
-                                                                    + "/complaints",
-                                                            new JSONObject()
-                                                                    .put("event", last[1])
-                                                                    .put("platform", "android")
-                                                                    .put("message", message));
+                                            var reply =
+                                                    Panel.get(host)
+                                                            .feedback(
+                                                                    profile.getString("challenge"),
+                                                                    "connections/"
+                                                                            + profile.getLong(
+                                                                                    "connection")
+                                                                            + "/complaints",
+                                                                    new JSONObject()
+                                                                            .put("event", last[1])
+                                                                            .put(
+                                                                                    "platform",
+                                                                                    "android")
+                                                                            .put(
+                                                                                    "message",
+                                                                                    message));
+                                            if (reply.status() != 200
+                                                    || !new JSONObject(
+                                                                    new String(
+                                                                            reply.body(),
+                                                                            java.nio.charset
+                                                                                    .StandardCharsets
+                                                                                    .UTF_8))
+                                                            .optBoolean("received"))
+                                                throw new java.io.IOException(
+                                                        "Панель не подтвердила приём");
                                             host.runOnUiThread(
                                                     () -> {
                                                         if (host.isDestroyed() || !form.isShowing())
@@ -146,8 +162,8 @@ final class RouteSession {
                                                         host.label(
                                                                 card,
                                                                 "Мы рассмотрим обращение и"
-                                                                    + " разберёмся в проблеме с"
-                                                                    + " подключением «"
+                                                                        + " разберёмся в проблеме с"
+                                                                        + " подключением «"
                                                                         + name
                                                                         + "».",
                                                                 15,
@@ -179,7 +195,7 @@ final class RouteSession {
                                                         send.setEnabled(true);
                                                         status.setText(
                                                                 "Не удалось отправить жалобу."
-                                                                    + " Повторите попытку.");
+                                                                        + " Повторите попытку.");
                                                     });
                                         }
                                     },
