@@ -6,6 +6,10 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,394 +25,404 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 final class Panel {
-  static final class Denied extends IOException {}
+    static final class Denied extends IOException {}
 
-  static final class Pending extends IOException {}
+    static final class Pending extends IOException {}
 
-  private static Panel instance;
-  final Vault vault;
-  private final Object profileRequests = new Object();
-  volatile long revision;
-  private final Context context;
-  private final ConnectivityManager networks;
+    private static Panel instance;
+    final Vault vault;
+    private final Object profileRequests = new Object();
+    volatile long revision;
+    private final Context context;
+    private final ConnectivityManager networks;
 
-  static synchronized Panel get(Context c) {
-    if (instance == null) instance = new Panel(c.getApplicationContext());
-    return instance;
-  }
-
-  private Panel(Context context) {
-    this.context = context;
-    vault = new Vault(context);
-    networks = context.getSystemService(ConnectivityManager.class);
-  }
-
-  static String origin(String value) throws Exception {
-    URI u = new URI(value.trim()).parseServerAuthority();
-    if (!"https".equalsIgnoreCase(u.getScheme())
-        || u.getHost() == null
-        || u.getUserInfo() != null
-        || (u.getPort() != -1 && (u.getPort() < 1 || u.getPort() > 65535))
-        || u.getQuery() != null
-        || u.getFragment() != null
-        || !(u.getPath().isEmpty() || u.getPath().equals("/")))
-      throw new IllegalArgumentException("Укажите HTTPS-адрес без пути");
-    return "https://" + u.getRawAuthority().toLowerCase(Locale.ROOT);
-  }
-
-  static String hex(byte[] bytes) {
-    StringBuilder text = new StringBuilder(bytes.length * 2);
-    for (byte b : bytes) text.append(String.format(Locale.ROOT, "%02x", b & 255));
-    return text.toString();
-  }
-
-  synchronized JSONObject state() throws Exception {
-    return vault.read();
-  }
-
-  synchronized boolean adopt(String target, JSONObject proof) throws Exception {
-    if (!target.equals(proof.getString("origin"))
-        || !proof.getString("nonce").matches("[a-f0-9]{32}"))
-      throw new SecurityException("Ответ относится к другому адресу");
-    JSONObject data = state();
-    if (!data.has("origin") || target.equals(data.getString("origin"))) return true;
-    if (!data.has("key")) return false;
-    String message = "vpn-panel-health/v1\n" + target + "\n" + proof.getString("nonce");
-    if (!signed(
-        data.getString("key"),
-        message.getBytes(StandardCharsets.UTF_8),
-        proof.getString("signature"))) return false;
-    vault.save(data.put("origin", target));
-    return true;
-  }
-
-  synchronized Uri pair(String name) throws Exception {
-    if (name.trim().isEmpty() || name.trim().length() > 100)
-      throw new IllegalArgumentException("Введите название устройства");
-    byte[] nonce = new byte[32];
-    new SecureRandom().nextBytes(nonce);
-    String secret = hex(nonce);
-    String challenge =
-        hex(
-            MessageDigest.getInstance("SHA-256")
-                .digest(secret.getBytes(StandardCharsets.US_ASCII)));
-    long now = System.currentTimeMillis() / 1000;
-    JSONObject data =
-        new JSONObject()
-            .put("name", name.trim())
-            .put("origin", vault.origin())
-            .put("secret", secret)
-            .put("challenge", challenge)
-            .put("created", now);
-    vault.save(data);
-    return pairUri(data);
-  }
-
-  static Uri pairUri(JSONObject data) throws Exception {
-    String fragment =
-        new Uri.Builder()
-            .appendQueryParameter("pair", data.getString("challenge"))
-            .appendQueryParameter("time", String.valueOf(data.getLong("created")))
-            .appendQueryParameter("platform", "android")
-            .appendQueryParameter("versions", String.join(",", Engines.vpn.versions()))
-            .appendQueryParameter("name", data.getString("name"))
-            .build()
-            .getEncodedQuery();
-    return Uri.parse(data.getString("origin") + "/#" + fragment);
-  }
-
-  Network network(boolean vpn) {
-    Network active = networks.getActiveNetwork();
-    if (matches(active, vpn)) return active;
-    for (Network n : networks.getAllNetworks()) if (matches(n, vpn)) return n;
-    return null;
-  }
-
-  boolean hasInternet() {
-    for (Network n : networks.getAllNetworks()) {
-      NetworkCapabilities caps = networks.getNetworkCapabilities(n);
-      if (caps != null
-          && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-          && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return true;
+    static synchronized Panel get(Context c) {
+        if (instance == null) instance = new Panel(c.getApplicationContext());
+        return instance;
     }
-    return false;
-  }
 
-  private boolean matches(Network n, boolean vpn) {
-    NetworkCapabilities caps = n == null ? null : networks.getNetworkCapabilities(n);
-    return caps != null
-        && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == vpn;
-  }
-
-  static HttpURLConnection open(Network net, String address) throws IOException {
-    URL url = new URL(address);
-    HttpURLConnection c =
-        (HttpURLConnection) (net == null ? url.openConnection() : net.openConnection(url));
-    c.setConnectTimeout(5000);
-    c.setReadTimeout(7000);
-    c.setInstanceFollowRedirects(false);
-    c.setUseCaches(false);
-    return c;
-  }
-
-  static byte[] read(InputStream stream, int limit) throws IOException {
-    try (InputStream input = stream;
-        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-      byte[] buf = new byte[8192];
-      int len;
-      while ((len = input.read(buf)) >= 0) {
-        if (out.size() + len > limit) throw new IOException("Слишком большой ответ");
-        out.write(buf, 0, len);
-      }
-      return out.toByteArray();
+    private Panel(Context context) {
+        this.context = context;
+        vault = new Vault(context);
+        networks = context.getSystemService(ConnectivityManager.class);
     }
-  }
 
-  record Reply(int status, byte[] body, String accessProof, String retryAfter) {}
-
-  interface GetAttempt {
-    Reply run(int attempt) throws IOException;
-  }
-
-  static Reply retryGet(GetAttempt request, long baseDelayMs)
-      throws IOException, InterruptedException {
-    for (int attempt = 0; ; attempt++) {
-      long delay = baseDelayMs << attempt;
-      try {
-        Reply reply = request.run(attempt);
-        int status = reply.status();
-        if (attempt == 2 || !(status == 408 || status == 429 || status >= 500 && status <= 599))
-          return reply;
-        if (reply.retryAfter() != null) {
-          // Let the next polling round handle a longer server-requested cooldown.
-          String seconds = reply.retryAfter().trim();
-          if (!seconds.matches("[0-3]")) return reply;
-          delay = Math.max(delay, Integer.parseInt(seconds) * 1000L);
-        }
-      } catch (SSLHandshakeException | SSLPeerUnverifiedException e) {
-        throw e;
-      } catch (IOException e) {
-        if (attempt == 2) throw e;
-      }
-      Thread.sleep(delay);
+    static String origin(String value) throws Exception {
+        URI u = new URI(value.trim()).parseServerAuthority();
+        if (!"https".equalsIgnoreCase(u.getScheme())
+                || u.getHost() == null
+                || u.getUserInfo() != null
+                || (u.getPort() != -1 && (u.getPort() < 1 || u.getPort() > 65535))
+                || u.getQuery() != null
+                || u.getFragment() != null
+                || !(u.getPath().isEmpty() || u.getPath().equals("/")))
+            throw new IllegalArgumentException("Укажите HTTPS-адрес без пути");
+        return "https://" + u.getRawAuthority().toLowerCase(Locale.ROOT);
     }
-  }
 
-  Reply get(String address, String bearer, int limit) throws IOException, InterruptedException {
-    return request(address, bearer, limit, null, null);
-  }
-
-  private Reply request(String address, String bearer, int limit, byte[] payload, String origin)
-      throws IOException, InterruptedException {
-    return retryGet(
-        attempt -> {
-          Network path = null;
-          if (attempt == 1) {
-            Network active = networks.getActiveNetwork();
-            path = network(!matches(active, true));
-          }
-          HttpURLConnection c = open(path, address);
-          try {
-            if (bearer != null) c.setRequestProperty("Authorization", "Bearer " + bearer);
-            if (payload != null) {
-              c.setRequestMethod("POST");
-              c.setRequestProperty("Origin", origin);
-              c.setRequestProperty("Content-Type", "application/json");
-              c.setDoOutput(true);
-              c.setReadTimeout(90_000);
-              c.setFixedLengthStreamingMode(payload.length);
-              try (var out = c.getOutputStream()) {
-                out.write(payload);
-              }
-            }
-            int status = c.getResponseCode();
-            byte[] body = null;
-            if (status == 200) body = read(c.getInputStream(), limit);
-            else if (payload != null && c.getErrorStream() != null)
-              body = read(c.getErrorStream(), 8192);
-            return new Reply(
-                status,
-                body,
-                c.getHeaderField("X-Panel-Access-Proof"),
-                c.getHeaderField("Retry-After"));
-          } finally {
-            c.disconnect();
-          }
-        },
-        700);
-  }
-
-  JSONObject switchPreset(String expectedChallenge, long expected, JSONObject preset)
-      throws Exception {
-    synchronized (profileRequests) {
-      JSONObject data = state();
-      String origin = vault.origin();
-      JSONObject profile = data.optJSONObject("profile");
-      if (!origin.equals(data.optString("origin"))
-          || !expectedChallenge.equals(data.optString("challenge"))
-          || profile == null
-          || profile.optLong("connection") != expected
-          || !profile.optBoolean("can_switch"))
-        throw new IOException("Подключение изменилось. Обновите список пресетов.");
-      byte[] body =
-          new JSONObject()
-              .put("connection", expected)
-              .put("preset", preset.get("id"))
-              .toString()
-              .getBytes(StandardCharsets.UTF_8);
-      Reply reply =
-          request(
-              origin + "/api/portal/mobile/preset", data.getString("secret"), 8192, body, origin);
-      if (reply.status() != 200) {
-        String reason = "Не удалось сменить пресет (HTTP " + reply.status() + ")";
-        if (reply.body() != null) {
-          try {
-            Object detail =
-                new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)).opt("detail");
-            if (detail instanceof String text && !text.trim().isEmpty()) reason = text;
-          } catch (org.json.JSONException ignored) {
-          }
-        }
-        throw new IOException(reason);
-      }
-      return fetchProfile();
+    static String hex(byte[] bytes) {
+        StringBuilder text = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) text.append(String.format(Locale.ROOT, "%02x", b & 255));
+        return text.toString();
     }
-  }
 
-  JSONObject refresh() throws Exception {
-    synchronized (profileRequests) {
-      return fetchProfile();
+    synchronized JSONObject state() throws Exception {
+        return vault.read();
     }
-  }
 
-  private JSONObject fetchProfile() throws Exception {
-    JSONObject data = state();
-    if (!vault.origin().equals(data.getString("origin")))
-      throw new IOException("Ожидаем подтверждения адреса");
-    String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
-    String address =
-        data.getString("origin") + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
-    Reply reply = get(address, data.getString("secret"), 262144);
-    int status = reply.status();
-    if (status == 401 || status == 410) {
-      if (status == 401 && !data.has("profile")) throw new Pending();
-      if (data.has("profile")) {
-        String message =
-            "vpn-panel-access/v1\n"
-                + data.getString("origin")
-                + "\n"
-                + data.getString("challenge")
-                + "\n"
-                + nonce
-                + "\n"
-                + status;
-        if (reply.accessProof() == null
-            || !signed(
+    synchronized boolean adopt(String target, JSONObject proof) throws Exception {
+        if (!target.equals(proof.getString("origin"))
+                || !proof.getString("nonce").matches("[a-f0-9]{32}"))
+            throw new SecurityException("Ответ относится к другому адресу");
+        JSONObject data = state();
+        if (!data.has("origin") || target.equals(data.getString("origin"))) return true;
+        if (!data.has("key")) return false;
+        String message = "vpn-panel-health/v1\n" + target + "\n" + proof.getString("nonce");
+        if (!signed(
                 data.getString("key"),
                 message.getBytes(StandardCharsets.UTF_8),
-                reply.accessProof())) throw new IOException("Панель не подтвердила отзыв");
-      }
-      synchronized (this) {
-        if (data.getString("challenge").equals(state().optString("challenge"))) {
-          vault.clear();
-          revision++;
-        }
-      }
-      throw new Denied();
+                proof.getString("signature"))) return false;
+        vault.save(data.put("origin", target));
+        return true;
     }
-    if (status != 200) throw new IOException("Панель вернула " + status);
-    JSONObject profile =
-        verifyAndSave(data, new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)));
-    BackendHealth.reachable(context, data.getString("origin"));
-    return profile;
-  }
 
-  private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope)
-      throws Exception {
-    JSONObject data = state();
-    String challenge = data.getString("challenge");
-    String key = envelope.getString("key");
-    if (!vault.origin().equals(data.getString("origin"))
-        || !data.getString("origin").equals(requested.getString("origin"))
-        || !challenge.equals(requested.getString("challenge"))
-        || !data.optString("key", key).equals(key))
-      throw new SecurityException("Изменилась привязка устройства");
-    byte[] payload = Base64.decode(envelope.getString("payload"), Base64.DEFAULT);
-    if (!signed(key, payload, envelope.getString("signature")))
-      throw new SecurityException("Подпись отклонена");
-    JSONObject profile = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-    JSONObject old = data.optJSONObject("profile");
-    if (profile.getInt("version") != 1
-        || !challenge.equals(profile.getString("challenge"))
-        || (old != null && profile.getLong("issued") < old.getLong("issued")))
-      throw new SecurityException("Профиль устарел");
-    configs(profile);
-    String event = profile.optString("entryRevision");
-    if (old != null && !event.isEmpty() && !event.equals(old.optString("entryRevision")))
-      data.put("entryNotice", profile.optString("entryMessage"));
-    vault.save(data.put("profile", profile).put("key", key));
-    if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
-    return profile;
-  }
-
-  synchronized String entryNotice() {
-    try {
-      return state().optString("entryNotice");
-    } catch (Exception ignored) {
-      return "";
-    }
-  }
-
-  synchronized void dismissEntryNotice(String expected) {
-    try {
-      JSONObject data = state();
-      if (expected.equals(data.optString("entryNotice"))) {
-        data.remove("entryNotice");
+    synchronized Uri pair(String name) throws Exception {
+        if (name.trim().isEmpty() || name.trim().length() > 100)
+            throw new IllegalArgumentException("Введите название устройства");
+        byte[] nonce = new byte[32];
+        new SecureRandom().nextBytes(nonce);
+        String secret = hex(nonce);
+        String challenge =
+                hex(
+                        MessageDigest.getInstance("SHA-256")
+                                .digest(secret.getBytes(StandardCharsets.US_ASCII)));
+        long now = System.currentTimeMillis() / 1000;
+        JSONObject data =
+                new JSONObject()
+                        .put("name", name.trim())
+                        .put("origin", vault.origin())
+                        .put("secret", secret)
+                        .put("challenge", challenge)
+                        .put("created", now);
         vault.save(data);
-      }
-    } catch (Exception ignored) {
+        return pairUri(data);
     }
-  }
 
-  private static String screenFields(JSONObject profile) {
-    JSONArray fields = new JSONArray();
-    for (String key :
-        new String[] {
-          "connection",
-          "account",
-          "device",
-          "protocol",
-          "route",
-          "presets",
-          "can_switch",
-          "entryRevision"
-        }) fields.put(profile.opt(key));
-    return fields.toString();
-  }
+    static Uri pairUri(JSONObject data) throws Exception {
+        String fragment =
+                new Uri.Builder()
+                        .appendQueryParameter("pair", data.getString("challenge"))
+                        .appendQueryParameter("time", String.valueOf(data.getLong("created")))
+                        .appendQueryParameter("platform", "android")
+                        .appendQueryParameter("versions", String.join(",", Engines.vpn.versions()))
+                        .appendQueryParameter("name", data.getString("name"))
+                        .build()
+                        .getEncodedQuery();
+        return Uri.parse(data.getString("origin") + "/#" + fragment);
+    }
 
-  private static boolean signed(String key, byte[] payload, String signature) throws Exception {
-    Signature verifier = Signature.getInstance("SHA256withECDSA");
-    verifier.initVerify(
-        KeyFactory.getInstance("EC")
-            .generatePublic(new X509EncodedKeySpec(Base64.decode(key, Base64.DEFAULT))));
-    verifier.update(payload);
-    return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
-  }
+    Network network(boolean vpn) {
+        Network active = networks.getActiveNetwork();
+        if (matches(active, vpn)) return active;
+        for (Network n : networks.getAllNetworks()) if (matches(n, vpn)) return n;
+        return null;
+    }
 
-  static List<String> configs(JSONObject profile) throws Exception {
-    if (!Engines.vpn.format().equals(profile.getString("format"))
-        || !Engines.vpn.versions().contains(profile.getString("protocol")))
-      throw new IOException("Для этого протокола требуется обновление приложения");
-    JSONArray relays = profile.getJSONArray("relays");
-    List<String> addresses = new ArrayList<>();
-    for (int i = 0; i < relays.length(); i++) addresses.add(relays.getString(i));
-    return Engines.vpn.candidates(profile.getString("config"), addresses);
-  }
+    boolean hasInternet() {
+        for (Network n : networks.getAllNetworks()) {
+            NetworkCapabilities caps = networks.getNetworkCapabilities(n);
+            if (caps != null
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                return true;
+        }
+        return false;
+    }
+
+    private boolean matches(Network n, boolean vpn) {
+        NetworkCapabilities caps = n == null ? null : networks.getNetworkCapabilities(n);
+        return caps != null
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == vpn;
+    }
+
+    static HttpURLConnection open(Network net, String address) throws IOException {
+        URL url = new URL(address);
+        HttpURLConnection c =
+                (HttpURLConnection) (net == null ? url.openConnection() : net.openConnection(url));
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(7000);
+        c.setInstanceFollowRedirects(false);
+        c.setUseCaches(false);
+        return c;
+    }
+
+    static byte[] read(InputStream stream, int limit) throws IOException {
+        try (InputStream input = stream;
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = input.read(buf)) >= 0) {
+                if (out.size() + len > limit) throw new IOException("Слишком большой ответ");
+                out.write(buf, 0, len);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    record Reply(int status, byte[] body, String accessProof, String retryAfter) {}
+
+    interface GetAttempt {
+        Reply run(int attempt) throws IOException;
+    }
+
+    static Reply retryGet(GetAttempt request, long baseDelayMs)
+            throws IOException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            long delay = baseDelayMs << attempt;
+            try {
+                Reply reply = request.run(attempt);
+                int status = reply.status();
+                if (attempt == 2
+                        || !(status == 408 || status == 429 || status >= 500 && status <= 599))
+                    return reply;
+                if (reply.retryAfter() != null) {
+                    // Let the next polling round handle a longer server-requested cooldown.
+                    String seconds = reply.retryAfter().trim();
+                    if (!seconds.matches("[0-3]")) return reply;
+                    delay = Math.max(delay, Integer.parseInt(seconds) * 1000L);
+                }
+            } catch (SSLHandshakeException | SSLPeerUnverifiedException e) {
+                throw e;
+            } catch (IOException e) {
+                if (attempt == 2) throw e;
+            }
+            Thread.sleep(delay);
+        }
+    }
+
+    Reply get(String address, String bearer, int limit) throws IOException, InterruptedException {
+        return request(address, bearer, limit, null, null);
+    }
+
+    private Reply request(String address, String bearer, int limit, byte[] payload, String origin)
+            throws IOException, InterruptedException {
+        return retryGet(
+                attempt -> {
+                    Network path = null;
+                    if (attempt == 1) {
+                        Network active = networks.getActiveNetwork();
+                        path = network(!matches(active, true));
+                    }
+                    HttpURLConnection c = open(path, address);
+                    try {
+                        if (bearer != null)
+                            c.setRequestProperty("Authorization", "Bearer " + bearer);
+                        if (payload != null) {
+                            c.setRequestMethod("POST");
+                            c.setRequestProperty("Origin", origin);
+                            c.setRequestProperty("Content-Type", "application/json");
+                            c.setDoOutput(true);
+                            c.setReadTimeout(90_000);
+                            c.setFixedLengthStreamingMode(payload.length);
+                            try (var out = c.getOutputStream()) {
+                                out.write(payload);
+                            }
+                        }
+                        int status = c.getResponseCode();
+                        byte[] body = null;
+                        if (status == 200) body = read(c.getInputStream(), limit);
+                        else if (payload != null && c.getErrorStream() != null)
+                            body = read(c.getErrorStream(), 8192);
+                        return new Reply(
+                                status,
+                                body,
+                                c.getHeaderField("X-Panel-Access-Proof"),
+                                c.getHeaderField("Retry-After"));
+                    } finally {
+                        c.disconnect();
+                    }
+                },
+                700);
+    }
+
+    JSONObject switchPreset(String expectedChallenge, long expected, JSONObject preset)
+            throws Exception {
+        synchronized (profileRequests) {
+            JSONObject data = state();
+            String origin = vault.origin();
+            JSONObject profile = data.optJSONObject("profile");
+            if (!origin.equals(data.optString("origin"))
+                    || !expectedChallenge.equals(data.optString("challenge"))
+                    || profile == null
+                    || profile.optLong("connection") != expected
+                    || !profile.optBoolean("can_switch"))
+                throw new IOException("Подключение изменилось. Обновите список пресетов.");
+            byte[] body =
+                    new JSONObject()
+                            .put("connection", expected)
+                            .put("preset", preset.get("id"))
+                            .toString()
+                            .getBytes(StandardCharsets.UTF_8);
+            Reply reply =
+                    request(
+                            origin + "/api/portal/mobile/preset",
+                            data.getString("secret"),
+                            8192,
+                            body,
+                            origin);
+            if (reply.status() != 200) {
+                String reason = "Не удалось сменить пресет (HTTP " + reply.status() + ")";
+                if (reply.body() != null) {
+                    try {
+                        Object detail =
+                                new JSONObject(new String(reply.body(), StandardCharsets.UTF_8))
+                                        .opt("detail");
+                        if (detail instanceof String text && !text.trim().isEmpty()) reason = text;
+                    } catch (org.json.JSONException ignored) {
+                    }
+                }
+                throw new IOException(reason);
+            }
+            return fetchProfile();
+        }
+    }
+
+    JSONObject refresh() throws Exception {
+        synchronized (profileRequests) {
+            return fetchProfile();
+        }
+    }
+
+    private JSONObject fetchProfile() throws Exception {
+        JSONObject data = state();
+        if (!vault.origin().equals(data.getString("origin")))
+            throw new IOException("Ожидаем подтверждения адреса");
+        String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
+        String address =
+                data.getString("origin") + "/api/portal/mobile/profile?catalog=true&nonce=" + nonce;
+        Reply reply = get(address, data.getString("secret"), 262144);
+        int status = reply.status();
+        if (status == 401 || status == 410) {
+            if (status == 401 && !data.has("profile")) throw new Pending();
+            if (data.has("profile")) {
+                String message =
+                        "vpn-panel-access/v1\n"
+                                + data.getString("origin")
+                                + "\n"
+                                + data.getString("challenge")
+                                + "\n"
+                                + nonce
+                                + "\n"
+                                + status;
+                if (reply.accessProof() == null
+                        || !signed(
+                                data.getString("key"),
+                                message.getBytes(StandardCharsets.UTF_8),
+                                reply.accessProof()))
+                    throw new IOException("Панель не подтвердила отзыв");
+            }
+            synchronized (this) {
+                if (data.getString("challenge").equals(state().optString("challenge"))) {
+                    vault.clear();
+                    revision++;
+                }
+            }
+            throw new Denied();
+        }
+        if (status != 200) throw new IOException("Панель вернула " + status);
+        JSONObject profile =
+                verifyAndSave(
+                        data, new JSONObject(new String(reply.body(), StandardCharsets.UTF_8)));
+        BackendHealth.reachable(context, data.getString("origin"));
+        return profile;
+    }
+
+    private synchronized JSONObject verifyAndSave(JSONObject requested, JSONObject envelope)
+            throws Exception {
+        JSONObject data = state();
+        String challenge = data.getString("challenge");
+        String key = envelope.getString("key");
+        if (!vault.origin().equals(data.getString("origin"))
+                || !data.getString("origin").equals(requested.getString("origin"))
+                || !challenge.equals(requested.getString("challenge"))
+                || !data.optString("key", key).equals(key))
+            throw new SecurityException("Изменилась привязка устройства");
+        byte[] payload = Base64.decode(envelope.getString("payload"), Base64.DEFAULT);
+        if (!signed(key, payload, envelope.getString("signature")))
+            throw new SecurityException("Подпись отклонена");
+        JSONObject profile = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+        JSONObject old = data.optJSONObject("profile");
+        if (profile.getInt("version") != 1
+                || !challenge.equals(profile.getString("challenge"))
+                || (old != null && profile.getLong("issued") < old.getLong("issued")))
+            throw new SecurityException("Профиль устарел");
+        configs(profile);
+        String event = profile.optString("entryRevision");
+        if (old != null && !event.isEmpty() && !event.equals(old.optString("entryRevision")))
+            data.put("entryNotice", profile.optString("entryMessage"));
+        vault.save(data.put("profile", profile).put("key", key));
+        if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
+        return profile;
+    }
+
+    synchronized String entryNotice() {
+        try {
+            return state().optString("entryNotice");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    synchronized void dismissEntryNotice(String expected) {
+        try {
+            JSONObject data = state();
+            if (expected.equals(data.optString("entryNotice"))) {
+                data.remove("entryNotice");
+                vault.save(data);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String screenFields(JSONObject profile) {
+        JSONArray fields = new JSONArray();
+        for (String key :
+                new String[] {
+                    "connection",
+                    "account",
+                    "device",
+                    "protocol",
+                    "route",
+                    "presets",
+                    "can_switch",
+                    "entryRevision"
+                }) fields.put(profile.opt(key));
+        return fields.toString();
+    }
+
+    private static boolean signed(String key, byte[] payload, String signature) throws Exception {
+        Signature verifier = Signature.getInstance("SHA256withECDSA");
+        verifier.initVerify(
+                KeyFactory.getInstance("EC")
+                        .generatePublic(
+                                new X509EncodedKeySpec(Base64.decode(key, Base64.DEFAULT))));
+        verifier.update(payload);
+        return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
+    }
+
+    static List<String> configs(JSONObject profile) throws Exception {
+        if (!Engines.vpn.format().equals(profile.getString("format"))
+                || !Engines.vpn.versions().contains(profile.getString("protocol")))
+            throw new IOException("Для этого протокола требуется обновление приложения");
+        JSONArray relays = profile.getJSONArray("relays");
+        List<String> addresses = new ArrayList<>();
+        for (int i = 0; i < relays.length(); i++) addresses.add(relays.getString(i));
+        return Engines.vpn.candidates(profile.getString("config"), addresses);
+    }
 }
