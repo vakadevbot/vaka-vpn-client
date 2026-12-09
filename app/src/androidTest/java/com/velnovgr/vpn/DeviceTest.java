@@ -74,10 +74,15 @@ public class DeviceTest {
                         assertNotNull(list);
                         assertTrue(list.getCount() > 0);
                         android.graphics.Rect visible = new android.graphics.Rect();
-                        assertTrue(list.getGlobalVisibleRect(visible));
-                        int[] screen = new int[2];
-                        frontWindow().getLocationOnScreen(screen);
-                        int bottomGap = screen[1] + frontWindow().getHeight() - visible.bottom;
+                        assertTrue(list.getLocalVisibleRect(visible));
+                        int[] listOrigin = new int[2], windowOrigin = new int[2];
+                        list.getLocationOnScreen(listOrigin);
+                        View window = a.getWindow().getDecorView();
+                        window.getLocationOnScreen(windowOrigin);
+                        int bottomGap =
+                                windowOrigin[1]
+                                        + window.getHeight()
+                                        - (listOrigin[1] + visible.bottom);
                         assertTrue(
                                 "Journal should reach the bottom of the window: " + bottomGap,
                                 bottomGap < a.dp(90));
