@@ -68,7 +68,10 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => {
             if(state.ResumeAfterUpdate is {} old && old!=typeof(MainWindow).Assembly.GetName().Version!.ToString(3) && profile!=null){
                 try {
-                    if(!Amnezia.IsActive(Amnezia.Status()))await Task.Run(()=>Amnezia.Request("--connect",selectedEntryIndex));
+                    if(!Amnezia.IsActive(Amnezia.Status())){
+                        int entry=Amnezia.PreparedEntryIndex(profile) ?? selectedEntryIndex;
+                        await Task.Run(()=>Amnezia.Request("--connect",entry));
+                    }
                     TunnelIntent(true);
                     Save(state with {ResumeAfterUpdate=null});
                 } catch(Exception){Message.Text="Не удалось восстановить VPN после обновления.";}
@@ -830,6 +833,7 @@ public partial class MainWindow : Window
         string endpoint=profile==null?"":EntryHost(Amnezia.ForEntry(profile.Config, selectedIndex>0 && selectedIndex<=profile.Relays.Length?profile.Relays[selectedIndex-1]:null));
         ClientJournal.Record("VPN · Запрошено переключение"+(endpoint.Length>0?" · Вход "+endpoint:""));
         await Dispatcher.Yield(DispatcherPriority.Render);
+        if(up && state.ResumeAfterUpdate!=null) Save(state with {ResumeAfterUpdate=null});
         TunnelIntent(!up);
         int index = selectedEntryIndex;
         Draw();

@@ -2082,13 +2082,15 @@ public final class MainActivity extends Activity {
     private void updateControls() {
         if (updateButton == null && updateBanner == null) return;
         boolean installing = AppUpdate.downloading || AppUpdate.pending(this);
-        boolean confirm = installing && AppUpdate.confirmation != null;
+        boolean confirm = installing && AppUpdate.awaitsConfirmation(this);
         String installText =
                 AppUpdate.downloading
                                 && AppUpdate.progress >= 0
                                 && AppUpdate.status.startsWith("Загрузка")
                         ? "Загрузка · " + AppUpdate.progress + "%"
-                        : AppUpdate.status.isEmpty() ? "Установка…" : AppUpdate.status;
+                        : confirm
+                                ? "Подтвердите установку"
+                                : AppUpdate.status.isEmpty() ? "Установка…" : AppUpdate.status;
         for (Button b : new Button[] {updateBanner, updateButton})
             if (b != null) {
                 b.setEnabled(confirm || (!installing && !checkingUpdate));
@@ -2157,8 +2159,7 @@ public final class MainActivity extends Activity {
                     11);
             return;
         }
-        if (AppUpdate.confirmation != null) startActivity(AppUpdate.confirmation);
-        else AppUpdate.start(this, update);
+        AppUpdate.continueInstallation(this, update);
         updateControls();
     }
 

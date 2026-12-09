@@ -41,6 +41,32 @@ public final class AppUpdate extends BroadcastReceiver {
         return id >= 0 && c.getPackageManager().getPackageInstaller().getSessionInfo(id) != null;
     }
 
+    static boolean awaitsConfirmation(Context c) {
+        return c.getSharedPreferences(STORE, 0).getBoolean("awaiting", false) && pending(c);
+    }
+
+    static void continueInstallation(MainActivity activity, Updates.Release release) {
+        if (confirmation != null) {
+            activity.startActivity(confirmation);
+            return;
+        }
+        // Android can reclaim this process while its permission prompt is open.
+        // On an explicit retry, replace only our own pending update session.
+        if (awaitsConfirmation(activity)) {
+            var prefs = activity.getSharedPreferences(STORE, 0);
+            try {
+                activity.getPackageManager()
+                        .getPackageInstaller()
+                        .abandonSession(prefs.getInt("session", -1));
+            } catch (RuntimeException error) {
+                ClientErrors.report(activity, "Не удалось повторить установку");
+                return;
+            }
+            prefs.edit().remove("session").remove("awaiting").commit();
+        }
+        start(activity, release);
+    }
+
     static void enableVpn(Context c, boolean enable) {
         c.getSharedPreferences(STORE, 0)
                 .edit()
@@ -102,12 +128,18 @@ public final class AppUpdate extends BroadcastReceiver {
                             var reply = PendingIntent.getBroadcast(c, sessionId, result, flags);
                             c.getSharedPreferences(STORE, 0)
                                     .edit()
+                                    .remove("awaiting")
                                     .putInt("session", sessionId)
                                     .commit();
                             session.commit(reply.getIntentSender());
                         }
                     } catch (Exception error) {
-                        if (sessionId >= 0) installer.abandonSession(sessionId);
+                        if (sessionId >= 0) {
+                            try {
+                                installer.abandonSession(sessionId);
+                            } catch (RuntimeException ignored) {
+                            }
+                        }
                         status = "Не удалось установить обновление";
                         ClientErrors.report(c, status);
                     } finally {
@@ -140,6 +172,7 @@ public final class AppUpdate extends BroadcastReceiver {
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
             prefs.edit()
                     .remove("session")
+                    .remove("awaiting")
                     .putBoolean("resume", prefs.getBoolean("vpnIntent", false))
                     .commit();
             resumeVpn(c);
@@ -154,6 +187,7 @@ public final class AppUpdate extends BroadcastReceiver {
         if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent prompt = intent.getParcelableExtra(Intent.EXTRA_INTENT);
             if (prompt == null) return;
+            prefs.edit().putBoolean("awaiting", true).commit();
             confirmation = prompt;
             status = "Подтвердите установку";
             if (foreground != null) {
@@ -179,7 +213,7 @@ public final class AppUpdate extends BroadcastReceiver {
                             .setAutoCancel(true)
                             .build());
         } else {
-            prefs.edit().remove("session").apply();
+            prefs.edit().remove("session").remove("awaiting").commit();
             confirmation = null;
             notifications.cancel(23);
             status =

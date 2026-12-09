@@ -16,6 +16,7 @@ final class RefreshPage extends LinearLayout {
         super(context);
         this.refresh = refresh;
         setOrientation(VERTICAL);
+        setClickable(true);
     }
 
     private boolean scrollsAt(View v, float x, float y, int direction) {

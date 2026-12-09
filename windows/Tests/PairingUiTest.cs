@@ -131,7 +131,7 @@ internal static class PairingUiTest
             var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,120)
                 {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent};
             content.RaiseEvent(wheel);
-            if(!((FrameworkElement)window.FindName("WorkspaceCard")).IsVisible)
+            if(!wheel.Handled || !Equals(((Button)window.FindName("ConnectionsDot")).Content,"●"))
                 throw new Exception("Scrolling up must move right to connections");
             Click((Button)window.FindName("HomeDot"));
             window.Width=462;window.Height=558;window.UpdateLayout();

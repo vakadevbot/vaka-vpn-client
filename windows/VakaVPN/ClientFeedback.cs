@@ -28,7 +28,12 @@ internal static class ClientFeedback
     }
     internal static void Enqueue(Identity d,string path,object data){
         try {
-            lock(Gate){var q=Load();q.Add(new(Guid.NewGuid(),d.Challenge,path,JsonSerializer.SerializeToElement(data)));Save(q.TakeLast(128).ToList());}
+            lock(Gate){
+                var q=Load();
+                q.Add(new(Guid.NewGuid(),d.Challenge,path,JsonSerializer.SerializeToElement(data)));
+                if(q.Count>128) q.RemoveAt(Math.Max(0,q.FindIndex(item=>item.Path=="throughput")));
+                Save(q);
+            }
         } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return;}
         _=Flush(d);
     }
