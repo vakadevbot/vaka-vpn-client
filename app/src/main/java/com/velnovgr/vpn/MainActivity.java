@@ -510,8 +510,8 @@ public final class MainActivity extends Activity {
             if (routes.length() > 0)
                 button(
                                 card,
-                                "Создать подключение",
-                                true,
+                                "＋ Новое подключение",
+                                false,
                                 () -> {
                                     picker =
                                             new PresetPicker(
@@ -756,7 +756,9 @@ public final class MainActivity extends Activity {
         label(card, "Маршруты", 26, Color.WHITE, true);
         label(
                 card,
-                profile.optString("connectionName", profile.optString("device")),
+                profile.has("connectionName")
+                        ? profile.optString("connectionName") + " · " + profile.optString("device")
+                        : profile.optString("device"),
                 14,
                 MUTED,
                 false);
@@ -1707,7 +1709,7 @@ public final class MainActivity extends Activity {
             menuRow(
                     box,
                     "Обновления",
-                    "Версия " + BuildConfig.VERSION_NAME,
+                    "VakaVPN " + BuildConfig.VERSION_NAME,
                     R.drawable.orbita_refresh,
                     this::updatesPage);
             menuRow(
