@@ -62,7 +62,14 @@ public final class MainActivity extends Activity {
     private String targetRoute, targetName;
     private TextView routeLabel, deviceLabel;
     private long noticeSequence;
-    private Button presetButton;
+    private Button cancelPreset;
+    private String switchOperation, sentOperation;
+    private volatile long switchSequence;
+    private boolean undoing;
+
+    boolean canChooseRoute(JSONObject preset) {
+        return !preset.optBoolean("active") || switchOperation != null;
+    }
 
     @Override
     public void onCreate(Bundle saved) {
@@ -144,7 +151,7 @@ public final class MainActivity extends Activity {
         displayedHealth = BackendHealth.status(this);
         displayedRevision = panel.revision;
         displayedProfile = null;
-        presetButton = null;
+        cancelPreset = null;
         routeValue = null;
         routeCaption = null;
         retryConnection = null;
@@ -408,8 +415,17 @@ public final class MainActivity extends Activity {
                                     : View.VISIBLE);
                 });
         if (profile.has("presets")) {
-            presetButton = button(details, "Сменить маршрут", false, () -> openPresets());
-            presetButton.setEnabled(!switching);
+            button(details, "Сменить маршрут", false, this::openPresets);
+            cancelPreset =
+                    button(
+                            details,
+                            "Отменить переключение",
+                            false,
+                            () ->
+                                    changePreset(
+                                            profile.optString("challenge"),
+                                            profile.optLong("connection"),
+                                            null));
         }
         button(card, "Журнал клиента", false, this::journal);
         showStatus();
@@ -433,7 +449,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openPresets() {
-        if (displayedProfile == null || switching) return;
+        if (displayedProfile == null) return;
         picker = new PresetPicker(this, displayedProfile);
         picker.setOnDismissListener(d -> picker = null);
         picker.open();
@@ -459,9 +475,16 @@ public final class MainActivity extends Activity {
     }
 
     void changePreset(String challenge, long current, JSONObject preset) {
-        if (switching || displayedProfile == null) return;
-        targetName = preset.optString("name");
-        targetRoute = PresetPicker.route(preset);
+        if (displayedProfile == null || !displayedProfile.optBoolean("can_switch")) return;
+        boolean undo = preset == null;
+        if (undo && switchOperation == null) return;
+        if (switchOperation == null) switchOperation = java.util.UUID.randomUUID().toString();
+        String operation = switchOperation;
+        long sequence = ++switchSequence;
+        awaitingConnection = 0;
+        undoing = undo;
+        targetName = undo ? "Возвращаем прежний маршрут" : preset.optString("name");
+        targetRoute = undo ? "" : PresetPicker.route(preset);
         switching = true;
         showStatus();
         worker.execute(
@@ -469,7 +492,12 @@ public final class MainActivity extends Activity {
                     JSONObject result = null;
                     String failure = null;
                     try {
-                        result = panel.switchPreset(challenge, current, preset);
+                        if (sequence != switchSequence) return;
+                        if (undo && !operation.equals(sentOperation)) result = panel.refresh();
+                        else {
+                            sentOperation = operation;
+                            result = panel.switchPreset(challenge, current, preset, operation);
+                        }
                     } catch (Exception e) {
                         failure =
                                 e instanceof java.io.IOException
@@ -483,22 +511,26 @@ public final class MainActivity extends Activity {
                     String error = failure;
                     runOnUiThread(
                             () -> {
+                                if (isDestroyed() || sequence != switchSequence) return;
                                 switching = false;
-                                if (isDestroyed()) return;
+                                undoing = false;
                                 if (error != null) {
                                     nextPoll = 0;
                                     draw();
                                     message(error);
                                     return;
                                 }
+                                if (!TunnelService.running || undo) switchOperation = null;
                                 if (TunnelService.running) {
-                                    awaitingConnection = next.optLong("connection");
+                                    awaitingConnection = undo ? 0 : next.optLong("connection");
                                     startService(
                                             new Intent(this, TunnelService.class)
                                                     .setAction("reload"));
                                 }
                                 draw();
-                                if (!TunnelService.running) refreshNotice("Маршрут изменён", false);
+                                if (undo) refreshNotice("Прежний маршрут восстановлен", false);
+                                else if (!TunnelService.running)
+                                    refreshNotice("Маршрут изменён", false);
                             });
                 });
     }
@@ -918,6 +950,7 @@ public final class MainActivity extends Activity {
                                                     .equals(TunnelService.verifiedRoute))
                                     || since == 0);
             if (awaitingConnection != 0 && !waiting) {
+                switchOperation = null;
                 awaitingConnection = 0;
                 if (displayedProfile != null && routeValue != null) {
                     routeValue.setText(routeText(displayedProfile));
@@ -935,8 +968,10 @@ public final class MainActivity extends Activity {
             boolean changing = switching || waiting;
             if (routeLabel != null)
                 routeLabel.setText(changing ? "Выбранный маршрут" : "Текущий маршрут");
-            if (presetButton != null)
-                presetButton.setVisibility(changing ? View.GONE : View.VISIBLE);
+            if (cancelPreset != null) {
+                cancelPreset.setVisibility(switchOperation != null ? View.VISIBLE : View.GONE);
+                cancelPreset.setEnabled(!undoing);
+            }
             if (deviceLabel != null && displayedProfile != null)
                 deviceLabel.setText(
                         changing
@@ -979,6 +1014,10 @@ public final class MainActivity extends Activity {
     private void resetBinding(Dialog settings) {
         if (settings != null) settings.dismiss();
         stopService(new Intent(this, TunnelService.class));
+        ++switchSequence;
+        switchOperation = null;
+        awaitingConnection = 0;
+        undoing = switching = false;
         synchronized (panel) {
             panel.vault.clear();
         }

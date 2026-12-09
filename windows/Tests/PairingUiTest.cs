@@ -115,6 +115,12 @@ internal static class PairingUiTest
                     encoder.Save(file);
                 }
             }
+            _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));
+            var cancel = (Button)window.FindName("CancelPreset");
+            if (!cancel.IsVisible || !cancel.IsEnabled || !list.IsEnabled)
+                throw new Exception("Route choice and cancellation must remain available during switching");
+            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (cancel.IsEnabled || !list.IsEnabled) throw new Exception("A new route must be selectable while undoing");
         } finally { pending.SetResult(); window.Close(); }
     }
 

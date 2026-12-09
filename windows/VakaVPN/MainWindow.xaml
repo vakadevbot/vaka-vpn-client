@@ -55,6 +55,7 @@
             <Button Grid.Column="1" x:Name="CatalogRefresh" Margin="6,0,0,0" Content="Обновить" Click="RefreshCatalog" AutomationProperties.Name="Обновить маршруты"/>
           </Grid>
           <TextBlock x:Name="CatalogStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <Button x:Name="CancelPreset" Content="Отменить переключение" Click="UndoPreset" Visibility="Collapsed"/>
           <StackPanel x:Name="CatalogBody" Visibility="Collapsed">
             <Label Target="{Binding ElementName=PresetSearch}" Content="Поиск по названию или маршруту" Foreground="#BCB4C9" Padding="0,8,0,0"/>
             <TextBox x:Name="PresetSearch" TextChanged="SearchPresets" AutomationProperties.Name="Поиск маршрутов"/>

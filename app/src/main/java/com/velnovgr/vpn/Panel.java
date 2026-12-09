@@ -286,7 +286,8 @@ final class Panel {
                 origin);
     }
 
-    JSONObject switchPreset(String expectedChallenge, long expected, JSONObject preset)
+    JSONObject switchPreset(
+            String expectedChallenge, long expected, JSONObject preset, String operation)
             throws Exception {
         synchronized (profileRequests) {
             JSONObject data = state();
@@ -298,10 +299,14 @@ final class Panel {
                     || profile.optLong("connection") != expected
                     || !profile.optBoolean("can_switch"))
                 throw new IOException("Подключение изменилось. Обновите список маршрутов.");
+            if (preset == null && !profile.optBoolean("routeUndo"))
+                throw new IOException("Для отмены переключения обновите панель управления.");
             byte[] body =
                     new JSONObject()
                             .put("connection", expected)
-                            .put("preset", preset.get("id"))
+                            .put("preset", preset == null ? JSONObject.NULL : preset.get("id"))
+                            .put("undo", preset == null)
+                            .put("operation", operation)
                             .toString()
                             .getBytes(StandardCharsets.UTF_8);
             Reply reply =
