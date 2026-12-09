@@ -363,16 +363,45 @@ final class Panel {
                 || (old != null && profile.getLong("issued") < old.getLong("issued")))
             throw new SecurityException("Профиль устарел");
         configs(profile);
+        String event = profile.optString("entryRevision");
+        if (old != null && !event.isEmpty() && !event.equals(old.optString("entryRevision")))
+            data.put("entryNotice", profile.optString("entryMessage"));
         vault.save(data.put("profile", profile).put("key", key));
         if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
         return profile;
+    }
+
+    synchronized String entryNotice() {
+        try {
+            return state().optString("entryNotice");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    synchronized void dismissEntryNotice(String expected) {
+        try {
+            JSONObject data = state();
+            if (expected.equals(data.optString("entryNotice"))) {
+                data.remove("entryNotice");
+                vault.save(data);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private static String screenFields(JSONObject profile) {
         JSONArray fields = new JSONArray();
         for (String key :
                 new String[] {
-                    "connection", "account", "device", "protocol", "route", "presets", "can_switch"
+                    "connection",
+                    "account",
+                    "device",
+                    "protocol",
+                    "route",
+                    "presets",
+                    "can_switch",
+                    "entryRevision"
                 }) fields.put(profile.opt(key));
         return fields.toString();
     }

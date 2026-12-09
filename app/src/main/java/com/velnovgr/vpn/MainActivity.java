@@ -58,7 +58,8 @@ public final class MainActivity extends Activity {
     private TextView feedback, routeValue, routeCaption;
     private View wash;
     private boolean manualRefresh, switching;
-    private String previousRoute, previousCaption;
+    private String targetRoute, targetName;
+    private TextView routeLabel, deviceLabel;
     private long noticeSequence;
     private Button presetButton;
 
@@ -349,14 +350,30 @@ public final class MainActivity extends Activity {
     private void connectionScreen(JSONObject profile) {
         card.setBackgroundColor(BG);
         card.setPadding(0, 0, 0, 0);
-        TextView device =
+        String notice = panel.entryNotice();
+        if (!notice.isEmpty()) {
+            LinearLayout banner = column(14);
+            banner.setBackground(shape(0xff30263e, 14));
+            card.addView(banner);
+            label(banner, "Адрес входа обновлён", 17, Color.WHITE, true);
+            label(banner, notice, 14, MUTED, false);
+            button(
+                    banner,
+                    "Понятно",
+                    false,
+                    () -> {
+                        panel.dismissEntryNotice(notice);
+                        draw();
+                    });
+        }
+        deviceLabel =
                 label(
                         card,
                         profile.optString("device") + "  ·  " + profile.optString("account"),
                         14,
                         MUTED,
                         false);
-        device.setGravity(Gravity.CENTER);
+        deviceLabel.setGravity(Gravity.CENTER);
         tunnelTitle = label(card, "", 31, Color.WHITE, true);
         tunnelTitle.setGravity(Gravity.CENTER);
         status = label(card, "", 14, ACCENT, false);
@@ -369,7 +386,7 @@ public final class MainActivity extends Activity {
         LinearLayout details = column(16);
         details.setBackground(shape(CARD, 16));
         card.addView(details);
-        label(details, "Текущий маршрут", 12, MUTED, false);
+        routeLabel = label(details, "Текущий маршрут", 12, MUTED, false);
         routeValue = label(details, routeText(profile), 19, Color.WHITE, true);
         routeCaption = label(details, presetCaption(profile), 14, MUTED, false);
         if (profile.has("presets")) {
@@ -424,8 +441,8 @@ public final class MainActivity extends Activity {
 
     void changePreset(String challenge, long current, JSONObject preset) {
         if (switching || displayedProfile == null) return;
-        previousRoute = routeText(displayedProfile);
-        previousCaption = presetCaption(displayedProfile);
+        targetName = preset.optString("name");
+        targetRoute = PresetPicker.route(preset);
         switching = true;
         showStatus();
         worker.execute(
@@ -441,7 +458,7 @@ public final class MainActivity extends Activity {
                                                 && e.getMessage().matches("(?s).*[А-Яа-яЁё].*")
                                         ? e.getMessage()
                                         : "Не удалось подтвердить смену пресета. Проверьте связь и"
-                                              + " обновите экран.";
+                                                + " обновите экран.";
                     }
                     JSONObject next = result;
                     String error = failure;
@@ -646,18 +663,31 @@ public final class MainActivity extends Activity {
                 }
                 refreshNotice(active ? "Маршрут изменён" : "Пресет изменён", false);
             }
-            if (waiting && routeValue != null && previousRoute != null) {
-                routeValue.setText(previousRoute);
-                routeCaption.setText(previousCaption);
+            if ((switching || waiting) && routeValue != null && targetName != null) {
+                routeValue.setText(
+                        waiting && displayedProfile != null
+                                ? routeText(displayedProfile)
+                                : targetRoute.isEmpty() ? targetName : targetRoute);
+                routeCaption.setText(targetName);
             }
             boolean changing = switching || waiting;
-            if (presetButton != null) presetButton.setEnabled(!switching);
+            if (routeLabel != null)
+                routeLabel.setText(changing ? "Выбранный маршрут" : "Текущий маршрут");
+            if (presetButton != null)
+                presetButton.setVisibility(changing ? View.GONE : View.VISIBLE);
+            if (deviceLabel != null && displayedProfile != null)
+                deviceLabel.setText(
+                        changing
+                                ? "Переключаем маршрут"
+                                : displayedProfile.optString("device")
+                                        + "  ·  "
+                                        + displayedProfile.optString("account"));
             boolean verified = active && since > 0 && !changing;
             if (orbit != null) {
                 orbit.state(active || changing, verified);
                 tunnelTitle.setText(
                         changing
-                                ? "Меняем маршрут"
+                                ? targetName
                                 : verified
                                         ? "VPN подключён"
                                         : active ? "Подключение VPN" : "VPN выключен");
@@ -670,7 +700,13 @@ public final class MainActivity extends Activity {
                                 + TunnelService.status);
             } else
                 status.setText(
-                        !active && orbit != null ? "Готов к подключению" : TunnelService.status);
+                        changing
+                                ? (waiting && TunnelService.appliedConnection == awaitingConnection
+                                        ? "Проверяем интернет через VPN…"
+                                        : "Устанавливаем соединение…")
+                                : !active && orbit != null
+                                        ? "Готов к подключению"
+                                        : TunnelService.status);
             connect.setText(TunnelService.running ? "Отключить VPN" : "Подключить VPN");
         }
     }

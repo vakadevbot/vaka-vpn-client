@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 public final class TunnelService extends Service {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
-    static volatile long connectedSince, verifiedConnection;
+    static volatile long connectedSince, verifiedConnection, appliedConnection;
     static volatile boolean foregroundPolling;
     static volatile String status = "Отключено";
     private static final ScheduledExecutorService worker =
@@ -166,7 +166,9 @@ public final class TunnelService extends Service {
             if (!configs.get(index).equals(applied)) {
                 connectedSince = 0;
                 verifiedConnection = 0;
+                appliedConnection = 0;
                 engine.connect(configs.get(index));
+                appliedConnection = profile.optLong("connection");
                 applied = configs.get(index);
                 failures = 0;
                 show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");

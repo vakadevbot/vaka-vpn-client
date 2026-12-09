@@ -58,8 +58,18 @@ public partial class MainWindow : Window
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
     private void Save(Saved next) { Vault.Save(next); state = next; }
+    private bool entryApplyPaused;
+    private async void RetryEntry(object sender, RoutedEventArgs args) { entryApplyPaused = false; await Refresh(); }
+    private void DismissEntry(object sender, RoutedEventArgs args) {
+        Save(state with { EntryNotice = null });
+        Draw();
+    }
+
     private void Draw()
     {
+        EntryBanner.Visibility = Visible(state.Device != null && (state.EntryNotice != null || state.ApplyEntry));
+        RetryEntryButton.Visibility = Visible(state.ApplyEntry && entryApplyPaused);
+        EntryMessage.Text = state.EntryNotice ?? "Требуется применить новый вход.";
         bool warning = health is "down" or "trust";
         Warning.Visibility = Visible(warning);
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
@@ -148,16 +158,27 @@ public partial class MainWindow : Window
         }
         if (d == null) return;
         if (d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
-            Save(state with { Device = null }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
+            Save(state with { Device = null, EntryNotice = null, ApplyEntry = false }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
         }
         var updated = await Panel.Sync(d, token);
         token.ThrowIfCancellationRequested();
         if (updated != d) {
             if (updated == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
-            Save(state with { Device = updated });
-            profile = updated?.Envelope is {} env ? Panel.Verify(updated, env) : null;
+            var previous = profile;
+            profile = updated?.Envelope is {} env ? Panel.Verify(updated!, env) : null;
+            bool changed = previous != null && !string.IsNullOrEmpty(profile?.EntryRevision)
+                && previous.EntryRevision != profile.EntryRevision;
+            Save(state with { Device = updated, EntryNotice = updated == null ? null : changed ? profile!.EntryMessage : state.EntryNotice,
+                ApplyEntry = updated != null && (state.ApplyEntry || changed && Amnezia.IsActive(Amnezia.Status())) });
             if (updated == null) Message.Text = "Кабинет подтвердил отзыв доступа.";
+        }
+        if (state.ApplyEntry && !entryApplyPaused) {
+            entryApplyPaused = true;
+            // The helper always reads the verified, DPAPI-protected profile.
+            if (Amnezia.IsActive(Amnezia.Status())) await Task.Run(() => Amnezia.Request("--connect", 0));
+            Save(state with { ApplyEntry = false });
+            entryApplyPaused = false;
         }
     }
 
@@ -179,7 +200,7 @@ public partial class MainWindow : Window
         await Run(async () => {
             var url = custom == null ? state.Channel.Origin : Panel.Origin(custom);
             await Panel.Check(url, state.Device?.Envelope?.Key);
-            if (state.Device is { Envelope: null } d && url != d.Origin) Save(state with { Device = null });
+            if (state.Device is { Envelope: null } d && url != d.Origin) Save(state with { Device = null, EntryNotice = null, ApplyEntry = false });
             Save(state with { Override = custom == null ? null : url }); Settings.Visibility = Visibility.Collapsed; nextCheck = DateTime.MinValue;
         });
         if (nextCheck == DateTime.MinValue) await Refresh();
@@ -236,7 +257,7 @@ public partial class MainWindow : Window
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
                 if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
-                Save(state with { Device = null });
+                Save(state with { Device = null, EntryNotice = null, ApplyEntry = false });
                 profile = null;
                 DeviceName.Text = device.Name;
                 Settings.Visibility = Visibility.Collapsed;

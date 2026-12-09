@@ -4,6 +4,11 @@
     <DockPanel><Image DockPanel.Dock="Left" x:Name="Brand" Width="36" Height="36" Source="{StaticResource BrandMark}"/>
       <Button DockPanel.Dock="Right" Content="Настройки" Click="OpenSettings" Padding="12,7" Margin="8,0,0,0"/>
       <TextBlock Text="VakaVPN" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="22" FontWeight="Bold"/></DockPanel>
+    <Border x:Name="EntryBanner" Style="{StaticResource Card}" Visibility="Collapsed">
+      <StackPanel><TextBlock Text="Адрес входа обновлён" Style="{StaticResource Heading}"/>
+        <TextBlock x:Name="EntryMessage" Style="{StaticResource Hint}"/>
+        <Button x:Name="RetryEntryButton" Content="Применить новый вход" Click="RetryEntry"/><Button Content="Понятно" Click="DismissEntry"/></StackPanel>
+    </Border>
     <Border x:Name="Warning" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
       <TextBlock x:Name="WarningTitle" Style="{StaticResource Heading}"/><TextBlock x:Name="WarningBody" Style="{StaticResource Hint}"/>
       <Button Content="Проверить ещё раз" Style="{StaticResource Primary}" Click="Retry"/><Button Content="Указать новый адрес" Click="OpenSettings"/>
