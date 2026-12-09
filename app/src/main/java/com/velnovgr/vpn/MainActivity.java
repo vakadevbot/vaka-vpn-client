@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
     private SwipeRefreshLayout swipe;
     private TextView feedback, routeValue, routeCaption;
     private View wash;
-    private boolean manualRefresh, switching;
+    private boolean manualRefresh, queuedSwipe, switching;
     private String targetRoute, targetName;
     private TextView routeLabel, deviceLabel;
     private long noticeSequence;
@@ -435,7 +435,7 @@ public final class MainActivity extends Activity {
                         if (seq == noticeSequence && !isDestroyed())
                             feedback.setVisibility(View.GONE);
                     },
-                    2500);
+                    5000);
         }
     }
 
@@ -486,7 +486,9 @@ public final class MainActivity extends Activity {
 
     private void refreshScreen(boolean manual) {
         if (manual) {
+            if (manualRefresh) return;
             manualRefresh = true;
+            queuedSwipe = checking;
             swipe.setRefreshing(true);
             refreshNotice("Обновляем…", true);
         }
@@ -499,8 +501,9 @@ public final class MainActivity extends Activity {
                     String result;
                     try {
                         if (bound) {
-                            panel.refresh();
-                            result = "Пресеты обновлены";
+                            JSONObject fresh = panel.refresh();
+                            result =
+                                    fresh.has("presets") ? "Пресеты обновлены" : "Профиль обновлён";
                         } else {
                             BackendHealth.check(this, true);
                             result =
@@ -514,14 +517,30 @@ public final class MainActivity extends Activity {
                         result = "Ожидаем подтверждения привязки";
                     } catch (Panel.Denied e) {
                         result = "Доступ отозван";
+                    } catch (Panel.ProfileStatus e) {
+                        result = e.getMessage();
+                    } catch (java.net.SocketTimeoutException e) {
+                        result = "Панель не успела ответить. Повторите обновление.";
+                    } catch (java.security.GeneralSecurityException
+                            | SecurityException
+                            | javax.net.ssl.SSLException e) {
+                        result = "Не удалось подтвердить подлинность ответа панели";
+                    } catch (java.io.IOException e) {
+                        result = "Не удалось получить профиль VPN. Проверьте связь с панелью.";
                     } catch (Exception e) {
-                        result = "Не удалось обновить данные";
+                        result = "Не удалось прочитать профиль VPN";
                     }
                     String outcome = result;
                     runOnUiThread(
                             () -> {
                                 checking = false;
                                 if (isDestroyed()) return;
+                                if (queuedSwipe) {
+                                    queuedSwipe = false;
+                                    manualRefresh = false;
+                                    refreshScreen(true);
+                                    return;
+                                }
                                 boolean show = manualRefresh;
                                 manualRefresh = false;
                                 if (displayedRevision != panel.revision

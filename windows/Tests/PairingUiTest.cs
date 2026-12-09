@@ -83,6 +83,17 @@ internal static class PairingUiTest
         _ = window.Run(() => pending.Task);
         try {
             window.Show();
+            if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
+                || ((FrameworkElement)window.FindName("CatalogBody")).IsVisible
+                || !((Button)window.FindName("CatalogRefresh")).IsVisible)
+                throw new Exception("Signed preset list should be collapsed with refresh available");
+            var search = (TextBox)window.FindName("PresetSearch");
+            var list = (ItemsControl)window.FindName("PresetOptions");
+            search.Text = "unknown";
+            if (list.Items.Count != 0) throw new Exception("Search retained an unmatched preset");
+            search.Text = "nl";
+            if (list.Items.Count != 1) throw new Exception("Search did not match a route hop");
+            search.Clear();
             foreach (var width in new[] { 380, 360, 820 }) {
                 window.Width = width;
                 window.UpdateLayout();

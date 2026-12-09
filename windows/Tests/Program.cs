@@ -20,6 +20,21 @@ var p = new Profile(1,"amneziawg-conf","3.1",d.Challenge,1234,"Ada","Office",con
 var content = JsonSerializer.SerializeToUtf8Bytes(p,Vault.Json);
 var env = new Envelope(B64(signer.ExportSubjectPublicKeyInfo()),B64(content),B64(signer.SignData(content, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
 Require(Panel.Verify(d,env).Device == "Office","Signed profile");
+var catalog = new Catalog("preset-catalog", d.Challenge, "fresh", 17, true,
+    [new("nl", "Нидерланды", ["RU", "NL"], "3.1", false)]);
+var catalogBytes = JsonSerializer.SerializeToUtf8Bytes(catalog, Vault.Json);
+var receipt = new Envelope(env.Key, B64(catalogBytes), B64(signer.SignData(catalogBytes,
+    HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
+var bound = d with { Envelope = env };
+var current = p with { Connection = 17 };
+Require(Panel.VerifyCatalog(bound, current, receipt, "fresh").Presets.Single().Name == "Нидерланды", "Signed catalog");
+Reject(() => Panel.VerifyCatalog(bound, current, receipt, "different"));
+Reject(() => Panel.VerifyCatalog(bound, current with { Connection = 18 }, receipt, "fresh"));
+var withPresets = current with { CanSwitch = true, Presets = catalog.Presets };
+var full = JsonSerializer.SerializeToUtf8Bytes(withPresets, Vault.Json);
+var signedFull = new Envelope(env.Key, B64(full),
+    B64(signer.SignData(full, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
+Require(Panel.Verify(bound, signedFull).CanSwitch, "Full profile can select presets");
 Reject(() => Panel.Verify(d with { Secret = new string('0',64) },env));
 Reject(() => Amnezia.Validate(conf.Replace("Address =", "PreUp =")));
 Reject(() => Amnezia.ForEntry(conf,"good.example:443\nBad = value"));
@@ -35,7 +50,7 @@ Reject(() => Updates.Authenticate(proof with { Payload=B64(Encoding.UTF8.GetByte
 string sample = Path.GetTempFileName();
 try { File.WriteAllBytes(sample,new byte[12]); Reject(() => Updates.VerifyFile(sample,meta)); }
 finally { File.Delete(sample); }
-if (args.Contains("--pairing-ui")) PairingUiTest.Run(d with { Envelope = env });
+if (args.Contains("--pairing-ui")) PairingUiTest.Run(d with { Envelope = signedFull });
 if (args.Contains("--driver")) {
     Require(Amnezia.Status()==null,"Disposable CI needs an unused tunnel name.");
     Amnezia.InstallBundledEngine();

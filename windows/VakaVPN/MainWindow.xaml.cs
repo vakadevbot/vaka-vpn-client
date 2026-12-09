@@ -46,6 +46,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
         Auto.IsChecked = state.AutoInstall;
         Loaded += async (_, _) => { timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
+        Activated += (_, _) => { if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
         timer.Tick += async (_, _) => {
             if (resetting) return;
             if (DateTime.UtcNow >= nextUpdate) await CheckUpdates(false);
@@ -58,7 +59,106 @@ public partial class MainWindow : Window
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
     private void Save(Saved next) { Vault.Save(next); state = next; }
-    private bool entryApplyPaused;
+    private bool entryApplyPaused, refreshingCatalog;
+    private string? targetPreset;
+    private Preset? targetRoute;
+    private long? awaitingPresetConnection;
+    private bool catalogOnly;
+    private Profile? renderedCatalog;
+    private Preset? chosenPreset;
+    private string renderedQuery = "";
+    private sealed record PresetItem(Preset Preset, string Title, string Path, bool Enabled);
+
+    private void DrawCatalog()
+    {
+        CatalogCard.Visibility = Visible(profile != null);
+        CatalogRefresh.IsEnabled = !refreshingCatalog && targetPreset == null;
+        PresetOptions.IsEnabled = !changingTunnel && !refreshingCatalog && targetPreset == null;
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
+        string query = PresetSearch.Text.Trim();
+        if (ReferenceEquals(profile, renderedCatalog) && query == renderedQuery) return;
+        if (profile?.Connection != renderedCatalog?.Connection && renderedCatalog != null) chosenPreset = null;
+        renderedCatalog = profile;
+        renderedQuery = query;
+        var options = (profile?.Presets ?? []).Where(p => Amnezia.Versions.Contains(p.Protocol)).ToArray();
+        var rows = options.Where(p => (p.Name + " " + string.Join(" → ", p.Route ?? []))
+            .Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (chosenPreset != null) chosenPreset = rows.FirstOrDefault(p => p.Id == chosenPreset.Id && !p.Active);
+        PresetOptions.ItemsSource = rows.Select(p => new PresetItem(p, p.Active ? "✓ " + p.Name : p.Name,
+            string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true && !p.Active)).ToArray();
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && chosenPreset != null && profile?.CanSwitch == true;
+        ConfirmPreset.Content = chosenPreset == null ? "Переключиться" : "Переключиться на «" + chosenPreset.Name + "»";
+        CatalogInfo.Text = options.Length == 0 ? "Панель пока не опубликовала пресеты для этого устройства."
+            : rows.Length == 0 ? "Пресеты не найдены." : profile?.CanSwitch == true ? "" : "Смену пресета выполняет администратор.";
+        CatalogInfo.Visibility = Visible(CatalogInfo.Text.Length > 0);
+    }
+
+    private void SearchPresets(object sender, System.Windows.Controls.TextChangedEventArgs args) => DrawCatalog();
+
+    private void ChoosePreset(object sender, RoutedEventArgs args)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: Preset selected } || selected.Active) return;
+        chosenPreset = selected;
+        ConfirmPreset.Content = "Переключиться на «" + selected.Name + "»";
+        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && profile?.CanSwitch == true;
+    }
+
+    private async void ToggleCatalog(object sender, RoutedEventArgs args)
+    {
+        bool open = CatalogBody.Visibility != Visibility.Visible;
+        CatalogBody.Visibility = Visible(open);
+        CatalogToggle.Content = open ? "Пресеты ▴" : "Пресеты ▾";
+        if (open) await ManualCatalog();
+        else {
+            chosenPreset = null; PresetSearch.Clear();
+            ConfirmPreset.Content = "Переключиться"; ConfirmPreset.IsEnabled = false;
+        }
+    }
+
+    private async void RefreshCatalog(object sender, RoutedEventArgs args) => await ManualCatalog();
+
+    private async Task ManualCatalog()
+    {
+        if (refreshingCatalog || targetPreset != null) return;
+        refreshingCatalog = true;
+        CatalogStatus.Text = "Обновляем пресеты…";
+        DrawCatalog();
+        try {
+            await Run(async () => {
+                await Refresh(CancellationToken.None);
+                CatalogStatus.Text = health != "up" ? "Не удалось связаться с панелью."
+                    : catalogOnly ? "Пресеты обновлены. Новый профиль VPN пока недоступен."
+                    : profile?.Presets == null ? "Каталог пресетов недоступен." : "Пресеты обновлены.";
+            }, wait: true);
+        } finally {
+            if (CatalogStatus.Text == "Обновляем пресеты…") CatalogStatus.Text = "Не удалось получить пресеты.";
+            refreshingCatalog = false; DrawCatalog();
+        }
+    }
+
+    private async void SelectPreset(object sender, RoutedEventArgs args)
+    {
+        if (chosenPreset is not {} selected || targetPreset != null || !ConfirmPreset.IsEnabled ||
+            state.Device is not {} device || profile is not {} current) return;
+        targetPreset = selected.Name; targetRoute = selected; CatalogStatus.Text = "Переключаем на «" + selected.Name + "»…"; Draw();
+        try {
+            await Run(async () => {
+                if (state.Device?.Challenge != device.Challenge || profile?.Connection != current.Connection)
+                    throw new InvalidDataException("Подключение изменилось. Обновите список.");
+                awaitingPresetConnection = await Panel.SwitchPreset(device, current, selected, CancellationToken.None);
+                CatalogStatus.Text = "Ожидаем профиль для «" + selected.Name + "»…";
+                await SyncDevice(device, CancellationToken.None);
+
+            }, wait: true);
+        } finally {
+            if (awaitingPresetConnection == null) { targetPreset = null; targetRoute = null; }
+            nextCheck = DateTime.MinValue;
+            if (CatalogStatus.Text.StartsWith("Переключаем")) CatalogStatus.Text =
+                string.IsNullOrEmpty(Message.Text) ? "Переключение не подтверждено." : Message.Text;
+            Draw();
+        }
+    }
+
     private async void RetryEntry(object sender, RoutedEventArgs args) { entryApplyPaused = false; await Refresh(); }
     private void DismissEntry(object sender, RoutedEventArgs args) {
         Save(state with { EntryNotice = null });
@@ -69,7 +169,12 @@ public partial class MainWindow : Window
     {
         EntryBanner.Visibility = Visible(state.Device != null && (state.EntryNotice != null || state.ApplyEntry));
         RetryEntryButton.Visibility = Visible(state.ApplyEntry && entryApplyPaused);
-        EntryMessage.Text = state.EntryNotice ?? "Требуется применить новый вход.";
+        EntryMessage.Text = state.EntryNotice ?? "Требуется применить новый маршрут.";
+        EntryTitle.Text = state.EntryNotice == null ? "Маршрут обновлён" : "Адрес входа обновлён";
+        if (state.Device == null) {
+            awaitingPresetConnection = null; targetPreset = null; targetRoute = null; CatalogStatus.Text = "";
+            CatalogBody.Visibility = Visibility.Collapsed; CatalogToggle.Content = "Пресеты ▾";
+        }
         bool warning = health is "down" or "trust";
         Warning.Visibility = Visible(warning);
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
@@ -86,7 +191,7 @@ public partial class MainWindow : Window
         bool engine = Amnezia.EngineInstalled;
         bool on = status == ServiceControllerStatus.Running && !changingTunnel;
         bool transition = changingTunnel || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
-        Orbit.Update(transition, on);
+        Orbit.Update(transition || targetPreset != null, on);
         ConnectionStatus.Text = transition ? (active ? "Переключение VPN" : "Подключение VPN")
             : on ? "VPN подключён" : "VPN выключен";
         if (!on) { sessionTime.Reset(); seconds.Stop(); }
@@ -95,9 +200,14 @@ public partial class MainWindow : Window
         DisplayElapsed();
         Protocol.Text = profile == null ? "AmneziaWG" : $"AmneziaWG {profile.Protocol}";
         Route.Text = profile?.Route is { Length: > 0 } route ? string.Join(" → ", route) : "По профилю кабинета";
-        if (!engine && profile != null && !active) Duration.Text = "Первое подключение потребует разрешения Windows.";
+        if (targetPreset != null) {
+            Route.Text = targetRoute?.Route is { Length: > 0 } hops ? string.Join(" → ", hops) : targetPreset;
+            ConnectionStatus.Text = "Смена маршрута"; Duration.Text = "Переключаем на «" + targetPreset + "»…";
+        }
+        DrawCatalog();
+        if (targetPreset == null && !engine && profile != null && !active) Duration.Text = "Первое подключение потребует разрешения Windows.";
         Orbit.Action.Content = active ? "Отключить VPN" : "Подключить VPN";
-        Orbit.Action.IsEnabled = !changingTunnel && (active || profile != null);
+        Orbit.Action.IsEnabled = !changingTunnel && targetPreset == null && (active || profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         Entries.Visibility = Visible(entries.Length > 0);
@@ -131,7 +241,7 @@ public partial class MainWindow : Window
 
     private async Task Refresh(CancellationToken token) {
         var before = health;
-        nextCheck = DateTime.UtcNow.AddSeconds(state.Device is { Envelope: null } ? 5 : 60);
+        nextCheck = DateTime.UtcNow.AddSeconds(state.Device is { Envelope: null } ? 5 : IsVisible ? 15 : 60);
         if (DateTime.UtcNow >= nextChannel) {
             nextChannel = DateTime.UtcNow.AddMinutes(5);
             try { if (await Panel.ChannelUpdate(state.Channel.Revision, token) is {} channel) Save(state with { Channel = channel }); }
@@ -160,7 +270,20 @@ public partial class MainWindow : Window
         if (d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
             Save(state with { Device = null, EntryNotice = null, ApplyEntry = false }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
         }
-        var updated = await Panel.Sync(d, token);
+        await SyncDevice(d, token);
+    }
+
+    private async Task SyncDevice(Identity d, CancellationToken token) {
+        Identity? updated;
+        try {
+            updated = await Panel.Sync(d, token);
+            catalogOnly = false;
+        } catch (CatalogOnly metadata) when (profile != null) {
+            token.ThrowIfCancellationRequested();
+            catalogOnly = true;
+            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch };
+            return;
+        }
         token.ThrowIfCancellationRequested();
         if (updated != d) {
             if (updated == null && Amnezia.Status() != null)
@@ -170,7 +293,12 @@ public partial class MainWindow : Window
             bool changed = previous != null && !string.IsNullOrEmpty(profile?.EntryRevision)
                 && previous.EntryRevision != profile.EntryRevision;
             Save(state with { Device = updated, EntryNotice = updated == null ? null : changed ? profile!.EntryMessage : state.EntryNotice,
-                ApplyEntry = updated != null && (state.ApplyEntry || changed && Amnezia.IsActive(Amnezia.Status())) });
+                ApplyEntry = updated != null && (state.ApplyEntry || (changed || previous != null && previous.Config != profile?.Config) && Amnezia.IsActive(Amnezia.Status())) });
+            if (awaitingPresetConnection != null && profile != null && profile.Connection != previous?.Connection) {
+                CatalogStatus.Text = profile.Connection == awaitingPresetConnection
+                    ? "Выбран пресет «" + targetPreset + "»." : "Панель назначила другой маршрут.";
+                awaitingPresetConnection = null; targetPreset = null; targetRoute = null;
+            }
             if (updated == null) Message.Text = "Кабинет подтвердил отзыв доступа.";
         }
         if (state.ApplyEntry && !entryApplyPaused) {
