@@ -100,7 +100,7 @@ internal static class PairingUiTest
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources = new ResourceDictionary { Source = new Uri("/VakaVPN;component/Theme.xaml", UriKind.Relative) };
-        Vault.Save(original with { Device = device, AutoInstall = false });
+        Vault.Save(original with { Device = device });
         try {
             var window = new MainWindow();
             var menu=OpenTrayMenu(window);
@@ -125,10 +125,26 @@ internal static class PairingUiTest
             draw.Invoke(window, null);
             if (!create.IsVisible) throw new Exception("Allowed device creation is missing");
             catalog.SetValue(window, view with { Device = 1, Devices = null,
-                Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1")] });
+                CanDeleteConnection = true, Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1"), new VakaVPN.Panel.ConnectionItem(4,"Запасной","Active","1",Available:false)] });
             draw.Invoke(window, null);
             if (System.Windows.Automation.AutomationProperties.GetName(choices.Children[0]) != "Офис")
                 throw new Exception("Assigned connection missing from device");
+            if (((Button)choices.Children[1]).IsEnabled || System.Windows.Automation.AutomationProperties.GetHelpText(choices.Children[1]) != "Недоступно")
+                throw new Exception("Unavailable connection was selectable");
+            Click(choices.Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Удалить подключение"));
+            if (!((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Запасной"))
+                throw new Exception("Unavailable connection must still be removable");
+            Click((Button)window.FindName("BackDetail"));
+
+            var country = new RouteParameter("country","Страна",[new ParameterValue("fr","🇫🇷 Франция")]);
+            catalog.SetValue(window, view with { Device = 1, Devices = null, CanCreateConnection = true, Routes = [new VakaVPN.Panel.RouteItem("fixed","Фиксированный VPN",[country])] });
+            draw.Invoke(window, null);
+            Click((Button)window.FindName("CreateProfile"));
+            var submitNew=(Button)window.FindName("SubmitNew");
+            if(submitNew.IsEnabled) throw new Exception("Route requires a country before creation");
+            Click(((StackPanel)window.FindName("AvailableRouteRows")).Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b)=="🇫🇷 Франция"));
+            if(!submitNew.IsEnabled) throw new Exception("Completed route cannot be created");
+            Click((Button)window.FindName("BackDetail"));
             catalog.SetValue(window, null);
             draw.Invoke(window, null);
             var dispatcher = window.Dispatcher;
@@ -172,7 +188,7 @@ internal static class PairingUiTest
             if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible)
                 throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
             window.ExitClient();
-            Vault.Save(original with { Device = paired, AutoInstall = false });
+            Vault.Save(original with { Device = paired });
             CheckDialLayout();
         }
         finally { Vault.Save(original); app.Shutdown(); }
@@ -213,7 +229,11 @@ internal static class PairingUiTest
                 throw new Exception("Scrolling up must move right to connections");
             Click((Button)window.FindName("HomeDot"));
             window.Width=462;window.Height=558;window.UpdateLayout();
-            Click((Button)window.FindName("RoutesDot"));
+            Click((Button)window.FindName("ServicesDot"));
+            if (!((FrameworkElement)window.FindName("ServicesPage")).IsVisible) throw new Exception("Service checks must be the third page");
+            Click((Button)window.FindName("HomeDot"));
+            Click((Button)window.FindName("RouteDetails"));
+            Click(((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().First());
             if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
                 || !((FrameworkElement)window.FindName("CatalogBody")).IsVisible
                 || !((Button)window.FindName("CatalogRefresh")).IsVisible)
@@ -244,7 +264,7 @@ internal static class PairingUiTest
             Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
-                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=6)
+                !((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Выйти из аккаунта"))
                 throw new Exception("Missing settings section");
             var sections=(StackPanel)window.FindName("DetailContent");
             Click((Button)sections.Children[5]);
@@ -280,9 +300,9 @@ internal static class PairingUiTest
             Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
-            Click((Button)window.FindName("RoutesDot"));
+            window.OpenRouteCatalog();
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));
-            Click((Button)window.FindName("RoutesDot"));
+            window.OpenRouteCatalog();
             var cancel = (Button)window.FindName("CancelPreset");
             if (!cancel.IsVisible || !cancel.IsEnabled || !list.IsEnabled)
                 throw new Exception("Route choice and cancellation must remain available during switching");

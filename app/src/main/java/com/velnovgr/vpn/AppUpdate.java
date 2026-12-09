@@ -28,14 +28,6 @@ public final class AppUpdate extends BroadcastReceiver {
     private static final String RESULT = "com.velnovgr.vpn.INSTALL_RESULT";
     private static final String STORE = "app-updates";
 
-    static boolean automatic(Context c) {
-        return c.getSharedPreferences(STORE, 0).getBoolean("auto", false);
-    }
-
-    static void automatic(Context c, boolean enable) {
-        c.getSharedPreferences(STORE, 0).edit().putBoolean("auto", enable).apply();
-    }
-
     static boolean pending(Context c) {
         int id = c.getSharedPreferences(STORE, 0).getInt("session", -1);
         return id >= 0 && c.getPackageManager().getPackageInstaller().getSessionInfo(id) != null;
@@ -156,10 +148,7 @@ public final class AppUpdate extends BroadcastReceiver {
     }
 
     static void checkInBackground(Context c) {
-        if (!automatic(c)
-                || downloading
-                || pending(c)
-                || !c.getPackageManager().canRequestPackageInstalls()) return;
+        if (downloading || pending(c) || !c.getPackageManager().canRequestPackageInstalls()) return;
         var prefs = c.getSharedPreferences(STORE, 0);
         long now = System.currentTimeMillis();
         if (now - prefs.getLong("checked", 0) < 4 * 3600_000L) return;

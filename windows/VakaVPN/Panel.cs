@@ -2,7 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace VakaVPN;
 
-internal sealed record Preset(string? Id, string Name, string[] Route, string Protocol, bool Active);
+internal sealed record ParameterValue(string Id, string Name);
+internal sealed record RouteParameter(string Id, string Name, ParameterValue[] Values);
+internal sealed record Preset(string? Id, string Name, string[] Route, string Protocol, bool Active, RouteParameter[]? Parameters=null);
 
 internal sealed record TrafficPolicy(
     string Name = "Свои правила", string? Id = null, bool Split = false,
@@ -42,7 +44,7 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
 internal sealed record TunnelSession(string Binding, long Connection, DateTimeOffset Since);
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null)
 {
     internal string Address => Override ?? Channel.Origin;
 }
@@ -102,12 +104,17 @@ internal static class Panel
     internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&flow=devices");
 
     internal sealed record DeviceItem(long Id, string Name);
-    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null);
-    internal sealed record RouteItem(string? Id, string Name);
+    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null, bool? Available=null)
+    {
+        internal bool Selectable => Available != false && Status == "Active" && Amnezia.Versions.Contains(Protocol);
+    }
+    internal sealed record RouteItem(string? Id, string Name, RouteParameter[]? Parameters=null);
+    internal sealed record CheckService(string Name, string Url);
     internal sealed record Workspace(long? Device, string? Name, long? Selected, DeviceItem[]? Devices,
         ConnectionItem[]? Connections, RouteItem[]? Routes,
         [property: JsonPropertyName("can_create_device")] bool CanCreateDevice,
-        [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
+        [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection, [property:JsonPropertyName("client_release")] string? ClientRelease=null,
+        [property:JsonPropertyName("can_delete_connection")] bool CanDeleteConnection=false, CheckService[]? Services=null);
 
     internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
     {
@@ -178,7 +185,7 @@ internal static class Panel
         return p;
     }
 
-    internal static async Task<(long Id, Envelope? Profile)> SwitchPreset(Identity device, Profile current, Preset? selected, Guid operation, CancellationToken token)
+    internal static async Task<(long Id, Envelope? Profile)> SwitchPreset(Identity device, Profile current, Preset? selected, Guid operation, CancellationToken token, Dictionary<string,string>? answers=null)
     {
         if (selected == null && !current.RouteUndo) throw new InvalidDataException("Для отмены переключения обновите панель управления.");
         if (current.Challenge != device.Challenge || current.Connection <= 0 || !current.CanSwitch ||
@@ -187,7 +194,7 @@ internal static class Panel
         using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/preset?include_profile=true");
         request.Headers.Authorization = new("Bearer", device.Secret);
         request.Headers.Add("Origin", device.Origin);
-        request.Content = new StringContent(JsonSerializer.Serialize(new { connection = current.Connection, preset = selected?.Id, undo = selected == null, operation }), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(JsonSerializer.Serialize(new { connection = current.Connection, preset = selected?.Id, parameters = answers ?? new Dictionary<string,string>(), undo = selected == null, operation }), Encoding.UTF8, "application/json");
         using var response = await Commands.SendAsync(request, token);
         if (!response.IsSuccessStatusCode)
         {

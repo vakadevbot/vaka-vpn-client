@@ -25,5 +25,15 @@ public partial class BindingDialog : Window
         ConfirmAction.Content="Переключить";
     }
 
+    internal BindingDialog(Window owner, string title, string explanation, string confirm)
+    {
+        InitializeComponent();
+        Owner = owner;
+        Width = Math.Min(Width, owner.ActualWidth);
+        Title = Heading.Text = title;
+        Explanation.Text = explanation;
+        ConfirmAction.Content = confirm;
+    }
+
     private void Confirm(object sender, RoutedEventArgs e) => DialogResult = true;
 }

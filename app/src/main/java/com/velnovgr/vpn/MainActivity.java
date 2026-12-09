@@ -179,6 +179,14 @@ public final class MainActivity extends Activity {
 
     private String chosenRouteKey, routeQuery = "";
     private int page;
+    private boolean catalogOpen;
+    private final ServiceChecks serviceChecks = new ServiceChecks();
+
+    void openRouteCatalog() {
+        openPage(0);
+        catalogOpen = true;
+        draw();
+    }
 
     private void enterPage(View view, int direction) {
         if (!ValueAnimator.areAnimatorsEnabled()) return;
@@ -194,11 +202,12 @@ public final class MainActivity extends Activity {
     }
 
     private float downX, downY;
-    private static final String[] PAGES = {"VPN", "Подключения", "Маршруты"};
+    private static final String[] PAGES = {"VPN", "Подключения", "Сервисы"};
 
     void openPage(int value) {
         if (value < 0 || value >= PAGES.length) return;
-        if (page == value) return;
+        if (page == value && !catalogOpen) return;
+        catalogOpen = false;
         int direction = Integer.compare(value, page);
         chosenRouteKey = null;
         routeQuery = "";
@@ -465,6 +474,24 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static boolean selectable(JSONObject item) {
+        return item.optBoolean("available", true)
+                && "Active".equals(item.optString("status"))
+                && Engines.vpn.versions().contains(item.optString("protocol"));
+    }
+
+    private boolean currentUnavailable() {
+        if (!"up".equals(displayedHealth) || workspace == null || displayedProfile == null)
+            return false;
+        org.json.JSONArray rows = workspace.optJSONArray("connections");
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && row.optLong("id") == displayedProfile.optLong("connection"))
+                return !selectable(row);
+        }
+        return false;
+    }
+
     private void deviceWorkspace(JSONObject view) throws Exception {
         boolean bound = view.has("device");
         label(card, bound ? "Подключения" : "Мои устройства", 26, Color.WHITE, true);
@@ -513,28 +540,31 @@ public final class MainActivity extends Activity {
                     bound
                             ? (path.isEmpty() ? "AmneziaWG " + item.optString("protocol") : path)
                             : "";
+            boolean available = !bound || selectable(item);
             View row =
                     choiceRow(
                             card,
                             item.getString("name"),
-                            subtitle,
-                            selected,
+                            available ? subtitle : "Недоступно · " + subtitle,
+                            selected && available,
                             bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
-                                if (selected || workspaceBusy) return;
+                                if (!available || selected || workspaceBusy) return;
                                 Runnable apply = () -> applyWorkspace(view, key, args);
                                 if (bound && TunnelService.running)
                                     confirmConnection(item.optString("name"), apply);
                                 else apply.run();
                             });
-            row.setEnabled(
-                    !workspaceBusy
-                            && (!bound
-                                    || ("Active".equals(item.optString("status"))
-                                            && Engines.vpn
-                                                    .versions()
-                                                    .contains(item.optString("protocol")))));
+            row.setEnabled(!workspaceBusy && available);
+            if (!available) {
+                row.setClickable(false);
+                row.setBackground(shape(0xff28282c, 14));
+                row.setAlpha(0.72f);
+            }
         }
+        if (view.optBoolean("can_delete_connection") && items.length() > 0)
+            button(card, "Удалить подключение", false, () -> removeConnections(view, items))
+                    .setEnabled(!workspaceBusy);
         if (view.optBoolean("can_create_device"))
             button(
                             card,
@@ -569,6 +599,9 @@ public final class MainActivity extends Activity {
                                                                                     route.get(
                                                                                             "id"));
                                                             args.put(
+                                                                    "parameters",
+                                                                    route.optJSONObject("answers"));
+                                                            args.put(
                                                                     "name",
                                                                     picker.connectionName());
                                                             applyWorkspace(
@@ -582,24 +615,58 @@ public final class MainActivity extends Activity {
                                 })
                         .setEnabled(!workspaceBusy);
         }
-        if (displayedProfile != null) button(card, "Выбрать маршрут", true, () -> openPage(2));
+        if (displayedProfile != null) button(card, "Выбрать маршрут", true, this::openRouteCatalog);
     }
 
     void confirmConnection(String name, Runnable apply) {
+        confirmAction(
+                "Переключиться на «" + name + "»?",
+                "Во время переключения VPN ненадолго отключится и подключится снова автоматически.",
+                "Переключить",
+                apply);
+    }
+
+    private void removeConnections(JSONObject view, org.json.JSONArray items) {
+        Dialog sheet = new Dialog(this);
+        LinearLayout box = column(0);
+        label(box, "Удалить подключение", 25, Color.WHITE, true);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String name = item.optString("name");
+            choiceRow(
+                    box,
+                    name,
+                    PresetPicker.route(item),
+                    false,
+                    R.drawable.orbita_link,
+                    () ->
+                            confirmAction(
+                                    "Удалить «" + name + "»?",
+                                    "Конфиг этого подключения перестанет работать на всех"
+                                        + " устройствах.",
+                                    "Удалить",
+                                    () -> {
+                                        sheet.dismiss();
+                                        applyWorkspace(
+                                                view,
+                                                "connections/" + item.optLong("id") + "/remove",
+                                                new JSONObject());
+                                    }));
+        }
+        showPage(sheet, box, "Подключения");
+    }
+
+    private void confirmAction(String title, String description, String action, Runnable apply) {
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout box = column(20);
         box.setBackground(shape(CARD, 18));
-        label(box, "Переключиться на «" + name + "»?", 22, Color.WHITE, true);
-        label(
-                box,
-                "Во время переключения VPN ненадолго отключится и подключится снова автоматически.",
-                15,
-                MUTED,
-                false);
+        label(box, title, 22, Color.WHITE, true);
+        label(box, description, 15, MUTED, false);
         button(
                 box,
-                "Переключить",
+                action,
                 true,
                 () -> {
                     dialog.dismiss();
@@ -621,7 +688,22 @@ public final class MainActivity extends Activity {
                         if ("connection".equals(action)) {
                             panel.selectConnection(view.getString("challenge"), args);
                             selected = true;
-                        } else panel.workspaceAction(view.getString("challenge"), action, args);
+                        } else {
+                            String binding = view.getString("challenge");
+                            panel.workspaceAction(binding, action, args);
+                            if (action.endsWith("/remove")
+                                    && displayedProfile != null
+                                    && action.equals(
+                                            "connections/"
+                                                    + displayedProfile.optLong("connection")
+                                                    + "/remove")
+                                    && panel.forgetProfile(
+                                            binding, displayedProfile.optLong("connection"))) {
+                                AppUpdate.enableVpn(this, false);
+                                startService(
+                                        new Intent(this, TunnelService.class).setAction("stop"));
+                            }
+                        }
                         workspace = panel.workspace();
                     } catch (Exception e) {
                         error =
@@ -682,7 +764,7 @@ public final class MainActivity extends Activity {
         }
         LinearLayout home = column(0);
         card.addView(home);
-        home.setVisibility(page == 0 ? View.VISIBLE : View.GONE);
+        home.setVisibility(page == 0 && !catalogOpen ? View.VISIBLE : View.GONE);
         orbit = new OrbitDial(this, this::toggle);
         orbit.setId(R.id.orbit_dial);
         home.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
@@ -700,9 +782,21 @@ public final class MainActivity extends Activity {
         routeCaption.setVisibility(View.GONE);
         routeLabel = null;
         deviceLabel = null;
+        details.setContentDescription("Текущий маршрут");
         details.setFocusable(true);
         details.setOnClickListener(v -> showRouteDetails(profile));
-        if (page == 2) routeList(profile);
+        if (catalogOpen) {
+            compactAction(
+                    card,
+                    "‹ Текущий маршрут",
+                    () -> {
+                        openPage(0);
+                        showRouteDetails(profile);
+                    });
+            routeList(profile);
+        } else if (page == 2)
+            serviceChecks.show(
+                    this, card, workspace == null ? null : workspace.optJSONArray("services"));
         showStatus();
     }
 
@@ -745,15 +839,17 @@ public final class MainActivity extends Activity {
         LinearLayout body = column(0);
         label(body, "Текущий маршрут", 25, Color.WHITE, true);
         String routeName = presetCaption(profile).split("  ·  ")[0];
-        menuRow(
-                body,
-                routeText(profile),
-                routeName,
-                R.drawable.orbita_routes,
-                () -> {
-                    dialog.dismiss();
-                    openPage(2);
-                });
+        View choose =
+                menuRow(
+                        body,
+                        routeText(profile),
+                        routeName,
+                        R.drawable.orbita_routes,
+                        () -> {
+                            dialog.dismiss();
+                            openRouteCatalog();
+                        });
+        choose.setContentDescription("Выбрать маршрут");
         String entry = Panel.endpointWithPort(profile.optString("config"));
         if (TunnelService.running && !TunnelService.activeEndpoint.isEmpty())
             entry = TunnelService.activeEndpoint;
@@ -939,7 +1035,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openPresets() {
-        openPage(2);
+        openRouteCatalog();
     }
 
     private void refreshNotice(String text, boolean ongoing) {
@@ -962,6 +1058,34 @@ public final class MainActivity extends Activity {
     }
 
     void changePreset(String challenge, long current, JSONObject preset) {
+        if (preset != null && !preset.has("answers") && preset.optJSONArray("parameters") != null) {
+            Dialog sheet = new Dialog(this);
+            LinearLayout content = column(0);
+            label(content, preset.optString("name"), 24, Color.WHITE, true);
+            LinearLayout fields = column(0);
+            content.addView(fields);
+            RouteAnswers form = new RouteAnswers();
+            Button submit =
+                    button(
+                            content,
+                            "Переключиться",
+                            true,
+                            () -> {
+                                sheet.dismiss();
+                                changePreset(challenge, current, form.answered(preset));
+                            });
+            Runnable render =
+                    new Runnable() {
+                        public void run() {
+                            fields.removeAllViews();
+                            submit.setEnabled(form.render(MainActivity.this, fields, preset, this));
+                        }
+                    };
+            render.run();
+            showPage(sheet, content, "Текущий маршрут");
+            return;
+        }
+
         if (displayedProfile == null || !displayedProfile.optBoolean("can_switch")) return;
         boolean undo = preset == null;
         if (undo && switchOperation == null) return;
@@ -1594,7 +1718,7 @@ public final class MainActivity extends Activity {
             ui.postDelayed(this::showStatus, 450);
             return;
         }
-        connectTunnel();
+        if (!currentUnavailable()) connectTunnel();
     }
 
     private void connectTunnel() {
@@ -1723,7 +1847,9 @@ public final class MainActivity extends Activity {
                                         ? ""
                                         : "\n" + TunnelService.speed));
             } else status.setText((stopping ? "Отключаемся…" : stateText) + " · " + name);
-            connect.setEnabled(!stopping);
+            boolean unavailable = !active && !changing && currentUnavailable();
+            if (unavailable) status.setText("Подключение недоступно");
+            connect.setEnabled(!stopping && !unavailable);
             connect.setText(
                     stopping
                             ? "Отключаем…"
@@ -1738,8 +1864,12 @@ public final class MainActivity extends Activity {
     private void resetBinding(Dialog settings) {
         closeDetails();
         if (settings != null) settings.dismiss();
-        if (TunnelService.running)
+        AppUpdate.enableVpn(this, false);
+        if (TunnelService.running || startRequestedUntil > SystemClock.elapsedRealtime())
             startService(new Intent(this, TunnelService.class).setAction("stop"));
+        workspace = null;
+        choosingConnection = false;
+        page = 0;
         ++switchSequence;
         switchOperation = null;
         awaitingConnection = 0;
@@ -1958,6 +2088,44 @@ public final class MainActivity extends Activity {
                     "Приложение и VPN",
                     R.drawable.orbita_refresh,
                     this::startupPage);
+            if (workspace != null || displayedProfile != null || code != null)
+                menuRow(
+                        box,
+                        "Выйти из аккаунта",
+                        "",
+                        R.drawable.orbita_link,
+                        () ->
+                                confirmAction(
+                                        "Выйти из аккаунта?",
+                                        "VPN отключится. Устройства и подключения сохранятся в"
+                                            + " аккаунте.",
+                                        "Выйти",
+                                        () -> {
+                                            try {
+                                                JSONObject previous = panel.state();
+                                                resetBinding(dialog);
+                                                worker.execute(
+                                                        () -> {
+                                                            try {
+                                                                panel.logout(previous);
+                                                            } catch (Exception e) {
+                                                                runOnUiThread(
+                                                                        () ->
+                                                                                message(
+                                                                                        "Вы вышли"
+                                                                                            + " на этом"
+                                                                                            + " устройстве."
+                                                                                            + " Панель"
+                                                                                            + " пока"
+                                                                                            + " не подтвердила"
+                                                                                            + " завершение"
+                                                                                            + " сеанса."));
+                                                            }
+                                                        });
+                                            } catch (Exception e) {
+                                                message("Не удалось завершить сеанс");
+                                            }
+                                        }));
             showPage(dialog, box, "");
             box.getViewTreeObserver()
                     .addOnWindowFocusChangeListener(
@@ -2110,20 +2278,15 @@ public final class MainActivity extends Activity {
                             if (update != null) installUpdate();
                             else checkUpdates(true);
                         });
-        CheckBox auto = new CheckBox(this);
-        auto.setText("Устанавливать обновления автоматически");
-        auto.setTextColor(Color.WHITE);
-        auto.setChecked(AppUpdate.automatic(this));
-        body.addView(auto);
-        auto.setOnCheckedChangeListener(
-                (v, enabled) -> {
-                    AppUpdate.automatic(this, enabled);
-                    if (enabled && !getPackageManager().canRequestPackageInstalls())
-                        startActivity(
-                                new Intent(
-                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        Uri.parse("package:" + getPackageName())));
-                });
+        if (!getPackageManager().canRequestPackageInstalls())
+            compactAction(
+                    body,
+                    "Разрешить установку в Android",
+                    () ->
+                            startActivity(
+                                    new Intent(
+                                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                            Uri.parse("package:" + getPackageName()))));
         updateStatus = label(body, "", 14, MUTED, false);
         updateControls();
         dialog.setOnDismissListener(
@@ -2197,7 +2360,8 @@ public final class MainActivity extends Activity {
                                                     : "Доступно обновление " + release.tag();
                                     updateControls();
                                     if (changed) draw();
-                                    if (!manual && release != null && AppUpdate.automatic(this))
+                                    if (release != null
+                                            && getPackageManager().canRequestPackageInstalls())
                                         AppUpdate.start(this, release);
                                 });
                     } catch (Exception e) {
@@ -2296,6 +2460,7 @@ public final class MainActivity extends Activity {
         routeWorker.shutdownNow();
         worker.shutdownNow();
         updateWorker.shutdownNow();
+        serviceChecks.close();
         super.onDestroy();
     }
 }

@@ -334,6 +334,9 @@ final class Panel {
                     new JSONObject()
                             .put("connection", expected)
                             .put("preset", preset == null ? JSONObject.NULL : preset.get("id"))
+                            .put(
+                                    "parameters",
+                                    preset == null ? null : preset.optJSONObject("answers"))
                             .put("undo", preset == null)
                             .put("operation", operation)
                             .toString()
@@ -403,6 +406,33 @@ final class Panel {
             }
         }
         throw new IOException(reason);
+    }
+
+    void logout(JSONObject identity) throws Exception {
+        String origin = identity.getString("origin");
+        if (!origin.equals(vault.origin())) throw new IOException("Адрес панели изменился");
+        Reply reply =
+                request(
+                        origin + "/api/portal/mobile/logout",
+                        identity.getString("secret"),
+                        8192,
+                        "{}".getBytes(StandardCharsets.UTF_8),
+                        origin);
+        if (reply.status() != 200 && reply.status() != 401)
+            throw new IOException("Не удалось завершить сеанс");
+    }
+
+    synchronized boolean forgetProfile(String binding, long id) throws Exception {
+        JSONObject data = state();
+        JSONObject current = data.optJSONObject("profile");
+        if (!binding.equals(data.optString("challenge"))
+                || current == null
+                || current.optLong("connection") != id) return false;
+        data.remove("profile");
+        data.remove("entryNotice");
+        vault.save(data);
+        revision++;
+        return true;
     }
 
     JSONObject refresh() throws Exception {

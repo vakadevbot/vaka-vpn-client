@@ -16,7 +16,7 @@ public partial class MainWindow
         var status = Amnezia.Status();
         bool disconnect = targetOn || Amnezia.IsActive(status);
         bool changing = status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
-        return (disconnect, TrayActionsAvailable && !changing && (disconnect || profile != null));
+        return (disconnect, TrayActionsAvailable && !changing && (disconnect || profile != null && !CurrentUnavailable));
     }
 
     private Forms.ContextMenuStrip CreateTrayMenu()

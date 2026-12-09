@@ -25,6 +25,7 @@ final class PresetPicker extends Dialog {
     private final EditText name;
     private final Button submit;
     private String selected;
+    private final RouteAnswers answers = new RouteAnswers();
     private JSONObject workspace;
 
     PresetPicker(MainActivity host, JSONObject view, Consumer<JSONObject> create) {
@@ -60,7 +61,7 @@ final class PresetPicker extends Dialog {
         workspace = next;
         rows.removeAllViews();
         JSONArray options = workspace.optJSONArray("routes");
-        boolean valid = false;
+        JSONObject pickedRoute = null;
         if (options != null)
             for (int i = 0; i < options.length(); i++) {
                 JSONObject option = options.optJSONObject(i);
@@ -75,12 +76,15 @@ final class PresetPicker extends Dialog {
                         picked,
                         R.drawable.orbita_routes,
                         () -> {
+                            if (!value.equals(selected)) answers.answers.clear();
                             selected = value;
                             update(workspace);
                         });
-                valid |= picked;
+                if (picked) pickedRoute = option;
             }
-        submit.setEnabled(valid);
+        submit.setEnabled(
+                pickedRoute != null
+                        && answers.render(host, rows, pickedRoute, () -> update(workspace)));
     }
 
     private void confirm() {
@@ -89,7 +93,7 @@ final class PresetPicker extends Dialog {
             for (int i = 0; i < options.length(); i++) {
                 JSONObject option = options.optJSONObject(i);
                 if (option != null && key(option).equals(selected)) {
-                    create.accept(option);
+                    create.accept(answers.answered(option));
                     dismiss();
                     return;
                 }

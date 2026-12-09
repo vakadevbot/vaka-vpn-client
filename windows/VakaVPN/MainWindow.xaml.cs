@@ -63,7 +63,6 @@ public partial class MainWindow : Window
         ConfigureTray(background);
         RestoreSession();
         Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
-        Auto.IsChecked = state.AutoInstall;
         Loaded += async (_, _) => {
             if (started) return;
             started = true;
@@ -76,7 +75,7 @@ public partial class MainWindow : Window
             if (resetting) return;
             FeedbackTick();
             if (DateTime.UtcNow >= nextUpdate) await CheckUpdates(false);
-            if (state.AutoInstall && available != null && !busy && !installingUpdate && DateTime.UtcNow >= retryAutoInstall)
+            if (available != null && !busy && !installingUpdate && DateTime.UtcNow >= retryAutoInstall)
                 await ApplyUpdate();
             if (DateTime.UtcNow >= nextCheck) await Refresh(); else if (!busy) Draw();
         };
@@ -121,7 +120,7 @@ public partial class MainWindow : Window
 
     private void DrawCatalog()
     {
-        CatalogCard.Visibility = Visible(profile != null && page==2);
+        CatalogCard.Visibility = Visible(profile != null && catalogOpen);
         CancelPreset.Visibility = Visible(switchOperation.HasValue);
         CancelPreset.IsEnabled = !undoing;
         CatalogRefresh.IsEnabled = !refreshingCatalog && targetPreset == null;
@@ -189,8 +188,22 @@ public partial class MainWindow : Window
         if (switchOperation.HasValue && !undoing) await RequestRoute(null);
     }
 
-    internal async Task RequestRoute(Preset? selected)
+    internal async Task RequestRoute(Preset? selected, Dictionary<string,string>? answers = null)
     {
+        if (selected?.Parameters is { Length: > 0 } fields && answers == null) {
+            ShowDetail("parameters", selected.Name);
+            var values = new Dictionary<string,string>();
+            var submit = new W.Button { Content = "Переключиться" };
+            void Render() {
+                DetailContent.Children.Clear();
+                submit.IsEnabled = DrawParameters(DetailContent, fields, values, Render);
+                DetailContent.Children.Add(submit);
+            }
+            submit.Click += async (_,_) => await RequestRoute(selected, values);
+            Render();
+            return;
+        }
+
         if (state.Device is not {} device || profile is not { CanSwitch: true } current) return;
         polling?.Cancel();
         var operationId = switchOperation ??= Guid.NewGuid();
@@ -213,7 +226,7 @@ public partial class MainWindow : Window
                 Envelope? confirmed = null;
                 if (selected != null || sentOperation == operationId) {
                     sentOperation = operationId;
-                    (id, confirmed) = await Panel.SwitchPreset(device, current, selected, operationId, CancellationToken.None);
+                    (id, confirmed) = await Panel.SwitchPreset(device, current, selected, operationId, CancellationToken.None, answers);
                 }
                 if (sequence != switchSequence) return;
                 awaitingPresetConnection = id;
@@ -237,13 +250,22 @@ public partial class MainWindow : Window
     }
 
     private int page;
+    private bool catalogOpen;
+    private void OpenCatalog(object sender, RoutedEventArgs args) => OpenRouteCatalog();
+    internal void OpenRouteCatalog() {
+        OpenPage(0);
+        catalogOpen=true;
+        CatalogBody.Visibility=Visibility.Visible;
+        Draw();
+    }
     private void OpenPage(int value) {
+        catalogOpen=false;
         int next=Math.Clamp(value,0,2),direction=Math.Sign(next-page);
         page=next;choosingConnection=false;detail="";
         if(direction!=0){chosenPreset=null;renderedCatalog=null;}
 
         Settings.Visibility=Visibility.Collapsed;
-        CatalogBody.Visibility=Visible(page==2); Draw();
+        CatalogBody.Visibility=Visibility.Collapsed; Draw();
         if(direction!=0){BodyScroll.ScrollToTop();AnimatePage(direction);}
     }
     private void PreviousPage(object s, RoutedEventArgs e)=>OpenPage(page-1);
@@ -283,13 +305,15 @@ public partial class MainWindow : Window
         if (!Equals(Gear.Tag,gear)) { Gear.Tag=gear; Gear.Content=NavigationIcon(this,gear,19); }
         Gear.ToolTip=settingsOpen?"Закрыть":"Настройки";
         System.Windows.Automation.AutomationProperties.SetName(Gear,(string)Gear.ToolTip);
-        Body.VerticalAlignment=!settingsOpen && page==0 && profile!=null?VerticalAlignment.Center:VerticalAlignment.Top;
+        Body.VerticalAlignment=!settingsOpen && page==0 && !catalogOpen && profile!=null?VerticalAlignment.Center:VerticalAlignment.Top;
         if(settingsOpen){EntryBanner.Visibility=Warning.Visibility=Visibility.Collapsed;}
 
-        HomeDot.Content=page==0?"●":"○";ConnectionsDot.Content=page==1?"●":"○";RoutesDot.Content=page==2?"●":"○";
+        HomeDot.Content=page==0?"●":"○";ConnectionsDot.Content=page==1?"●":"○";ServicesDot.Content=page==2?"●":"○";
         ManageConnections.Visibility=Visibility.Collapsed;
         Connection.Visibility = Visible(!settingsOpen && !choosing && (profile != null || active));
-        Hero.Visibility=RouteDetails.Visibility=HomeRefresh.Visibility=Visible(page==0);
+        Hero.Visibility=RouteDetails.Visibility=HomeRefresh.Visibility=Visible(page==0 && !catalogOpen);
+        ServicesPage.Visibility=Visible(page==2 && !settingsOpen);
+        if (page==2 && !settingsOpen) DrawServices();
 
         Device.Text = " · " + (profile?.ConnectionName ?? profile?.Device ?? "Подключение Windows");
         CatalogContext.Text=(profile?.ConnectionName??"") + (profile?.Device==null?"":" · "+profile.Device);
@@ -298,6 +322,7 @@ public partial class MainWindow : Window
         bool transition = changingTunnel || (targetOn && !on) || status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
         Orbit.Update(transition || targetPreset != null, on,stopping || status==ServiceControllerStatus.StopPending);
         ConnectionStatus.Text = stopping || status==ServiceControllerStatus.StopPending ? "Отключаемся…" : transition ? "Подключаемся…" : on ? "Подключён" : "Отключён";
+        if (!active && CurrentUnavailable) ConnectionStatus.Text = "Подключение недоступно";
         if (on) seconds.Start(); else seconds.Stop();
         Duration.Text="";
         DisplayElapsed();
@@ -309,7 +334,7 @@ public partial class MainWindow : Window
         DrawCatalog();
 
         Orbit.Action.Content = switchOperation.HasValue ? "Отменить" : active || targetOn ? "Отключить VPN" : "Подключить VPN";
-        Orbit.Action.IsEnabled = switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null);
+        Orbit.Action.IsEnabled = switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null && !CurrentUnavailable);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         EntryChooser.Visibility=Visible(settingsOpen && detail=="route" && entries.Length>0);
@@ -455,20 +480,59 @@ public partial class MainWindow : Window
             Row(WorkspaceOptions,device.Name,"","desktop","›",()=>_ = ChangeWorkspace("device",new {device=device.Id}));
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
-            var row=Row(WorkspaceOptions,c.Name,c.Route is {Length:>0}?string.Join(" → ",c.Route):"AmneziaWG "+c.Protocol,
-                "link",selected?"✓":"○",()=>{if(!selected)_=ChooseConnection(view,c);},selected);
-            row.IsEnabled=c.Status=="Active" && Amnezia.Versions.Contains(c.Protocol);
+            string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : "AmneziaWG " + c.Protocol;
+            var row = Row(WorkspaceOptions, c.Name, c.Selectable ? path : "Недоступно · " + path,
+                "link", selected ? "✓" : "○", () => { if (!selected && c.Selectable) _ = ChooseConnection(view, c); }, selected && c.Selectable);
+            if (!c.Selectable) {
+                row.IsEnabled = false;
+                row.Opacity = 0.72;
+                row.Background = Brushes.DimGray;
+                System.Windows.Automation.AutomationProperties.SetHelpText(row, "Недоступно");
+            }
         }
         if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
             Text = view.Device == null ? "Пока нет устройств" : "Пока нет подключений" });
+        if (view.CanDeleteConnection && view.Connections is { Length: > 0 })
+            Row(WorkspaceOptions, "Удалить подключение", "", "link", "›", () => ShowRemoveConnections(view));
         CreateDevice.Visibility = Visible(view.CanCreateDevice);
         CreateProfile.Visibility = Visible(view.CanCreateConnection && view.Routes?.Length > 0);
 
         LeaveWorkspace.Visibility = Visible(profile != null);
     }
 
+    private bool CurrentUnavailable => health == "up" && workspace?.Connections?.Any(c => c.Id == profile?.Connection && !c.Selectable) == true;
+
+    private void ShowRemoveConnections(Panel.Workspace view)
+    {
+        ShowDetail("remove", "Удалить подключение");
+        foreach (var connection in view.Connections ?? [])
+            Row(DetailContent, connection.Name, string.Join(" → ", connection.Route ?? []), "link", "›",
+                () => _ = RemoveConnection(view, connection));
+    }
+
+    private async Task RemoveConnection(Panel.Workspace view, Panel.ConnectionItem connection)
+    {
+        if (state.Device is not {} identity || workspace?.Device != view.Device || workspace?.CanDeleteConnection != true) return;
+        if (new BindingDialog(this, $"Удалить «{connection.Name}»?",
+            "Конфиг этого подключения перестанет работать на всех устройствах.", "Удалить").ShowDialog() != true) return;
+        polling?.Cancel();
+        await Run(async () => {
+            if (state.Device?.Challenge != identity.Challenge || workspace?.Device != view.Device) return;
+            await Panel.WorkspaceAction(identity, $"connections/{connection.Id}/remove", new {});
+            if (profile?.Connection == connection.Id) {
+                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
+                TunnelIntent(false);
+                Save(state with { Device = identity with { Envelope = null }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
+                profile = null;
+            }
+            workspace = await Panel.GetWorkspace(state.Device!, CancellationToken.None);
+            OpenPage(1);
+            Message.Text = "Подключение удалено";
+        }, wait: true);
+    }
+
     private async Task ChooseConnection(Panel.Workspace selectedWorkspace, Panel.ConnectionItem next){
-        if(state.Device is not {} device || workspace?.Device!=selectedWorkspace.Device)return;
+        if(!next.Selectable || state.Device is not {} device || workspace?.Device!=selectedWorkspace.Device)return;
         bool keepVpnOn=Amnezia.IsActive(Amnezia.Status());
         if(keepVpnOn && new BindingDialog(this,next.Name).ShowDialog()!=true)return;
         polling?.Cancel();
@@ -497,6 +561,18 @@ public partial class MainWindow : Window
         });
     }
     private async void AddDevice(object sender, RoutedEventArgs args) => await ChangeWorkspace("device", new { });
+    private readonly Dictionary<string,string> newAnswers = new();
+    private static bool DrawParameters(W.Panel panel, RouteParameter[]? fields, Dictionary<string,string> answers, Action render) {
+        bool complete=true;
+        foreach (var field in fields ?? []) {
+            panel.Children.Add(new W.TextBlock { Text=field.Name, Margin=new Thickness(0,12,0,4) });
+            string? selected=answers.GetValueOrDefault(field.Id);
+            complete &= field.Values.Any(v => v.Id == selected);
+            foreach (var value in field.Values)
+                Row(panel,value.Name,"","routes",selected==value.Id?"✓":"○",()=>{answers[field.Id]=value.Id;render();},selected==value.Id);
+        }
+        return complete;
+    }
     private Panel.RouteItem? newRoute;
     private void DeviceContext(object sender,RoutedEventArgs args){
         if(workspace?.Device==null)return;
@@ -507,14 +583,16 @@ public partial class MainWindow : Window
         if(workspace is not { CanCreateConnection:true, Routes:{Length:>0} options })return;
         ShowDetail("new","Новое подключение"); NewProfileName.Clear();
         newRoute=options[0];
+        newAnswers.Clear();
         void Render(){
             AvailableRouteRows.Children.Clear();
-            foreach(var r in options)Row(AvailableRouteRows,r.Name,"","routes",newRoute.Id==r.Id?"✓":"○",()=>{newRoute=r;Render();},newRoute.Id==r.Id);
+            foreach(var r in options)Row(AvailableRouteRows,r.Name,"","routes",newRoute.Id==r.Id?"✓":"○",()=>{if(newRoute.Id!=r.Id)newAnswers.Clear();newRoute=r;Render();},newRoute.Id==r.Id);
+            SubmitNew.IsEnabled=DrawParameters(AvailableRouteRows,newRoute.Parameters,newAnswers,Render);
         }
         Render();
     }
     private async void AddConnection(object sender,RoutedEventArgs args){
-        if(newRoute!=null && workspace?.CanCreateConnection==true)await ChangeWorkspace("connections",new {request=Guid.NewGuid(),preset=newRoute.Id,name=NewProfileName.Text.Trim()});
+        if(newRoute!=null && SubmitNew.IsEnabled && workspace?.CanCreateConnection==true)await ChangeWorkspace("connections",new {request=Guid.NewGuid(),preset=newRoute.Id,parameters=newAnswers,name=NewProfileName.Text.Trim()});
     }
     private async void ShowWorkspace(object sender, RoutedEventArgs args) { choosingConnection = true; Draw(); await Refresh(); }
     private void HideWorkspace(object sender, RoutedEventArgs args) { OpenPage(0); }
@@ -598,7 +676,7 @@ public partial class MainWindow : Window
     }
     private void ShowDetail(string key,string title){
         DetailAction.Children.Clear();detail=key;Settings.Visibility=Visibility.Visible;DetailTitle.Text=title;DetailContent.Children.Clear();
-        BackDetail.Content=key=="route"?"‹  VPN":key is "new" or "devices"?"‹  Подключения":key=="event"?"‹  Журнал":"‹  Настройки";
+        BackDetail.Content=key=="route"?"‹  VPN":key is "new" or "devices" or "remove"?"‹  Подключения":key=="event"?"‹  Журнал":"‹  Настройки";
         BackDetail.Visibility=Visible(key!="settings");
         BackendSettings.Visibility=Visible(key=="backend");UpdateSettings.Visibility=Visible(key=="updates");
         NewProfileForm.Visibility=Visible(key=="new");
@@ -617,13 +695,16 @@ public partial class MainWindow : Window
         });
         Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"link","›",OpenBackend);
         Row(DetailContent,"Автозапуск","Приложение и VPN","refresh","›",StartupSettings);
+        if (state.Device != null)
+            Row(DetailContent, "Выйти из аккаунта", "", "link", "›", () => _ = ResetIdentity(true));
     }
     private void OpenBackend(){ShowDetail("backend","Панель управления");Address.Text=state.Address;}
     private void BackFromDetail(object s,RoutedEventArgs e){
         if(detail=="traffic" && DetailContent.Children.OfType<TrafficDialog>().FirstOrDefault()?.Back()==true)return;
         if(detail=="entries"){ShowRoute(s,e);return;}
-        if(detail=="route")OpenPage(0);
-        else if(detail is "new" or "devices")OpenPage(1);
+        if(detail=="parameters")OpenRouteCatalog();
+        else if(detail=="route")OpenPage(0);
+        else if(detail is "new" or "devices" or "remove")OpenPage(1);
         else if(detail=="event")OpenJournal(s,e);
         else SettingsMenu();
     }
@@ -645,11 +726,6 @@ public partial class MainWindow : Window
     private void DefaultAddress(object s, RoutedEventArgs e) => SetAddress(null);
     private async void ManualUpdate(object s, RoutedEventArgs e){
         if(available==null)await CheckUpdates(true);else await ApplyUpdate();
-    }
-    private void AutoChanged(object s, RoutedEventArgs e)
-    {
-        Save(state with { AutoInstall = Auto.IsChecked == true });
-        nextUpdate = DateTime.MinValue;
     }
 
     private string? hintedTag;
@@ -680,7 +756,7 @@ public partial class MainWindow : Window
             UpdateNote.Text = available != null ? "Обновление готово к загрузке." : hintedTag!=null ? "Панель сообщает о версии "+hintedTag : "Установлена последняя версия.";
             if (available != null) {
                 InstallUpdateButton.Content = "Установить VakaVPN " + available.Asset.Version;
-                if (!manual && state.AutoInstall && !busy) await ApplyUpdate();
+                if (!busy && DateTime.UtcNow >= retryAutoInstall) await ApplyUpdate();
             }
         } catch { if (manual) UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
         finally { checkingUpdate = false; if(!installingUpdate) EndUpdateActivity(); VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
@@ -717,23 +793,36 @@ public partial class MainWindow : Window
         catch { Message.Text = "Установка обновления не завершена. Повторите попытку."; }
         finally { installingUpdate = false; EndUpdateActivity(); }
     }
-    private async void Reset(object s, RoutedEventArgs e)
+    private async void Reset(object s, RoutedEventArgs e) => await ResetIdentity(false);
+
+    private async Task ResetIdentity(bool logout)
     {
         if (state.Device is not {} device || resetting || installingUpdate) return;
         resetting = true;
         try {
-            if (new BindingDialog(this, device.Name, device.Envelope == null).ShowDialog() != true) return;
+            var confirmation = logout
+                ? new BindingDialog(this, "Выйти из аккаунта?", "VPN отключится. Устройства и подключения сохранятся в аккаунте.", "Выйти")
+                : new BindingDialog(this, device.Name, device.Envelope == null);
+            if (confirmation.ShowDialog() != true) return;
             polling?.Cancel();
             Message.Text = "Сбрасываем привязку…";
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
                 if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
-                Save(state with { Device = null, EntryNotice = null, ApplyEntry = false });
+                TunnelIntent(false);
+                Save(state with { Device = null, EntryNotice = null, ApplyEntry = false, ResumeAfterUpdate = null, Session = null });
+                workspace = null;
+                choosingConnection = false;
                 profile = null;
                 Settings.Visibility = Visibility.Collapsed;
                 health = "checking";
                 nextCheck = DateTime.MinValue;
-                Message.Text = "Привязка сброшена. Войдите в кабинет для нового кода.";
+                Message.Text = logout ? "Вы вышли из аккаунта" : "Привязка сброшена. Войдите в кабинет для нового кода.";
+                if (logout) {
+                    Draw();
+                    try { await Panel.WorkspaceAction(device, "logout", new {}); }
+                    catch (Exception) { Message.Text = "Вы вышли на этом устройстве. Панель пока не подтвердила завершение сеанса."; }
+                }
             }, wait: true);
             if (Setup.IsVisible) SignIn.Focus();
         } finally { resetting = false; }
@@ -805,7 +894,7 @@ public partial class MainWindow : Window
         string config=Amnezia.ForEntry(profile.Config, index==0||index>(profile.Relays?.Length??0)?null:profile.Relays![index-1]);
         var endpoint=PanelEndpoint(config);
         ShowDetail("route","Текущий маршрут");
-        Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",()=>OpenPage(2));
+        Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",OpenRouteCatalog);
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){
             DetailValue(DetailContent,label,string.IsNullOrEmpty(value)?"Нет данных":value);
         }
@@ -828,7 +917,7 @@ public partial class MainWindow : Window
     private async Task SetTunnelEnabled(bool enabled)
     {
         bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
-        if (changingTunnel || enabled == up) return;
+        if (changingTunnel || enabled == up || enabled && CurrentUnavailable) return;
         polling?.Cancel();
         changingTunnel = true;
         stopping=up;

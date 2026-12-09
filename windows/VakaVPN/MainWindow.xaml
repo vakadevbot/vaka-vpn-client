@@ -43,7 +43,7 @@
       <StackPanel x:Name="WorkspaceOptions"/>
       <Button x:Name="CreateDevice" Content="Создать устройство" Click="AddDevice"/>
       <Button x:Name="CreateProfile" Content="＋ Новое подключение" Click="NewConnection"/>
-      <Button x:Name="LeaveWorkspace" Content="Выбрать маршрут" Style="{StaticResource Primary}" Tag="2" Click="GoPage"/>
+      <Button x:Name="LeaveWorkspace" Content="Выбрать маршрут" Style="{StaticResource Primary}" Click="OpenCatalog"/>
     </StackPanel>
     <Button x:Name="ManageConnections" Content="Мои подключения" Click="ShowWorkspace" Visibility="Collapsed"/>
     <StackPanel x:Name="Connection" Visibility="Collapsed" Margin="0,16,0,0">
@@ -58,12 +58,18 @@
           <TextBlock x:Name="Rate" HorizontalAlignment="Center" FontSize="12" Foreground="#B7AECB" Margin="0,3" Visibility="Collapsed"/>
         </StackPanel>
       </Button>
+      <StackPanel x:Name="ServicesPage" Visibility="Collapsed">
+        <TextBlock Text="Доступность сервисов" FontSize="24" FontWeight="SemiBold"/>
+        <StackPanel x:Name="ServiceRows"/>
+        <Button x:Name="RunChecks" Click="CheckServices" Content="Проверить доступность"/>
+      </StackPanel>
       <Border x:Name="CatalogCard">
         <StackPanel>
           <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock Text="Маршруты" Style="{StaticResource Heading}"/>
             <Button Grid.Column="1" x:Name="CatalogRefresh" Style="{StaticResource Quiet}" Content="↻" Click="RefreshCatalog" AutomationProperties.Name="Обновить маршруты"/>
           </Grid>
+          <Button Content="‹ Текущий маршрут" Click="ShowRoute" Style="{StaticResource Quiet}"/>
           <TextBlock x:Name="CatalogContext" Style="{StaticResource Hint}"/>
           <TextBlock x:Name="CatalogStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <Button x:Name="CancelPreset" Content="Отменить переключение" Click="UndoPreset" Visibility="Collapsed"/>
@@ -98,7 +104,7 @@
       <StackPanel x:Name="BackendSettings"><TextBlock Text="HTTPS-адрес"/><TextBox x:Name="Address" AutomationProperties.Name="HTTPS-адрес панели управления"/>
         <Button Content="Сохранить" Style="{StaticResource Primary}" Click="ChangeAddress"/><Button Content="Адрес разработчиков" Click="DefaultAddress"/>
         <Button x:Name="ResetBinding" Content="Сбросить привязку" Click="Reset"/></StackPanel>
-      <StackPanel x:Name="UpdateSettings"><Button x:Name="VersionAction" Content="Проверить обновления" Click="ManualUpdate"/><CheckBox x:Name="Auto" Content="Устанавливать обновления автоматически" Style="{StaticResource OrbitSwitch}" Click="AutoChanged"/>
+      <StackPanel x:Name="UpdateSettings"><Button x:Name="VersionAction" Content="Проверить обновления" Click="ManualUpdate"/>
         <TextBlock x:Name="UpdateNote" Style="{StaticResource Hint}"/></StackPanel>
     </StackPanel>
     <TextBlock x:Name="Message" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
@@ -111,7 +117,7 @@
     <StackPanel Grid.Row="2" x:Name="Pages" Orientation="Horizontal" HorizontalAlignment="Center">
       <Button x:Name="HomeDot" Style="{StaticResource PageDot}" Tag="0" Click="GoPage" AutomationProperties.Name="VPN"/>
       <Button x:Name="ConnectionsDot" Style="{StaticResource PageDot}" Tag="1" Click="GoPage" AutomationProperties.Name="Подключения"/>
-      <Button x:Name="RoutesDot" Style="{StaticResource PageDot}" Tag="2" Click="GoPage" AutomationProperties.Name="Маршруты"/>
+      <Button x:Name="ServicesDot" Style="{StaticResource PageDot}" Tag="2" Click="GoPage" AutomationProperties.Name="Сервисы"/>
     </StackPanel>
   </Grid>
 </Window>

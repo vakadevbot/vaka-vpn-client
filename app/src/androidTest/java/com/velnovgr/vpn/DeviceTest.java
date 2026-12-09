@@ -28,8 +28,9 @@ import java.nio.charset.StandardCharsets;
 public class DeviceTest {
     private static View find(View view, Class<?> type, String prefix) {
         if (type.isInstance(view)
-                && (prefix == null || ((Button) view).getText().toString().startsWith(prefix)))
-            return view;
+                && (prefix == null
+                        || (view instanceof android.widget.TextView text
+                                && text.getText().toString().startsWith(prefix)))) return view;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -266,6 +267,28 @@ public class DeviceTest {
                                                                     .put("status", "Active")));
                             draw.invoke(a);
                             assertNotNull(item(root, "Офис"));
+                            view.getJSONArray("connections")
+                                    .put(
+                                            new JSONObject()
+                                                    .put("id", 4)
+                                                    .put("name", "Запасной")
+                                                    .put("protocol", "1")
+                                                    .put("status", "Active")
+                                                    .put("available", false));
+                            view.put("can_delete_connection", true);
+                            draw.invoke(a);
+                            View unavailable = item(root, "Запасной");
+                            assertFalse(unavailable.isEnabled());
+                            assertTrue(
+                                    unavailable
+                                            .getContentDescription()
+                                            .toString()
+                                            .contains("Недоступно"));
+                            find(root, Button.class, "Удалить подключение").performClick();
+                            item(frontWindow(), "Запасной").performClick();
+                            find(frontWindow(), Button.class, "Отмена").performClick();
+                            item(frontWindow(), "Закрыть").performClick();
+
                             view.put("can_create_connection", true)
                                     .put(
                                             "routes",
@@ -282,6 +305,28 @@ public class DeviceTest {
                             PresetPicker sheet = (PresetPicker) pickerField.get(a);
                             assertTrue(sheet.isShowing());
                             View dialog = sheet.getWindow().getDecorView();
+                            assertTrue(
+                                    find(dialog, Button.class, "Создать подключение").isEnabled());
+                            var country =
+                                    new JSONObject()
+                                            .put("id", "country")
+                                            .put("name", "Страна")
+                                            .put(
+                                                    "values",
+                                                    new JSONArray()
+                                                            .put(
+                                                                    new JSONObject()
+                                                                            .put("id", "fr")
+                                                                            .put(
+                                                                                    "name",
+                                                                                    "🇫🇷 Франция")));
+                            view.getJSONArray("routes")
+                                    .getJSONObject(0)
+                                    .put("parameters", new JSONArray().put(country));
+                            sheet.update(view);
+                            assertFalse(
+                                    find(dialog, Button.class, "Создать подключение").isEnabled());
+                            item(dialog, "🇫🇷 Франция").performClick();
                             assertTrue(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
                             openSheet.set(sheet);
@@ -507,9 +552,15 @@ public class DeviceTest {
                                         null));
                         var pages = new java.util.ArrayList<View>();
                         main.findViewsWithText(
-                                pages, "Маршруты", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                                pages, "Сервисы", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
                         assertFalse(pages.isEmpty());
                         pages.get(0).performClick();
+                        main = a.getWindow().getDecorView();
+                        assertNotNull(
+                                find(main, android.widget.TextView.class, "Доступность сервисов"));
+                        item(main, "VPN").performClick();
+                        item(a.getWindow().getDecorView(), "Текущий маршрут").performClick();
+                        item(frontWindow(), "Выбрать маршрут").performClick();
                         main = a.getWindow().getDecorView();
                         Button apply = (Button) find(main, Button.class, "Готово");
                         assertTrue(apply.isEnabled());
@@ -524,7 +575,8 @@ public class DeviceTest {
                         apply.performClick();
                         main = a.getWindow().getDecorView();
                         assertTrue(find(main, Button.class, "Отменить").isShown());
-                        item(main, "Маршруты").performClick();
+                        item(main, "Текущий маршрут").performClick();
+                        item(frontWindow(), "Выбрать маршрут").performClick();
                         Button undo =
                                 (Button)
                                         find(
