@@ -34,6 +34,8 @@ var withPresets = current with { CanSwitch = true, Presets = catalog.Presets };
 var full = JsonSerializer.SerializeToUtf8Bytes(withPresets, Vault.Json);
 var signedFull = new Envelope(env.Key, B64(full),
     B64(signer.SignData(full, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
+Require(Panel.AcceptProfile(bound,current,signedFull).Envelope == signedFull, "Inline route profile accepted");
+Reject(() => Panel.AcceptProfile(bound,current with { Issued=current.Issued+1 },signedFull));
 Require(Panel.Verify(bound, signedFull).CanSwitch, "Full profile can select presets");
 Reject(() => Panel.Verify(d with { Secret = new string('0',64) },env));
 Reject(() => Amnezia.Validate(conf.Replace("Address =", "PreUp =")));

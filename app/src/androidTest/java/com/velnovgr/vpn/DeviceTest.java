@@ -529,8 +529,14 @@ public class DeviceTest {
                                     .put("site_action", "direct")
                                     .toString())
                     .commit();
-            ctx.startForegroundService(new Intent(ctx, TunnelService.class).setAction("start"));
-            waitForTraffic("10.77.0.1", 'T', 45);
+            stopTunnel(ctx);
+            try (ActivityScenario<MainActivity> screen =
+                    ActivityScenario.launch(MainActivity.class)) {
+                screen.onActivity(a -> a.routeConfirmed(profile, true));
+                assertFalse("Undo started an idle VPN", TunnelService.running);
+                screen.onActivity(a -> a.routeConfirmed(profile, false));
+                waitForTraffic("10.77.0.1", 'T', 45);
+            }
             waitForTraffic("10.0.2.2", 'D', 10);
             profile.put("config", offline);
             panel.vault.save(panel.state().put("profile", profile));

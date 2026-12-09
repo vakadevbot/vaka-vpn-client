@@ -177,13 +177,13 @@ internal static class Panel
         return p;
     }
 
-    internal static async Task<long> SwitchPreset(Identity device, Profile current, Preset? selected, Guid operation, CancellationToken token)
+    internal static async Task<(long Id, Envelope? Profile)> SwitchPreset(Identity device, Profile current, Preset? selected, Guid operation, CancellationToken token)
     {
         if (selected == null && !current.RouteUndo) throw new InvalidDataException("Для отмены переключения обновите панель управления.");
         if (current.Challenge != device.Challenge || current.Connection <= 0 || !current.CanSwitch ||
             (selected != null && current.Presets?.Any(p => p.Id == selected.Id) != true))
             throw new InvalidDataException("Выбор маршрута изменился. Обновите список.");
-        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/preset");
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/preset?include_profile=true");
         request.Headers.Authorization = new("Bearer", device.Secret);
         request.Headers.Add("Origin", device.Origin);
         request.Content = new StringContent(JsonSerializer.Serialize(new { connection = current.Connection, preset = selected?.Id, undo = selected == null, operation }), Encoding.UTF8, "application/json");
@@ -199,7 +199,14 @@ internal static class Panel
             throw new InvalidDataException(reason);
         }
         using var result = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
-        return result.RootElement.GetProperty("id").GetInt64();
+        long connection = result.RootElement.GetProperty("id").GetInt64();
+        var envelope = result.RootElement.TryGetProperty("profile", out var signed) ? signed.Deserialize<Envelope>(Vault.Json) : null;
+        if (envelope != null) {
+            var next = Verify(device, envelope);
+            if (next.Connection != connection || (selected != null && next.Presets?.Any(p => p.Active && p.Id == selected.Id) != true))
+                throw new InvalidDataException("Панель не подтвердила выбранный маршрут.");
+        }
+        return (connection, envelope);
     }
 
     internal static Catalog VerifyCatalog(Identity d, Profile prior, Envelope envelope, string nonce)
@@ -240,6 +247,11 @@ internal static class Panel
         r.EnsureSuccessStatusCode();
         var e = JsonSerializer.Deserialize<Envelope>(await r.Content.ReadAsByteArrayAsync(), Vault.Json)
             ?? throw new InvalidDataException();
+        return AcceptProfile(d, prior, e);
+    }
+
+    internal static Identity AcceptProfile(Identity d, Profile? prior, Envelope e)
+    {
         var next = Verify(d, e);
         if (prior != null && next.Issued < prior.Issued)
             throw new InvalidDataException("Получен устаревший профиль.");

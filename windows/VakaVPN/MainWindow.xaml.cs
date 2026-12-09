@@ -167,6 +167,7 @@ public partial class MainWindow : Window
     internal async Task RequestRoute(Preset? selected)
     {
         if (state.Device is not {} device || profile is not { CanSwitch: true } current) return;
+        polling?.Cancel();
         var operationId = switchOperation ??= Guid.NewGuid();
         long sequence = ++switchSequence;
         awaitingPresetConnection = null;
@@ -183,14 +184,15 @@ public partial class MainWindow : Window
                 if (state.Device?.Challenge != device.Challenge || profile?.Connection != current.Connection)
                     throw new InvalidDataException("Подключение изменилось. Обновите список.");
                 long id = current.Connection;
+                Envelope? confirmed = null;
                 if (selected != null || sentOperation == operationId) {
                     sentOperation = operationId;
-                    id = await Panel.SwitchPreset(device, current, selected, operationId, CancellationToken.None);
+                    (id, confirmed) = await Panel.SwitchPreset(device, current, selected, operationId, CancellationToken.None);
                 }
                 if (sequence != switchSequence) return;
                 awaitingPresetConnection = id;
                 CatalogStatus.Text = $"Ожидаем профиль для «{targetPreset}»…";
-                await SyncDevice(device, CancellationToken.None);
+                await SyncDevice(device, CancellationToken.None, confirmed);
             } catch (Exception) when (sequence != switchSequence) { }
         }, wait: true);
         if (sequence != switchSequence) return;
@@ -341,10 +343,10 @@ public partial class MainWindow : Window
         await SyncDevice(d, token);
     }
 
-    private async Task SyncDevice(Identity d, CancellationToken token) {
+    private async Task SyncDevice(Identity d, CancellationToken token, Envelope? confirmed = null) {
         Identity? updated;
         try {
-            updated = await Panel.Sync(d, token);
+            updated = confirmed == null ? await Panel.Sync(d, token) : Panel.AcceptProfile(d, profile, confirmed);
             catalogOnly = false;
         } catch (CatalogOnly metadata) when (profile != null) {
             token.ThrowIfCancellationRequested();
@@ -366,15 +368,33 @@ public partial class MainWindow : Window
                 ApplyEntry = updated?.Envelope != null && (state.ApplyEntry || (changed || previous != null && previous.Config != profile?.Config) && Amnezia.IsActive(Amnezia.Status())) });
             if (updated?.Envelope == null) Message.Text = updated == null ? "Кабинет подтвердил отзыв доступа." : "Подключение отозвано. Выберите другое подключение.";
         }
-        if (state.ApplyEntry && !entryApplyPaused) {
+        bool selected = awaitingPresetConnection != null && awaitingPresetConnection == profile?.Connection &&
+            updated?.Envelope != null && !catalogOnly && (undoing ||
+                (targetRoute != null && profile!.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true));
+        bool start = selected && !undoing;
+        long sequence = switchSequence;
+        if (start || state.ApplyEntry && !entryApplyPaused) {
             entryApplyPaused = true;
-            // The helper always reads the verified, DPAPI-protected profile.
-            if (Amnezia.IsActive(Amnezia.Status())) await Task.Run(() => Amnezia.Request("--connect", 0));
-            Save(state with { ApplyEntry = false });
-            entryApplyPaused = false;
+            if (start) TunnelIntent(true);
+            try {
+                if (start || Amnezia.IsActive(Amnezia.Status())) {
+                    int index = Amnezia.PreparedEntryIndex(profile!) ?? 0;
+                    await Task.Run(() => Amnezia.Request("--connect", index));
+                }
+                Save(state with { ApplyEntry = false });
+                entryApplyPaused = false;
+            } catch {
+                if (start && sequence == switchSequence) {
+                    awaitingPresetConnection = null;
+                    switchOperation = null;
+                    targetRoute = null; targetPreset = null;
+                    TunnelIntent(Amnezia.IsActive(Amnezia.Status()));
+                    CatalogStatus.Text = "Маршрут сохранён. Не удалось включить VPN.";
+                }
+                throw;
+            }
         }
-        if (awaitingPresetConnection == profile?.Connection && updated?.Envelope != null && !catalogOnly && profile != null &&
-            (undoing || (targetRoute != null && profile.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true)) && !state.ApplyEntry) {
+        if (selected && sequence == switchSequence && !state.ApplyEntry) {
             CatalogStatus.Text = undoing ? "Прежний маршрут восстановлен." : "Выбран маршрут «" + targetPreset + "».";
             switchOperation = null; undoing = false; renderedCatalog = null;
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null;

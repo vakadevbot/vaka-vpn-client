@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     static final int BG = 0xff100f18, CARD = 0xff1d1b28, BORDER = 0xff383544;
     static final int MUTED = 0xffb4afc2, ACCENT = 0xffc7b5ff, INK = 0xff211730;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService routeWorker = Executors.newSingleThreadExecutor();
     private final ExecutorService updateWorker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Panel panel;
@@ -697,7 +698,7 @@ public final class MainActivity extends Activity {
         targetRoute = undo ? "" : PresetPicker.route(preset);
         switching = true;
         showStatus();
-        worker.execute(
+        routeWorker.execute(
                 () -> {
                     JSONObject result = null;
                     String failure = null;
@@ -730,19 +731,20 @@ public final class MainActivity extends Activity {
                                     message(error);
                                     return;
                                 }
-                                if (!TunnelService.running || undo) switchOperation = null;
-                                if (TunnelService.running) {
-                                    awaitingConnection = undo ? 0 : next.optLong("connection");
-                                    startService(
-                                            new Intent(this, TunnelService.class)
-                                                    .setAction("reload"));
-                                }
-                                draw();
-                                if (undo) refreshNotice("Прежний маршрут восстановлен", false);
-                                else if (!TunnelService.running)
-                                    refreshNotice("Маршрут изменён", false);
+                                routeConfirmed(next, undo);
                             });
                 });
+    }
+
+    void routeConfirmed(JSONObject profile, boolean undo) {
+        if (undo) switchOperation = null;
+        awaitingConnection = undo ? 0 : profile.optLong("connection");
+        displayedProfile = profile;
+        if (TunnelService.running)
+            startService(new Intent(this, TunnelService.class).setAction("reload"));
+        else if (!undo) connectTunnel();
+        draw();
+        if (undo) refreshNotice("Прежний маршрут восстановлен", false);
     }
 
     private void refreshScreen(boolean manual) {
@@ -1224,6 +1226,11 @@ public final class MainActivity extends Activity {
                 startService(new Intent(this, TunnelService.class).setAction("stop"));
             return;
         }
+        connectTunnel();
+    }
+
+    private void connectTunnel() {
+        if (awaitingConsent || startRequestedUntil > SystemClock.elapsedRealtime()) return;
         ClientJournal.add(this, "Запрошено подключение VPN");
         Intent request = VpnService.prepare(this);
         if (orbit != null) orbit.state(true, false);
@@ -1249,6 +1256,11 @@ public final class MainActivity extends Activity {
         if (request == 10) {
             awaitingConsent = false;
             if (result == RESULT_OK) startTunnel();
+            else if (awaitingConnection != 0) {
+                switchOperation = null;
+                awaitingConnection = 0;
+                message("Маршрут сохранён. Для включения VPN требуется разрешение Android.");
+            }
             showStatus();
         }
         if (request == 11 && getPackageManager().canRequestPackageInstalls()) installUpdate();
@@ -1277,7 +1289,7 @@ public final class MainActivity extends Activity {
                     routeValue.setText(routeText(displayedProfile));
                     routeCaption.setText(presetCaption(displayedProfile));
                 }
-                refreshNotice("Маршрут изменён", false);
+                if (active) refreshNotice("Маршрут изменён", false);
             }
             if ((switching || waiting) && routeValue != null && targetName != null) {
                 routeValue.setText(
@@ -1638,6 +1650,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        routeWorker.shutdownNow();
         worker.shutdownNow();
         updateWorker.shutdownNow();
         super.onDestroy();
