@@ -151,6 +151,60 @@ public class DeviceTest {
     }
 
     @Test
+    public void devicePickerUsesServerCapabilities() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Panel panel = Panel.get(ctx);
+        ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
+        panel.pair("VakaVPN");
+        JSONObject view =
+                new JSONObject()
+                        .put("challenge", panel.state().getString("challenge"))
+                        .put(
+                                "devices",
+                                new JSONArray()
+                                        .put(
+                                                new JSONObject()
+                                                        .put("id", 1)
+                                                        .put("name", "Рабочий ПК")));
+        var field = MainActivity.class.getDeclaredField("workspace");
+        field.setAccessible(true);
+        var draw = MainActivity.class.getDeclaredMethod("draw");
+        draw.setAccessible(true);
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(
+                    a -> {
+                        try {
+                            field.set(a, view);
+                            draw.invoke(a);
+                            View root = a.getWindow().getDecorView();
+                            assertNotNull(find(root, Button.class, "Рабочий ПК"));
+                            assertNull(find(root, Button.class, "Создать устройство"));
+                            view.put("can_create_device", true);
+                            draw.invoke(a);
+                            assertNotNull(find(root, Button.class, "Создать устройство"));
+                            view.put("device", 1)
+                                    .put("name", "Рабочий ПК")
+                                    .put(
+                                            "connections",
+                                            new JSONArray()
+                                                    .put(
+                                                            new JSONObject()
+                                                                    .put("id", 3)
+                                                                    .put("name", "Офис")
+                                                                    .put("protocol", "1")
+                                                                    .put("status", "Active")));
+                            draw.invoke(a);
+                            assertNotNull(find(root, Button.class, "Офис"));
+                        } catch (Exception ex) {
+                            throw new AssertionError(ex);
+                        }
+                    });
+        } finally {
+            panel.vault.clear();
+        }
+    }
+
+    @Test
     public void restartingPairingNeedsConfirmationAndClearsTheOldCode() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);

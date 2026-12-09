@@ -35,6 +35,27 @@ internal static class PairingUiTest
             var blocker = new TaskCompletionSource();
             var running = window.Run(() => blocker.Task);
             window.Show();
+            var privateInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var catalog = typeof(MainWindow).GetField("workspace", privateInstance)!;
+            var draw = typeof(MainWindow).GetMethod("Draw", privateInstance)!;
+            var view = new VakaVPN.Panel.Workspace(null, null, null, [new VakaVPN.Panel.DeviceItem(1, "Рабочий ПК")],
+                null, null, false, false);
+            catalog.SetValue(window, view);
+            draw.Invoke(window, null);
+            var choices = (StackPanel)window.FindName("WorkspaceOptions");
+            var create = (Button)window.FindName("CreateDevice");
+            if (choices.Children.Count != 1 || ((Button)choices.Children[0]).Content?.ToString() != "Рабочий ПК" || create.IsVisible)
+                throw new Exception("Device list does not reflect account quota");
+            catalog.SetValue(window, view with { CanCreateDevice = true });
+            draw.Invoke(window, null);
+            if (!create.IsVisible) throw new Exception("Allowed device creation is missing");
+            catalog.SetValue(window, view with { Device = 1, Devices = null,
+                Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1")] });
+            draw.Invoke(window, null);
+            if (((Button)choices.Children[0]).Content?.ToString() != "Офис")
+                throw new Exception("Assigned connection missing from device");
+            catalog.SetValue(window, null);
+            draw.Invoke(window, null);
             var dispatcher = window.Dispatcher;
             var button = (Button)window.FindName("RestartPairing");
             void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
