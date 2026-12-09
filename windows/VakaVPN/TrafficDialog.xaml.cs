@@ -62,26 +62,28 @@ public partial class TrafficDialog : Window
         Kill.IsChecked=Result.KillSwitch;Split.IsChecked=Result.Split;Editor.Visibility=Result.Split?Visibility.Visible:Visibility.Collapsed;
         ProfilePicker.Header="Шаблоны · "+Result.Name;
         RulesLabel.Text=apps?"Исполняемые файлы Windows":"Домены и IP-подсети";
-        Entries.Text=string.Join(Environment.NewLine,(apps?(via?Result.VpnWindowsApps:Result.WindowsApps):(via?Result.VpnSites:Result.Sites))??[]);
+        Entries.Text=string.Join(Environment.NewLine,(apps?Result.WindowsApps:Result.Sites)??[]);
+        VpnEntries.Text=string.Join(Environment.NewLine,(apps?Result.VpnWindowsApps:Result.VpnSites)??[]);
         Chooser.Header=apps?"Выбрать приложение":"Выбрать сайт из профилей";
         Chooser.IsExpanded=false;Error.Text="";
         Accent(AppsButton,apps);Accent(SitesButton,!apps);
-        Accent(DirectButton,!via);Accent(VPNButton,via);
+
     }
     private void Capture(){
-        var values=Entries.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        Result=(apps?(via?Result with{VpnWindowsApps=values}:Result with{WindowsApps=values}):(via?Result with{VpnSites=values}:Result with{Sites=values})) with{Split=Split.IsChecked==true,KillSwitch=Kill.IsChecked==true};
+        static string[] Values(W.TextBox field)=>field.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        Result=(apps ? Result with{WindowsApps=Values(Entries),VpnWindowsApps=Values(VpnEntries)}
+            : Result with{Sites=Values(Entries),VpnSites=Values(VpnEntries)}) with{Split=Split.IsChecked==true,KillSwitch=Kill.IsChecked==true};
     }
     private void Toggle(object s,RoutedEventArgs e){Capture();Draw();}
     private void SitesTab(object s,RoutedEventArgs e){Capture();apps=false;Draw();}
     private void AppsTab(object s,RoutedEventArgs e){Capture();apps=true;Draw();}
-    private void Mode(string value){Capture();via=value=="vpn";Draw();}
-    private void Direct(object s,RoutedEventArgs e)=>Mode("direct");
-    private void VPN(object s,RoutedEventArgs e)=>Mode("vpn");
-
+    private void PickRules(object s,RoutedEventArgs e){
+        via=(string)((W.Button)s).Tag=="vpn";Chooser.Header=via?"Через VPN · из списка":"В обход VPN · из списка";
+        Chooser.IsExpanded=true;Chooser.BringIntoView();
+    }
     private void ExpandChoices(object s,RoutedEventArgs e){
         var available=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach(var profile in profiles){available.UnionWith((apps?profile.WindowsApps:profile.Sites)??[]);available.UnionWith((apps?profile.VpnWindowsApps:profile.VpnSites)??[]);}
+        foreach(var profile in profiles.Concat(personal).Concat(local)){available.UnionWith((apps?profile.WindowsApps:profile.Sites)??[]);available.UnionWith((apps?profile.VpnWindowsApps:profile.VpnSites)??[]);}
         if(apps)foreach(var process in Process.GetProcesses()){
             using(process){
                 try{available.Add(process.ProcessName+".exe");}
@@ -95,8 +97,9 @@ public partial class TrafficDialog : Window
         Choices.Children.Clear();
         foreach(string value in choices.Where(x=>x.Contains(Query.Text.Trim(),StringComparison.OrdinalIgnoreCase))){
             var b=new W.Button{Content=value};b.Click+=(_,_)=>{
-                var rows=Entries.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
-                if(!rows.Contains(value,StringComparer.OrdinalIgnoreCase))Entries.Text=string.Join(Environment.NewLine,rows.Append(value));
+                var field=via?VpnEntries:Entries;
+                var rows=field.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+                if(!rows.Contains(value,StringComparer.OrdinalIgnoreCase))field.Text=string.Join(Environment.NewLine,rows.Append(value));
                 Chooser.IsExpanded=false;
             };Choices.Children.Add(b);
         }

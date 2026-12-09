@@ -22,8 +22,7 @@
           <GradientStop x:Name="DiskTop" Offset="0" Color="#3C3B45"/><GradientStop x:Name="DiskBase" Offset="1" Color="#201F29"/>
         </RadialGradientBrush></Ellipse.Fill>
       </Ellipse>
-      <TextBlock Text="V" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,25"
-          FontSize="54" FontWeight="Bold" Foreground="#F3E9FC" IsHitTestVisible="False"/>
+      <Image Width="48" Height="48" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,22" Source="{StaticResource BrandMark}" IsHitTestVisible="False"/>
       <Button x:Name="Action" Width="172" Height="172" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Background="Transparent" Foreground="#F0E5FF" Cursor="Hand">
         <Button.Template><ControlTemplate TargetType="Button"><Grid>
           <Ellipse x:Name="Hit" Fill="Transparent"/>

@@ -559,29 +559,22 @@ public final class MainActivity extends Activity {
         LinearLayout home = column(0);
         card.addView(home);
         home.setVisibility(page == 0 ? View.VISIBLE : View.GONE);
-        deviceLabel =
-                label(
-                        home,
-                        profile.optString("device") + "  ·  " + profile.optString("account"),
-                        14,
-                        MUTED,
-                        false);
-        deviceLabel.setGravity(Gravity.CENTER);
-        tunnelTitle = label(home, "", 31, Color.WHITE, true);
-        tunnelTitle.setGravity(Gravity.CENTER);
-        status = label(home, "", 14, ACCENT, false);
-        status.setGravity(Gravity.CENTER);
         orbit = new OrbitDial(this, this::toggle);
         orbit.setId(R.id.orbit_dial);
         home.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
         connect = orbit.button;
-        home.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
-        LinearLayout details = column(16);
-        details.setBackground(shape(CARD, 16));
+        LinearLayout details = column(10);
         home.addView(details);
-        routeLabel = label(details, "Текущий маршрут", 12, MUTED, false);
-        routeValue = label(details, routeText(profile), 19, Color.WHITE, true);
+        routeValue = label(details, routeText(profile), 22, Color.WHITE, true);
+        routeValue.setGravity(Gravity.CENTER);
+        tunnelTitle = label(details, "", 15, ACCENT, false);
+        tunnelTitle.setGravity(Gravity.CENTER);
+        status = label(details, "", 14, MUTED, false);
+        status.setGravity(Gravity.CENTER);
         routeCaption = label(details, presetCaption(profile), 14, MUTED, false);
+        routeCaption.setVisibility(View.GONE);
+        routeLabel = null;
+        deviceLabel = null;
         TextView entryAddress = label(details, "", 15, ACCENT, false);
         entryAddress.setVisibility(View.GONE);
         details.setFocusable(true);
@@ -593,6 +586,10 @@ public final class MainActivity extends Activity {
                             address.isEmpty()
                                     ? "Адрес входа неизвестен"
                                     : "Адрес входа · " + address);
+                    routeCaption.setVisibility(
+                            entryAddress.getVisibility() == View.VISIBLE
+                                    ? View.GONE
+                                    : View.VISIBLE);
                     entryAddress.setVisibility(
                             entryAddress.getVisibility() == View.VISIBLE
                                     ? View.GONE
@@ -1140,6 +1137,13 @@ public final class MainActivity extends Activity {
     }
 
     private void toggle() {
+        if (switchOperation != null && !undoing && displayedProfile != null) {
+            changePreset(
+                    displayedProfile.optString("challenge"),
+                    displayedProfile.optLong("connection"),
+                    null);
+            return;
+        }
         if (awaitingConsent
                 || (!TunnelService.running
                         && startRequestedUntil > android.os.SystemClock.elapsedRealtime())) return;
@@ -1234,25 +1238,18 @@ public final class MainActivity extends Activity {
                                         ? "VPN подключён"
                                         : active ? "Подключение VPN" : "VPN выключен");
             }
-            if (verified && orbit != null) {
+            String name = displayedProfile == null ? "" : displayedProfile.optString("device");
+            if (verified) {
                 long seconds = (android.os.SystemClock.elapsedRealtime() - since) / 1000;
                 status.setText(
-                        android.text.format.DateUtils.formatElapsedTime(seconds)
-                                + "  ·  "
-                                + TunnelService.status);
-            } else
-                status.setText(
-                        changing
-                                ? (waiting && TunnelService.appliedConnection == awaitingConnection
-                                        ? "Проверяем интернет через VPN…"
-                                        : "Устанавливаем соединение…")
-                                : !active && orbit != null
-                                        ? "Готов к подключению"
-                                        : requested ? "Запускаем VPN…" : TunnelService.status);
+                        android.text.format.DateUtils.formatElapsedTime(seconds) + " · " + name);
+            } else status.setText(name);
             connect.setText(
-                    TunnelService.running
-                            ? "Отключить VPN"
-                            : requested ? "Подключаем…" : "Подключить VPN");
+                    changing && switchOperation != null
+                            ? "Отменить"
+                            : TunnelService.running
+                                    ? "Отключить VPN"
+                                    : requested ? "Подключаем…" : "Подключить VPN");
         }
     }
 

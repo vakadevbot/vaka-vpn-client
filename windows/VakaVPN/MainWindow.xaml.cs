@@ -34,14 +34,6 @@ public partial class MainWindow : Window
             WindowActivation.Listen(this);
         };
         Orbit.Action.Click += Toggle;
-        SizeChanged += (_, _) => {
-            bool compact = ActualWidth < 630;
-            System.Windows.Controls.Grid.SetColumn(Orbit, compact ? 0 : 1);
-            System.Windows.Controls.Grid.SetColumnSpan(Orbit, compact ? 2 : 1);
-            System.Windows.Controls.Grid.SetColumnSpan(Copy, compact ? 2 : 1);
-            System.Windows.Controls.Grid.SetRow(Orbit, compact ? 1 : 0);
-            Orbit.Height = compact ? 276 : 318;
-        };
         PreviewKeyDown += (_, e) => {
             if (Pages.IsVisible && System.Windows.Input.Keyboard.FocusedElement is not (System.Windows.Controls.TextBox or System.Windows.Controls.ComboBox) &&
                 e.Key is System.Windows.Input.Key.Left or System.Windows.Input.Key.Right) {
@@ -258,9 +250,8 @@ public partial class MainWindow : Window
         HomeDot.Content=page==0?"●":"○";ConnectionsDot.Content=page==1?"●":"○";RoutesDot.Content=page==2?"●":"○";
         ManageConnections.Visibility=Visibility.Collapsed;
         Connection.Visibility = Visible(!settingsOpen && !choosing && (profile != null || active));
-        Hero.Visibility=RouteDetails.Visibility=Visible(page==0);
+        Hero.Visibility=RouteDetails.Visibility=HomeRefresh.Visibility=Visible(page==0);
         if(page!=0)EntryAddress.Visibility=Visibility.Collapsed;
-        Account.Text = profile?.Account ?? "";
         Device.Text = profile?.Device ?? "Подключение Windows";
         bool engine = Amnezia.EngineInstalled;
         bool on = status == ServiceControllerStatus.Running && tunnelVerified && !changingTunnel;
@@ -273,7 +264,6 @@ public partial class MainWindow : Window
         Duration.Text = on ? "Туннель активен" : transition ? "Ожидаем службу туннеля"
             : active ? $"Состояние службы · {status}" : "Готов к подключению";
         DisplayElapsed();
-        Protocol.Text = profile == null ? "AmneziaWG" : $"AmneziaWG {profile.Protocol}";
         Route.Text = profile?.Route is { Length: > 0 } route ? string.Join(" → ", route) : "По профилю кабинета";
         if (targetPreset != null) {
             Route.Text = targetRoute?.Route is { Length: > 0 } hops ? string.Join(" → ", hops) : targetPreset;
@@ -281,8 +271,8 @@ public partial class MainWindow : Window
         }
         DrawCatalog();
         if (targetPreset == null && !engine && profile != null && !active) Duration.Text = "Первое подключение потребует разрешения Windows.";
-        Orbit.Action.Content = active || targetOn ? "Отключить VPN" : "Подключить VPN";
-        Orbit.Action.IsEnabled = !changingTunnel && targetPreset == null && (active || profile != null);
+        Orbit.Action.Content = switchOperation.HasValue ? "Отменить" : active || targetOn ? "Отключить VPN" : "Подключить VPN";
+        Orbit.Action.IsEnabled = switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         Entries.Visibility = Visible(page==2 && entries.Length > 0);
@@ -605,6 +595,7 @@ public partial class MainWindow : Window
 
     private async void Toggle(object s, RoutedEventArgs e)
     {
+        if(switchOperation.HasValue){if(!undoing)UndoPreset(s,e);return;}
         if (changingTunnel) return;
         polling?.Cancel();
         changingTunnel = true;

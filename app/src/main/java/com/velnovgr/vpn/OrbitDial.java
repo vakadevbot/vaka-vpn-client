@@ -17,6 +17,7 @@ import android.widget.FrameLayout;
 final class OrbitDial extends FrameLayout {
     final Button button;
     private final Bitmap field;
+    private final android.graphics.drawable.Drawable mark;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF artwork = new RectF(-260, -160, 260, 160);
     private final Shader halo =
@@ -47,6 +48,8 @@ final class OrbitDial extends FrameLayout {
         neutral.setSaturation(0);
         gray = new ColorMatrixColorFilter(neutral);
         field = BitmapFactory.decodeResource(getResources(), R.drawable.orbit_field);
+        mark = context.getDrawable(R.drawable.brand);
+        mark.setBounds(-24, -34, 24, 14);
         button = new Button(context);
         button.setAllCaps(false);
         button.setTextColor(0xfff0e5ff);
@@ -136,7 +139,7 @@ final class OrbitDial extends FrameLayout {
         paint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         paint.setColor(connected ? 0xfff0c5ff : 0xffe6e3ec);
         paint.setTextSize(55);
-        canvas.drawText("V", 0, 8, paint);
+        mark.draw(canvas);
         canvas.restoreToCount(saved);
         if (animate
                 && isShown()

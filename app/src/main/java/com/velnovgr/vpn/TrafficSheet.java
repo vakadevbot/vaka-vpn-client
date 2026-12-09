@@ -22,9 +22,8 @@ final class TrafficSheet {
     private final String binding;
     private final SharedPreferences storage;
     private JSONObject draft;
-    private boolean via;
     private String tab = "sites";
-    private EditText entries;
+    private EditText directEntries, vpnEntries;
 
     TrafficSheet(MainActivity host) throws Exception {
         this.host = host;
@@ -78,11 +77,12 @@ final class TrafficSheet {
         put("app_action", "direct");
     }
 
-    private String fieldKey() {
-        return via ? "vpn_" + tab : tab;
+    private void capture() {
+        captureField(tab, directEntries);
+        captureField("vpn_" + tab, vpnEntries);
     }
 
-    private void capture() {
+    private void captureField(String key, EditText entries) {
         if (entries == null) return;
         Set<String> seen = new LinkedHashSet<>();
         for (String line : entries.getText().toString().split("\n")) {
@@ -102,8 +102,7 @@ final class TrafficSheet {
             }
             seen.add(s);
         }
-        put(fieldKey(), new JSONArray(seen));
-        entries = null;
+        put(key, new JSONArray(seen));
     }
 
     private void toggle(String title, String key) {
@@ -124,7 +123,7 @@ final class TrafficSheet {
 
     private void render() {
         body.removeAllViews();
-        entries = null;
+        directEntries = vpnEntries = null;
         host.label(body, "Раздельное туннелирование", 24, Color.WHITE, true);
         toggle("Правила трафика", "split");
         toggle("Kill Switch", "kill_switch");
@@ -161,56 +160,31 @@ final class TrafficSheet {
                         render();
                     });
             equalWidth(tabs);
-            boolean direct = !via;
-            LinearLayout modes = new LinearLayout(host);
-            body.addView(modes);
-            host.button(
-                    modes,
-                    "В обход VPN",
-                    direct,
-                    () -> {
-                        capture();
-                        via = false;
-                        render();
-                    });
-            host.button(
-                    modes,
-                    "Через VPN",
-                    !direct,
-                    () -> {
-                        capture();
-                        via = true;
-                        render();
-                    });
-            equalWidth(modes);
-            host.label(
-                    body,
-                    tab.equals("sites") ? "Домены и IP-подсети" : "Пакеты Android",
-                    16,
-                    Color.WHITE,
-                    true);
-            entries =
-                    host.field(
-                            body,
-                            tab.equals("sites") ? "*.ru\n192.0.2.0/24" : "com.android.chrome",
-                            lines(draft.optJSONArray(fieldKey())));
-            entries.setSingleLine(false);
-            entries.setInputType(
-                    InputType.TYPE_CLASS_TEXT
-                            | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            entries.setMinLines(3);
-            entries.setMaxLines(5);
-            host.label(body, "По одному правилу в строке", 13, MainActivity.MUTED, false);
-            host.button(
-                    body,
-                    tab.equals("sites") ? "Выбрать сайт из профилей" : "Выбрать приложение",
-                    false,
-                    this::chooseEntry);
+            directEntries = ruleEditor("В обход VPN", tab);
+            vpnEntries = ruleEditor("Через VPN", "vpn_" + tab);
         }
         body.addView(message);
         host.button(body, "Сохранить", true, this::save);
         host.button(body, "Отмена", false, dialog::dismiss);
+    }
+
+    private EditText ruleEditor(String title, String key) {
+        host.label(body, title, 17, Color.WHITE, true);
+        EditText field =
+                host.field(
+                        body,
+                        tab.equals("sites") ? "*.ru · 192.0.2.0/24" : "com.android.chrome",
+                        lines(draft.optJSONArray(key)));
+        field.setSingleLine(false);
+        field.setInputType(
+                InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setMinLines(2);
+        field.setMaxLines(5);
+        field.setContentDescription(title + ", по одному правилу в строке");
+        host.button(body, "＋ Из списка", false, () -> chooseEntry(field));
+        return field;
     }
 
     private void equalWidth(LinearLayout row) {
@@ -342,7 +316,7 @@ final class TrafficSheet {
                                                                 publishing = false;
                                                                 error.setText(
                                                                         "Не удалось опубликовать"
-                                                                            + " шаблон");
+                                                                                + " шаблон");
                                                             });
                                                 }
                                             },
@@ -388,17 +362,22 @@ final class TrafficSheet {
         }
     }
 
-    private void chooseEntry() {
+    private void chooseEntry(EditText entries) {
         Map<String, String> choices = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         if (tab.equals("sites")) {
-            if (presets != null)
-                for (int i = 0; i < presets.length(); i++) {
-                    JSONObject p = presets.optJSONObject(i);
-                    JSONArray a = p == null ? null : p.optJSONArray("sites");
-                    if (a != null)
-                        for (int j = 0; j < a.length(); j++)
-                            choices.put(a.optString(j), a.optString(j));
+            for (JSONArray group : new JSONArray[] {presets, personal, local}) {
+                if (group == null) continue;
+                for (int i = 0; i < group.length(); i++) {
+                    JSONObject p = group.optJSONObject(i);
+                    if (p == null) continue;
+                    for (String key : new String[] {"sites", "vpn_sites"}) {
+                        JSONArray values = p.optJSONArray(key);
+                        if (values != null)
+                            for (int j = 0; j < values.length(); j++)
+                                choices.put(values.optString(j), values.optString(j));
+                    }
                 }
+            }
         } else {
             Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             for (ResolveInfo info : host.getPackageManager().queryIntentActivities(launcher, 0)) {
