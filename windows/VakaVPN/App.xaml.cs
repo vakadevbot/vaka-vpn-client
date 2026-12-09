@@ -19,7 +19,17 @@ public partial class App : Application
             return;
         }
         instance = new Mutex(true, @"Local\VakaVPN-Window", out bool first);
-        if (!first) { MessageBox.Show("VakaVPN уже открыт. Проверьте область уведомлений.", "VakaVPN"); Shutdown(); return; }
+        if (!first) {
+            if (WindowActivation.ShowExisting()) { Shutdown(); return; }
+            // The previous process may have exited while its window was being created.
+            try { first = instance.WaitOne(0); }
+            catch (AbandonedMutexException) { first = true; }
+            if (!first) {
+                MessageBox.Show("Окно VakaVPN не ответило. Откройте его из области уведомлений.", "VakaVPN");
+                Shutdown(1);
+                return;
+            }
+        }
         try { new MainWindow().Show(); }
         catch { MessageBox.Show("Не удалось открыть хранилище VakaVPN этой учётной записи Windows.", "VakaVPN"); Shutdown(1); }
     }

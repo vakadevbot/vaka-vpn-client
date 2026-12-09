@@ -26,7 +26,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        SourceInitialized += (_, _) => WindowFrame.Apply(this);
+        SourceInitialized += (_, _) => {
+            WindowFrame.Apply(this);
+            WindowActivation.Listen(this);
+        };
         Orbit.Action.Click += Toggle;
         SizeChanged += (_, _) => {
             bool compact = ActualWidth < 630;
@@ -41,7 +44,7 @@ public partial class MainWindow : Window
         InstalledVersion.Text = $"VakaVPN · Версия {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
         Suggested.Content = $"Использовать «{Environment.MachineName}»";
         tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
-        tray.DoubleClick += (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        tray.DoubleClick += (_, _) => RestoreFromTray();
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) { tray.Visible = true; Hide(); } };
         Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
         Auto.IsChecked = state.AutoInstall;
@@ -55,6 +58,14 @@ public partial class MainWindow : Window
             if (DateTime.UtcNow >= nextCheck) await Refresh(); else if (!busy) Draw();
         };
         Draw();
+    }
+
+    internal void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        var dialog = OwnedWindows.OfType<Window>().LastOrDefault(w => w.IsVisible);
+        (dialog ?? this).Activate();
     }
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
