@@ -147,6 +147,12 @@ internal static class PairingUiTest
             profileField.SetValue(window,stored with {Config=stored.Config.Replace("127.0.0.1:51892","192.0.2.24:51820"),Presets=[new("eu","Европа",["TW RU","CNT EU"],"3.1",true),new("nl","Нидерланды",["TW RU","TW NL"],"3.1",false)], Relays=[]});
             busyField.SetValue(window,false);
             draw.Invoke(window,null);
+            var warningPreview=new BindingDialog(window,"Русский VPN");
+            var presentation=(FrameworkElement)warningPreview.Content;
+            presentation.Measure(new Size(370,1000));presentation.Arrange(new Rect(0,0,370,presentation.DesiredSize.Height));
+            var bitmap=new RenderTargetBitmap(370,(int)Math.Ceiling(presentation.ActualHeight),96,96,PixelFormats.Pbgra32);
+            bitmap.Render(presentation);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
+            Directory.CreateDirectory("orbita-native");using(var file=File.Create("orbita-native/windows-confirm.png"))png.Save(file);
             var demoRules=new TrafficPolicy("Повседневный",Split:true,Sites:["*.ru"],VpnSites:["github.com"],WindowsApps:["firefox.exe"],AndroidApps:["org.mozilla.firefox"]);
             profileField.SetValue(window,((Profile)profileField.GetValue(window)!) with{TrafficPresets=[demoRules]});
             void OpenSection(int n){Click((Button)window.FindName("Gear"));Click((Button)((StackPanel)window.FindName("DetailContent")).Children[n]);}

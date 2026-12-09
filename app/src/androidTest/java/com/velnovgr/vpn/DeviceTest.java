@@ -69,6 +69,7 @@ public class DeviceTest {
                 if(v==null)throw new AssertionError(t);v.performClick();
             });
             Runnable back=()->{try{inst.getUiAutomation().executeShellCommand("input keyevent 4").close();Thread.sleep(350);}catch(Exception e){throw new RuntimeException(e);}};
+            screen.onActivity(a->a.confirmConnection("Русский VPN",()->{}));shot.accept("android-confirm");tap.accept("Отмена");
             gear.run();tap.accept("Правила трафика");shot.accept("android-traffic");
             tap.accept("Приложения");shot.accept("android-apps");tap.accept("Шаблоны");shot.accept("android-templates");
             tap.accept("Повседневный");shot.accept("android-preview");back.run();

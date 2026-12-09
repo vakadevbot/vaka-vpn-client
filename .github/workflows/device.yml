@@ -55,7 +55,7 @@ jobs:
             adb shell am instrument -w -e class 'com.velnovgr.vpn.DeviceTest#captureOrbita' com.velnovgr.vpn.debug.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/orbita-inst.txt
             grep -q 'OK (1 test)' /tmp/orbita-inst.txt
             mkdir -p orbita-native
-            for name in traffic apps templates preview naming kill updates backend journal event; do adb exec-out run-as com.velnovgr.vpn.debug cat files/android-$name.png > orbita-native/android-$name.png; done
+            for name in confirm traffic apps templates preview naming kill updates backend journal event; do adb exec-out run-as com.velnovgr.vpn.debug cat files/android-$name.png > orbita-native/android-$name.png; done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
