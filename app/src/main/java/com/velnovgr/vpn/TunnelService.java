@@ -70,6 +70,7 @@ public final class TunnelService extends VpnService {
                             "throughput",
                             new JSONObject()
                                     .put("connection", verifiedConnection)
+                                    .put("context", profile.opt("diagnosticContext"))
                                     .put("occurred", System.currentTimeMillis() / 1000)
                                     .put("download_bps", rate(current, reportBase, 0))
                                     .put("upload_bps", rate(current, reportBase, 1)));

@@ -14,7 +14,7 @@ public partial class MainWindow
             var sample=await Task.Run(()=>ClientThroughput.Read(Amnezia.TrafficActive));
             if(generation!=intentGeneration || profile?.Connection!=current.Connection || !tunnelVerified)return;
             if(sample==null)meter.Reset();
-            Rate.Text=sample==null?"":meter.Observe(sample,d,current.Connection);
+            Rate.Text=sample==null?"":meter.Observe(sample,d,current);
             Rate.Visibility=Visible(Rate.Text.Length>0);
         }catch(NetworkInformationException){meter.Reset();Rate.Visibility=Visibility.Collapsed;}
         finally{measuring=false;}
