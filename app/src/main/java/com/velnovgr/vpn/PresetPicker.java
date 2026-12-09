@@ -39,6 +39,8 @@ final class PresetPicker extends Dialog {
         device = view.optLong("device", -1);
         body = host.column(0);
         host.label(body, "Новое подключение", 25, Color.WHITE, true);
+        if (host.guideStep() == 2)
+            host.label(body, FirstRunGuide.ROUTES, 14, MainActivity.MUTED, false);
         name = host.field(body, "Название подключения", "");
         name.setFilters(
                 new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(100)});

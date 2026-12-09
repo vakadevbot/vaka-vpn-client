@@ -53,6 +53,40 @@ public class DeviceTest {
     }
 
     @Test
+    public void guideStartsOnlyOnRequestAndSkipSurvivesRelaunch() {
+        var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var prefs = ctx.getSharedPreferences("walkthrough", Context.MODE_PRIVATE);
+        prefs.edit().remove("step").commit();
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(
+                    a -> {
+                        var root = a.getWindow().getDecorView();
+                        find(root, android.widget.TextView.class, "Начать обучение").performClick();
+                        assertEquals(1, a.guideStep());
+                        find(
+                                        a.getWindow().getDecorView(),
+                                        android.widget.TextView.class,
+                                        "Пропустить")
+                                .performClick();
+                        assertEquals(-1, a.guideStep());
+                        item(a.getWindow().getDecorView(), "Настройки").performClick();
+                        item(frontWindow(), "На главный экран").performClick();
+                        assertNotNull(item(a.getWindow().getDecorView(), "Настройки"));
+                    });
+            activity.recreate();
+            activity.onActivity(
+                    a ->
+                            assertNull(
+                                    find(
+                                            a.getWindow().getDecorView(),
+                                            android.widget.TextView.class,
+                                            "Начать обучение")));
+        } finally {
+            prefs.edit().remove("step").commit();
+        }
+    }
+
+    @Test
     public void journalRespectsSystemZoneAndUsesRemainingScreenForEvents() {
         var zone = java.time.ZoneId.of("America/New_York");
         var format =

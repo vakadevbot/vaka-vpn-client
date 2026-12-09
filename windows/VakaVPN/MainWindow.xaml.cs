@@ -259,6 +259,8 @@ public partial class MainWindow : Window
         Draw();
     }
     private void OpenPage(int value) {
+        if(value==1 && state.GuideStep==1 && workspace?.Device!=null)SetGuide(2);
+        if(value==2 && state.GuideStep==7 && profile!=null)SetGuide(8);
         if(value==2) enteringServices=true;
         catalogOpen=false;
         int next=Math.Clamp(value,0,2),direction=Math.Sign(next-page);
@@ -287,6 +289,7 @@ public partial class MainWindow : Window
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null; CatalogStatus.Text = "";
             CatalogBody.Visibility = Visibility.Collapsed;
         }
+        DrawGuide();
         bool warning = health is "down" or "trust";
         if (!warning) Warning.IsExpanded = false;
         Warning.Visibility = Visible(warning);
@@ -566,7 +569,7 @@ public partial class MainWindow : Window
             if (state.Device is not {} device) return;
             await Panel.WorkspaceAction(device, path, values);
             workspace = await Panel.GetWorkspace(device, CancellationToken.None);
-            if (path == "connections") {Settings.Visibility=Visibility.Collapsed;detail="";page=1;}
+            if (path == "connections") {if(state.GuideStep==2)SetGuide(3);Settings.Visibility=Visibility.Collapsed;detail="";page=1;}
 
         },wait:true);
     }
@@ -637,6 +640,7 @@ public partial class MainWindow : Window
     private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
     private async void Retry(object s, RoutedEventArgs e) => await Refresh();
     private void TrafficPage(bool kill){
+        if(!kill && state.GuideStep==3)SetGuide(4);
         ShowDetail(kill?"kill":"traffic",kill?"Kill Switch":"Правила трафика");
         string binding=state.Device?.Challenge??"local";
         var editor=new TrafficDialog(state.Traffic??new TrafficPolicy(),profile?.TrafficPresets??[],
@@ -939,6 +943,7 @@ public partial class MainWindow : Window
         int index=Amnezia.IsActive(Amnezia.Status()) ? Amnezia.PreparedEntryIndex(profile)??0 : selectedEntryIndex;
         string config=Amnezia.ForEntry(profile.Config, index==0||index>(profile.Relays?.Length??0)?null:profile.Relays![index-1]);
         var endpoint=PanelEndpoint(config);
+        if(state.GuideStep==6)SetGuide(7);
         ShowDetail("route","Текущий маршрут");
         Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",OpenRouteCatalog);
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){

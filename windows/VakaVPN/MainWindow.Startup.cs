@@ -86,6 +86,7 @@ public partial class MainWindow
 
     private void StartupSettings()
     {
+        if(state.GuideStep==4)SetGuide(5);
         ShowDetail("startup","Автозапуск");
         var launch = new CheckBox { Content="Запускать при входе в Windows", Style=(Style)FindResource("OrbitSwitch") };
         using (var key=Registry.CurrentUser.OpenSubKey(RunKey))

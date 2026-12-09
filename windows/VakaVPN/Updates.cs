@@ -110,26 +110,23 @@ internal static class Updates
         string dir = Path.Combine(Cache, release.Asset.Sha256[..32]);
         Directory.CreateDirectory(dir);
         string exe = Path.Combine(dir,AssetName);
-        try {
-            bool cached=false;
-            if(File.Exists(exe)){
-                try{VerifyFile(exe,release.Asset);cached=true;}catch(CryptographicException){File.Delete(exe);}
-            }
-            if(!cached){
-                string part=Path.Combine(dir,Path.GetRandomFileName());
-                try {await Download(release.Download,part,release.Asset.Size,progress);VerifyFile(part,release.Asset);File.Move(part,exe,true);}
-                finally{File.Delete(part);}
-            } else {progress?.Report(100);ClientJournal.Record("Обновление · используем проверенный файл "+release.Asset.Version);}
-            VerifyFile(exe,release.Asset);
-            await File.WriteAllBytesAsync(Path.Combine(dir,"proof.json"),JsonSerializer.SerializeToUtf8Bytes(release.Proof,Vault.Json));
-            var psi = new ProcessStartInfo(exe) { UseShellExecute=false };
-            psi.ArgumentList.Add("--apply-update"); psi.ArgumentList.Add(target); psi.ArgumentList.Add(Environment.ProcessId.ToString());
-            if (inBackground?.Invoke()==true) psi.ArgumentList.Add("--background");
-            using var locked = File.Open(exe,FileMode.Open,FileAccess.Read,FileShare.Read);
-            VerifyFile(exe,release.Asset);
-            Process.Start(psi)?.Dispose();
+        bool cached=false;
+        if(File.Exists(exe)){
+            try{VerifyFile(exe,release.Asset);cached=true;}catch(CryptographicException){File.Delete(exe);}
         }
-        catch { throw; }
+        if(!cached){
+            string part=Path.Combine(dir,Path.GetRandomFileName());
+            try {await Download(release.Download,part,release.Asset.Size,progress);VerifyFile(part,release.Asset);File.Move(part,exe,true);}
+            finally{File.Delete(part);}
+        } else {progress?.Report(100);ClientJournal.Record("Обновление · используем проверенный файл "+release.Asset.Version);}
+        VerifyFile(exe,release.Asset);
+        await File.WriteAllBytesAsync(Path.Combine(dir,"proof.json"),JsonSerializer.SerializeToUtf8Bytes(release.Proof,Vault.Json));
+        var psi = new ProcessStartInfo(exe) { UseShellExecute=false };
+        psi.ArgumentList.Add("--apply-update"); psi.ArgumentList.Add(target); psi.ArgumentList.Add(Environment.ProcessId.ToString());
+        if (inBackground?.Invoke()==true) psi.ArgumentList.Add("--background");
+        using var locked = File.Open(exe,FileMode.Open,FileAccess.Read,FileShare.Read);
+        VerifyFile(exe,release.Asset);
+        Process.Start(psi)?.Dispose();
     }
 
     internal static void Finish(string[] args)

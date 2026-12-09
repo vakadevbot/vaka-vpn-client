@@ -187,6 +187,67 @@ public final class MainActivity extends Activity {
         return l;
     }
 
+    private final FirstRunGuide guide = new FirstRunGuide(this);
+
+    int guideStep() {
+        return guide.step();
+    }
+
+    private void guideProgress(int from, int to) {
+        if (guide.step() == from) {
+            guide.set(to);
+            ui.post(this::draw);
+        }
+    }
+
+    private void guideAction(int step) {
+        switch (step) {
+            case -2 -> draw();
+            case 0 -> {
+                guide.set(1);
+                draw();
+            }
+            case 1 -> {
+                if (workspace != null && workspace.has("device")) {
+                    guide.set(2);
+                    openPage(1);
+                    draw();
+                }
+            }
+            case 2 -> {
+                if (workspace != null
+                        && workspace.optBoolean("can_create_connection")
+                        && workspace.optJSONArray("routes") != null
+                        && workspace.optJSONArray("routes").length() > 0) {
+                    showCreatePicker(workspace);
+                } else if (displayedProfile != null) guideProgress(2, 3);
+                else openPage(1);
+            }
+            case 3 -> trafficPage(false);
+            case 4 -> startupPage();
+            case 5 -> {
+                if (displayedProfile == null || currentUnavailable()) openPage(1);
+                else if (TunnelService.connectedSince > 0) guideProgress(5, 6);
+                else {
+                    openPage(0);
+                    if (!TunnelService.running) connectTunnel();
+                }
+            }
+            case 6 -> {
+                if (displayedProfile != null) showRouteDetails(displayedProfile);
+            }
+            case 7 -> {
+                openPage(2);
+                if (page == 2 && displayedProfile != null) guideProgress(7, 8);
+            }
+            case 8 -> {
+                guide.set(-1);
+                draw();
+            }
+            default -> {}
+        }
+    }
+
     private String chosenRouteKey, routeQuery = "";
     private int page;
     private boolean catalogOpen;
@@ -236,6 +297,9 @@ public final class MainActivity extends Activity {
         chosenRouteKey = null;
         routeQuery = "";
         page = value;
+        if (value == 1 && guide.step() == 1 && workspace != null && workspace.has("device"))
+            guide.set(2);
+        if (value == 2 && guide.step() == 7 && displayedProfile != null) guide.set(8);
         if (value == 2) serviceChecks.entered();
         choosingConnection = false;
         draw();
@@ -484,6 +548,16 @@ public final class MainActivity extends Activity {
                     true,
                     () -> confirmReset(false, () -> resetBinding(null)));
         }
+        guide.render(
+                root,
+                workspace,
+                displayedProfile,
+                page,
+                this::guideAction,
+                () -> {
+                    guide.set(-1);
+                    draw();
+                });
         if (displayedProfile != null) navigation();
         updateBanner = null;
         if (update != null) {
@@ -604,43 +678,7 @@ public final class MainActivity extends Activity {
         if (view.optBoolean("can_create_connection")) {
             org.json.JSONArray routes = view.getJSONArray("routes");
             if (routes.length() > 0)
-                button(
-                                card,
-                                "＋ Новое подключение",
-                                false,
-                                () -> {
-                                    picker =
-                                            new PresetPicker(
-                                                    this,
-                                                    view,
-                                                    route -> {
-                                                        try {
-                                                            JSONObject args =
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "request",
-                                                                                    picker
-                                                                                            .requestId(
-                                                                                                    route))
-                                                                            .put(
-                                                                                    "preset",
-                                                                                    route.get(
-                                                                                            "id"));
-                                                            args.put(
-                                                                    "parameters",
-                                                                    route.optJSONObject("answers"));
-                                                            args.put(
-                                                                    "name",
-                                                                    picker.connectionName());
-                                                            applyWorkspace(
-                                                                    view, "connections", args);
-                                                        } catch (org.json.JSONException invalid) {
-                                                            message("Маршрут недоступен");
-                                                        }
-                                                    });
-                                    picker.setOnDismissListener(d -> picker = null);
-                                    picker.open();
-                                })
+                button(card, "＋ Новое подключение", false, () -> showCreatePicker(view))
                         .setEnabled(!workspaceBusy);
         }
     }
@@ -703,6 +741,29 @@ public final class MainActivity extends Activity {
         showDialog(dialog, box);
     }
 
+    private void showCreatePicker(JSONObject view) {
+        if (picker != null && picker.isShowing() || workspaceBusy) return;
+        picker =
+                new PresetPicker(
+                        this,
+                        view,
+                        route -> {
+                            try {
+                                JSONObject args =
+                                        new JSONObject()
+                                                .put("request", picker.requestId(route))
+                                                .put("preset", route.get("id"));
+                                args.put("parameters", route.optJSONObject("answers"));
+                                args.put("name", picker.connectionName());
+                                applyWorkspace(view, "connections", args);
+                            } catch (org.json.JSONException invalid) {
+                                message("Маршрут недоступен");
+                            }
+                        });
+        picker.setOnDismissListener(d -> picker = null);
+        picker.open();
+    }
+
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
         applyWorkspace(view, action, args, false);
     }
@@ -749,6 +810,8 @@ public final class MainActivity extends Activity {
                             () -> {
                                 workspaceBusy = false;
                                 if (isDestroyed()) return;
+                                if (problem == null && "connections".equals(action))
+                                    guideProgress(2, 3);
                                 if ("connections".equals(action) && picker != null)
                                     picker.finished(problem == null);
                                 if (done) {
@@ -871,6 +934,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showRouteDetails(JSONObject profile) {
+        guideProgress(6, 7);
         Dialog dialog = new Dialog(this);
         LinearLayout body = column(0);
         label(body, "Текущий маршрут", 25, Color.WHITE, true);
@@ -1870,6 +1934,10 @@ public final class MainActivity extends Activity {
                             || startRequestedUntil > android.os.SystemClock.elapsedRealtime();
             boolean active = TunnelService.running || requested;
             long since = TunnelService.connectedSince;
+            if (since > 0
+                    && displayedProfile != null
+                    && TunnelService.verifiedConnection == displayedProfile.optLong("connection"))
+                guideProgress(5, 6);
             boolean waiting =
                     awaitingConnection != 0
                             && active
@@ -2302,6 +2370,7 @@ public final class MainActivity extends Activity {
     private void trafficPage(boolean kill) {
         try {
             new TrafficSheet(this, kill);
+            if (!kill) guideProgress(3, 4);
         } catch (Exception e) {
             message("Не удалось открыть правила трафика");
         }
@@ -2353,6 +2422,7 @@ public final class MainActivity extends Activity {
                 d -> {
                     if (startupConnect == connect) startupConnect = null;
                 });
+        guideProgress(4, 5);
         showPage(dialog, body, "Настройки");
     }
 
