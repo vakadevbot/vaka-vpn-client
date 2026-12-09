@@ -11,6 +11,10 @@ public interface VpnEngine {
 
     boolean active();
 
+    default long[] transferBytes() {
+        return null;
+    }
+
     interface Factory {
         VpnEngine create(Context context);
 

@@ -123,6 +123,18 @@ internal static class PairingUiTest
             health.SetValue(window, "up"); draw.Invoke(window, null);
             if (((FrameworkElement)window.FindName("CatalogCard")).IsVisible)
                 throw new Exception("Home should show only the current route");
+            window.Width=1200;window.Height=800;window.UpdateLayout();
+            var content=(FrameworkElement)window.FindName("BodyScroll");
+            var left=content.TranslatePoint(new Point(),window).X;
+            if(content.ActualWidth>540 || Math.Abs((window.ActualWidth-content.ActualWidth)/2-left)>20)
+                throw new Exception("Wide windows must centre the app content");
+            var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,120)
+                {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent};
+            content.RaiseEvent(wheel);
+            if(!wheel.Handled || !Equals(((Button)window.FindName("ConnectionsDot")).Content,"●"))
+                throw new Exception("Scrolling up must move right to connections");
+            Click((Button)window.FindName("HomeDot"));
+            window.Width=462;window.Height=558;window.UpdateLayout();
             Click((Button)window.FindName("RoutesDot"));
             if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
                 || !((FrameworkElement)window.FindName("CatalogBody")).IsVisible

@@ -41,7 +41,7 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null)
 {
     internal string Address => Override ?? Channel.Origin;
 }

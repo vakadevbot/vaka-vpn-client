@@ -71,6 +71,7 @@ public final class BackendHealth extends JobService {
         worker.execute(
                 () -> {
                     try {
+                        if (args.getJobId() == JOB) AppUpdate.checkInBackground(this);
                         int failures = prefs(this).getInt("failures", 0);
                         if (args.getJobId() == JOB
                                 || (failures > 0 && failures < REQUIRED_FAILURES))

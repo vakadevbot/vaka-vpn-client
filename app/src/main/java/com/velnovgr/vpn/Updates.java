@@ -129,7 +129,8 @@ final class Updates {
         return "Не удалось проверить ответ GitHub";
     }
 
-    static File download(Context context, Release release) throws Exception {
+    static File download(Context context, Release release, java.util.function.IntConsumer progress)
+            throws Exception {
         String version = release.tag();
         URI uri = release.asset();
         if (!version.matches(TAG) || !trusted(uri, "github.com")) throw new SecurityException();
@@ -157,6 +158,8 @@ final class Updates {
                         total += len;
                         if (total > 100 * 1024 * 1024) throw new IOException();
                         out.write(buf, 0, len);
+                        long size = c.getContentLengthLong();
+                        if (size > 0) progress.accept((int) Math.min(100, total * 100L / size));
                     }
                 }
                 PackageManager pm = context.getPackageManager();

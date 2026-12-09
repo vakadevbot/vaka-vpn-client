@@ -30,8 +30,17 @@ final class ClientFeedback {
     static synchronized void enqueue(Context c, String binding, String route, JSONObject body) {
         try {
             JSONArray q = queue(c);
-            if (q.length() >= 128) q.remove(0);
             q.put(new JSONObject().put("binding", binding).put("path", route).put("body", body));
+            if (q.length() > 128) {
+                int oldestSample = 0;
+                for (int i = 0; i < q.length(); i++) {
+                    if ("throughput".equals(q.getJSONObject(i).optString("path"))) {
+                        oldestSample = i;
+                        break;
+                    }
+                }
+                q.remove(oldestSample);
+            }
             save(c, q);
         } catch (Exception ignored) {
         }

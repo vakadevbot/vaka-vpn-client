@@ -21,6 +21,7 @@ import java.util.concurrent.*;
 /** The VPN service retains the TUN descriptor while the protected transport reconnects. */
 final class TrafficTunnel implements AutoCloseable {
     private final VpnService service;
+    volatile long[] sample;
     private ParcelFileDescriptor tun;
     private LocalServerSocket server;
     private Process child;
@@ -152,6 +153,16 @@ final class TrafficTunnel implements AutoCloseable {
                         () -> {
                             String line;
                             while ((line = reader.readLine()) != null) {
+                                if (line.startsWith("BYTES ")) {
+                                    String[] bytes = line.split(" ");
+                                    if (bytes.length == 3)
+                                        sample =
+                                                new long[] {
+                                                    Long.parseLong(bytes[1]),
+                                                    Long.parseLong(bytes[2]),
+                                                    android.os.SystemClock.elapsedRealtime()
+                                                };
+                                }
                                 if ("READY".equals(line)) return true;
                                 if ("FAILED".equals(line)) return false;
                             }

@@ -20,13 +20,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 
-import androidx.core.content.FileProvider;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -52,7 +50,8 @@ public final class MainActivity extends Activity {
     private Updates.Release update;
     private String updateMessage = "";
     private boolean checkingUpdate;
-    private Button updateButton;
+    private Button updateButton, updateBanner;
+    private long stoppingSince;
     private TextView updateStatus;
     private long nextPoll, displayedRevision, awaitingConnection;
     private JSONObject displayedProfile;
@@ -447,6 +446,7 @@ public final class MainActivity extends Activity {
                     () -> confirmReset(false, () -> resetBinding(null)));
         }
         if (displayedProfile != null) navigation();
+        updateBanner = null;
         if (update != null) {
             Button install =
                     button(
@@ -456,6 +456,8 @@ public final class MainActivity extends Activity {
                             this::installUpdate);
             root.removeView(install);
             root.addView(install, 1);
+            updateBanner = install;
+            updateControls();
         }
     }
 
@@ -1366,7 +1368,7 @@ public final class MainActivity extends Activity {
     }
 
     private void journal() {
-        Dialog dialog = new Dialog(this);
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
         LinearLayout body = column(20);
         body.setBackground(shape(CARD, 20));
         LinearLayout heading = new LinearLayout(this);
@@ -1385,7 +1387,7 @@ public final class MainActivity extends Activity {
                                     .putExtra(Intent.EXTRA_TITLE, "VakaVPN-log.txt");
                     startActivityForResult(save, 14);
                 });
-        String events = ClientJournal.text(this);
+        String[] events = {ClientJournal.text(this)};
         var clock = ClientJournal.displayClock(this, false);
         var detailClock = ClientJournal.displayClock(this, true);
         EditText search = field(body, "IP, путь API или Request ID", "");
@@ -1495,7 +1497,7 @@ public final class MainActivity extends Activity {
                 () -> {
                     String q = search.getText().toString().toLowerCase(java.util.Locale.ROOT);
                     rows.clear();
-                    for (String line : events.split("\n")) {
+                    for (String line : events[0].split("\n")) {
                         String lower = line.toLowerCase(java.util.Locale.ROOT);
                         boolean api = line.contains("  API · ");
                         boolean error = journalError(lower);
@@ -1550,7 +1552,15 @@ public final class MainActivity extends Activity {
                     }
                 });
         filter.run();
-        showPage(dialog, body, "Настройки", false);
+        showPage(
+                dialog,
+                body,
+                "Настройки",
+                false,
+                () -> {
+                    events[0] = ClientJournal.text(this);
+                    filter.run();
+                });
     }
 
     private static boolean journalError(String text) {
@@ -1573,8 +1583,11 @@ public final class MainActivity extends Activity {
                 || (!TunnelService.running
                         && startRequestedUntil > android.os.SystemClock.elapsedRealtime())) return;
         if (TunnelService.running) {
-            if (TunnelService.running)
-                startService(new Intent(this, TunnelService.class).setAction("stop"));
+            if (stoppingSince != 0) return;
+            stoppingSince = SystemClock.elapsedRealtime();
+            showStatus();
+            startService(new Intent(this, TunnelService.class).setAction("stop"));
+            ui.postDelayed(this::showStatus, 450);
             return;
         }
         connectTunnel();
@@ -1651,6 +1664,11 @@ public final class MainActivity extends Activity {
                                 : targetRoute.isEmpty() ? targetName : targetRoute);
                 routeCaption.setText(targetName);
             }
+            boolean stopping =
+                    stoppingSince != 0
+                            && (TunnelService.running
+                                    || SystemClock.elapsedRealtime() - stoppingSince < 420);
+            if (!stopping) stoppingSince = 0;
             boolean changing = switching || waiting;
             if (routeLabel != null)
                 routeLabel.setText(changing ? "Выбранный маршрут" : "Текущий маршрут");
@@ -1665,9 +1683,10 @@ public final class MainActivity extends Activity {
                                 : displayedProfile.optString("device")
                                         + "  ·  "
                                         + displayedProfile.optString("account"));
-            boolean verified = active && since > 0 && !changing;
+            boolean verified = active && since > 0 && !changing && !stopping;
             if (orbit != null) {
-                orbit.state(active || changing, verified);
+                orbit.stopping(stopping);
+                orbit.state(active || changing || stopping, verified);
                 tunnelTitle.setText(
                         changing
                                 ? targetName
@@ -1690,14 +1709,20 @@ public final class MainActivity extends Activity {
                         "Подключён · "
                                 + android.text.format.DateUtils.formatElapsedTime(seconds)
                                 + " · "
-                                + name);
-            } else status.setText(stateText + " · " + name);
+                                + name
+                                + (TunnelService.speed.isEmpty()
+                                        ? ""
+                                        : "\n" + TunnelService.speed));
+            } else status.setText((stopping ? "Отключаемся…" : stateText) + " · " + name);
+            connect.setEnabled(!stopping);
             connect.setText(
-                    changing && switchOperation != null
-                            ? "Отменить"
-                            : TunnelService.running
-                                    ? "Отключить VPN"
-                                    : requested ? "Подключаем…" : "Подключить VPN");
+                    stopping
+                            ? "Отключаем…"
+                            : changing && switchOperation != null
+                                    ? "Отменить"
+                                    : TunnelService.running
+                                            ? "Отключить VPN"
+                                            : requested ? "Подключаем…" : "Подключить VPN");
         }
     }
 
@@ -1778,16 +1803,52 @@ public final class MainActivity extends Activity {
     }
 
     void showPage(Dialog dialog, LinearLayout body, String back) {
-        showPage(dialog, body, back, true);
+        showPage(dialog, body, back, true, null);
     }
 
-    private void showPage(Dialog dialog, LinearLayout body, String back, boolean scrollPage) {
+    void showPage(
+            Dialog dialog, LinearLayout body, String back, boolean scrollPage, Runnable refreshed) {
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        LinearLayout shell = column(20);
+        ProgressBar loading =
+                new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loading.setIndeterminate(true);
+        loading.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        loading.setVisibility(View.INVISIBLE);
+        LinearLayout shell =
+                new RefreshPage(
+                        this,
+                        () -> {
+                            if (loading.getVisibility() == View.VISIBLE) return;
+                            loading.setVisibility(View.VISIBLE);
+                            worker.execute(
+                                    () -> {
+                                        String error = null;
+                                        try {
+                                            if (panel.state().optJSONObject("profile") != null)
+                                                panel.refresh();
+                                            else BackendHealth.check(this, false);
+                                        } catch (Panel.CatalogRefreshed done) {
+                                        } catch (Exception e) {
+                                            error = "Не удалось обновить данные панели";
+                                        }
+                                        final String message = error;
+                                        runOnUiThread(
+                                                () -> {
+                                                    if (isDestroyed() || !dialog.isShowing())
+                                                        return;
+                                                    loading.setVisibility(View.INVISIBLE);
+                                                    if (refreshed != null) refreshed.run();
+                                                    if (message != null) message(message);
+                                                });
+                                    });
+                        });
+        shell.setFocusableInTouchMode(true);
+        shell.setPadding(dp(20), dp(16), dp(20), dp(8));
         shell.setBackgroundColor(BG);
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        shell.addView(header);
+        shell.addView(header, -1, -2);
+        shell.addView(loading, -1, dp(2));
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.orbita_mark);
         header.addView(mark, dp(24), dp(24));
@@ -1809,7 +1870,7 @@ public final class MainActivity extends Activity {
         if (scrollPage) {
             ScrollView scroll = new ScrollView(this);
             scroll.addView(inner);
-            shell.addView(scroll);
+            shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         } else {
             shell.addView(inner, new LinearLayout.LayoutParams(-1, 0, 1));
         }
@@ -1825,6 +1886,11 @@ public final class MainActivity extends Activity {
         if (scrollPage) inner.addView(body);
         else inner.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         dialog.setContentView(shell);
+        dialog.getWindow()
+                .setSoftInputMode(
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        shell.requestFocus();
         dialog.show();
         var win = dialog.getWindow();
         win.setBackgroundDrawable(new ColorDrawable(BG));
@@ -1980,6 +2046,20 @@ public final class MainActivity extends Activity {
                             if (update != null) installUpdate();
                             else checkUpdates(true);
                         });
+        CheckBox auto = new CheckBox(this);
+        auto.setText("Устанавливать обновления автоматически");
+        auto.setTextColor(Color.WHITE);
+        auto.setChecked(AppUpdate.automatic(this));
+        body.addView(auto);
+        auto.setOnCheckedChangeListener(
+                (v, enabled) -> {
+                    AppUpdate.automatic(this, enabled);
+                    if (enabled && !getPackageManager().canRequestPackageInstalls())
+                        startActivity(
+                                new Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:" + getPackageName())));
+                });
         updateStatus = label(body, "", 14, MUTED, false);
         updateControls();
         dialog.setOnDismissListener(
@@ -1987,16 +2067,46 @@ public final class MainActivity extends Activity {
                     updateButton = null;
                     updateStatus = null;
                 });
-        showPage(dialog, body, "Настройки");
+        showPage(dialog, body, "Настройки", true, () -> checkUpdates(true));
+    }
+
+    private void updateSpinner(Button button) {
+        if (button.getCompoundDrawables()[0] != null) return;
+        var icon = new ProgressBar(this).getIndeterminateDrawable().mutate();
+        icon.setBounds(0, 0, dp(16), dp(16));
+        icon.setTint(ACCENT);
+        button.setCompoundDrawables(icon, null, null, null);
+        if (icon instanceof android.graphics.drawable.Animatable motion) motion.start();
     }
 
     private void updateControls() {
+        if (updateButton == null && updateBanner == null) return;
+        boolean installing = AppUpdate.downloading || AppUpdate.pending(this);
+        boolean confirm = installing && AppUpdate.awaitsConfirmation(this);
+        String installText =
+                AppUpdate.downloading
+                                && AppUpdate.progress >= 0
+                                && AppUpdate.status.startsWith("Загрузка")
+                        ? "Загрузка · " + AppUpdate.progress + "%"
+                        : confirm
+                                ? "Подтвердите установку"
+                                : AppUpdate.status.isEmpty() ? "Установка…" : AppUpdate.status;
+        for (Button b : new Button[] {updateBanner, updateButton})
+            if (b != null) {
+                b.setEnabled(confirm || (!installing && !checkingUpdate));
+                if (installing || checkingUpdate) {
+                    b.setText(installing ? installText : "Проверяем GitHub…");
+                    if (!confirm) updateSpinner(b);
+                    else b.setCompoundDrawables(null, null, null, null);
+                } else {
+                    b.setCompoundDrawables(null, null, null, null);
+                    b.setText(
+                            update == null
+                                    ? "Проверить обновления"
+                                    : "Установить обновление " + update.tag());
+                }
+            }
         if (updateButton == null) return;
-        updateButton.setEnabled(!checkingUpdate);
-        updateButton.setText(
-                checkingUpdate
-                        ? "Проверяем GitHub…"
-                        : update == null ? "Проверить обновления" : "Установить " + update.tag());
         updateStatus.setText(updateMessage);
         updateStatus.setVisibility(
                 updateMessage.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
@@ -2023,6 +2133,8 @@ public final class MainActivity extends Activity {
                                                     : "Доступно обновление " + release.tag();
                                     updateControls();
                                     if (changed) draw();
+                                    if (!manual && release != null && AppUpdate.automatic(this))
+                                        AppUpdate.start(this, release);
                                 });
                     } catch (Exception e) {
                         runOnUiThread(
@@ -2047,30 +2159,8 @@ public final class MainActivity extends Activity {
                     11);
             return;
         }
-        Updates.Release release = update;
-        updateMessage = "Загружаем обновление…";
+        AppUpdate.continueInstallation(this, update);
         updateControls();
-        updateWorker.execute(
-                () -> {
-                    try {
-                        File apk = Updates.download(this, release);
-                        Uri uri =
-                                FileProvider.getUriForFile(
-                                        this, getPackageName() + ".updates", apk);
-                        runOnUiThread(
-                                () ->
-                                        startActivity(
-                                                new Intent(Intent.ACTION_VIEW)
-                                                        .setDataAndType(
-                                                                uri,
-                                                                "application/vnd.android.package-archive")
-                                                        .addFlags(
-                                                                Intent
-                                                                        .FLAG_GRANT_READ_URI_PERMISSION)));
-                    } catch (Exception e) {
-                        runOnUiThread(() -> message("Не удалось загрузить и проверить APK"));
-                    }
-                });
     }
 
     private final Runnable tick =
@@ -2078,6 +2168,7 @@ public final class MainActivity extends Activity {
                 public void run() {
                     if (!resumed) return;
                     showStatus();
+                    updateControls();
                     inbox();
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (now >= nextHealth) {
@@ -2099,6 +2190,8 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        AppUpdate.foreground = this;
+        AppUpdate.resumeVpn(this);
         ClientErrors.resume(this);
         ClientFeedback.flush(this);
         TunnelService.foregroundPolling = true;
@@ -2117,6 +2210,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        if (AppUpdate.foreground == this) AppUpdate.foreground = null;
         ClientErrors.pause(this);
         if (errorDialog != null && errorDialog.isShowing()) {
             String pending = errorText.getText().toString();

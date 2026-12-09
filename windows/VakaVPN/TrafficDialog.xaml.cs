@@ -9,7 +9,7 @@ namespace VakaVPN;
 public partial class TrafficDialog : W.UserControl
 {
     internal TrafficPolicy Result {get; private set;}
-    private readonly TrafficPolicy[] profiles;
+    private TrafficPolicy[] profiles;
     private TrafficPolicy[] personal, local;
     private readonly Action<TrafficPolicy[]> saveLocal;
     private readonly Identity? identity;
@@ -26,6 +26,7 @@ public partial class TrafficDialog : W.UserControl
         this.identity=identity;this.saveLocal=saveLocal;
         ApplyRules.Visibility=killOnly?Visibility.Collapsed:Visibility.Visible;DrawTemplates(); Draw();
     }
+    internal void UpdateTemplates(TrafficPolicy[] builtin,TrafficPolicy[] cloud){profiles=builtin;personal=cloud;DrawTemplates();}
     internal void Restore(TrafficPolicy policy){Result=policy.Separate();Draw();}
     internal event Action<string,string>? Navigated;
     private void Section(W.StackPanel panel,string title,string back){

@@ -17,7 +17,7 @@ final class TrafficSheet {
     private final Dialog dialog;
     private final LinearLayout body;
     private final TextView message;
-    private final JSONArray presets;
+    private JSONArray presets;
     private JSONArray personal, local;
     private final String binding;
     private final SharedPreferences storage;
@@ -47,7 +47,7 @@ final class TrafficSheet {
         message = new TextView(host);
         message.setTextColor(0xffffb3ac);
         render();
-        host.showPage(dialog, body, "Настройки");
+        host.showPage(dialog, body, "Настройки", true, this::refreshTemplates);
     }
 
     private void put(String key, Object value) {
@@ -259,12 +259,40 @@ final class TrafficSheet {
         Dialog menu = new Dialog(host);
         LinearLayout box = host.column(20);
         box.setBackground(host.shape(MainActivity.CARD, 20));
-        host.label(box, "Шаблоны", 25, Color.WHITE, true);
-        templateGroup(box, menu, "Встроенные", presets);
-        templateGroup(box, menu, "Личные в облаке", personal);
-        templateGroup(box, menu, "На устройстве", local);
-        host.button(box, "Сохранить текущие как шаблон", false, () -> localName(menu));
-        host.showPage(menu, box, "Правила трафика");
+        Runnable draw =
+                () -> {
+                    box.removeAllViews();
+                    host.label(box, "Шаблоны", 25, Color.WHITE, true);
+                    templateGroup(box, menu, "Встроенные", presets);
+                    templateGroup(box, menu, "Личные в облаке", personal);
+                    templateGroup(box, menu, "На устройстве", local);
+                    host.button(box, "Сохранить текущие как шаблон", false, () -> localName(menu));
+                };
+        draw.run();
+        host.showPage(
+                menu,
+                box,
+                "Правила трафика",
+                true,
+                () -> {
+                    refreshTemplates();
+                    draw.run();
+                });
+    }
+
+    private void refreshTemplates() {
+        try {
+            JSONObject state = Panel.get(host).state();
+            if (!binding.equals(state.optString("challenge"))) return;
+            JSONObject profile = state.optJSONObject("profile");
+            if (profile != null) {
+                presets = profile.optJSONArray("traffic_presets");
+                personal = profile.optJSONArray("personal_templates");
+            }
+            if (personal == null) personal = new JSONArray();
+        } catch (Exception e) {
+            message.setText("Не удалось обновить шаблоны");
+        }
     }
 
     private JSONObject namedCopy(JSONObject source, String title, JSONArray target)

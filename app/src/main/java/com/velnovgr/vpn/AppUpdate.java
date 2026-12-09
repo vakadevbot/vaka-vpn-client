@@ -1,0 +1,226 @@
+package com.velnovgr.vpn;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
+import android.net.VpnService;
+import android.os.Build;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Only verified self-updates enter a system-owned installer session. */
+public final class AppUpdate extends BroadcastReceiver {
+    static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    static volatile boolean downloading;
+    static volatile int progress = -1;
+    static volatile String status = "";
+    static volatile Intent confirmation;
+    static volatile MainActivity foreground;
+    private static final String RESULT = "com.velnovgr.vpn.INSTALL_RESULT";
+    private static final String STORE = "app-updates";
+
+    static boolean automatic(Context c) {
+        return c.getSharedPreferences(STORE, 0).getBoolean("auto", false);
+    }
+
+    static void automatic(Context c, boolean enable) {
+        c.getSharedPreferences(STORE, 0).edit().putBoolean("auto", enable).apply();
+    }
+
+    static boolean pending(Context c) {
+        int id = c.getSharedPreferences(STORE, 0).getInt("session", -1);
+        return id >= 0 && c.getPackageManager().getPackageInstaller().getSessionInfo(id) != null;
+    }
+
+    static boolean awaitsConfirmation(Context c) {
+        return c.getSharedPreferences(STORE, 0).getBoolean("awaiting", false) && pending(c);
+    }
+
+    static void continueInstallation(MainActivity activity, Updates.Release release) {
+        if (confirmation != null) {
+            activity.startActivity(confirmation);
+            return;
+        }
+        // Android can reclaim this process while its permission prompt is open.
+        // On an explicit retry, replace only our own pending update session.
+        if (awaitsConfirmation(activity)) {
+            var prefs = activity.getSharedPreferences(STORE, 0);
+            try {
+                activity.getPackageManager()
+                        .getPackageInstaller()
+                        .abandonSession(prefs.getInt("session", -1));
+            } catch (RuntimeException error) {
+                ClientErrors.report(activity, "Не удалось повторить установку");
+                return;
+            }
+            prefs.edit().remove("session").remove("awaiting").commit();
+        }
+        start(activity, release);
+    }
+
+    static void enableVpn(Context c, boolean enable) {
+        c.getSharedPreferences(STORE, 0)
+                .edit()
+                .putBoolean("vpnIntent", enable)
+                .remove("resume")
+                .commit();
+    }
+
+    static void resumeVpn(Context c) {
+        var prefs = c.getSharedPreferences(STORE, 0);
+        if (!prefs.getBoolean("resume", false) || !prefs.getBoolean("vpnIntent", false)) return;
+        try {
+            if (VpnService.prepare(c) != null
+                    || Panel.get(c).state().optJSONObject("profile") == null) return;
+            c.startForegroundService(new Intent(c, TunnelService.class).setAction("start"));
+        } catch (Exception ignored) {
+            /* Retry when the app is visible. */
+        }
+    }
+
+    static synchronized void start(Context context, Updates.Release release) {
+        Context c = context.getApplicationContext();
+        if (downloading || pending(c) || !c.getPackageManager().canRequestPackageInstalls()) return;
+        downloading = true;
+        progress = -1;
+        status = "Загрузка…";
+        worker.execute(
+                () -> {
+                    File apk = null;
+                    int sessionId = -1;
+                    var installer = c.getPackageManager().getPackageInstaller();
+                    try {
+                        apk = Updates.download(c, release, percent -> progress = percent);
+                        status = "Установка…";
+                        var params =
+                                new PackageInstaller.SessionParams(
+                                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                        params.setAppPackageName(c.getPackageName());
+                        if (Build.VERSION.SDK_INT >= 31)
+                            params.setRequireUserAction(
+                                    PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                        sessionId = installer.createSession(params);
+                        try (var session = installer.openSession(sessionId)) {
+                            try (var input = new FileInputStream(apk);
+                                    OutputStream out =
+                                            session.openWrite("base.apk", 0, apk.length())) {
+                                byte[] buffer = new byte[65536];
+                                int count;
+                                while ((count = input.read(buffer)) != -1)
+                                    out.write(buffer, 0, count);
+                                session.fsync(out);
+                            }
+                            var result = new Intent(c, AppUpdate.class).setAction(RESULT);
+                            int flags =
+                                    PendingIntent.FLAG_UPDATE_CURRENT
+                                            | (Build.VERSION.SDK_INT >= 31
+                                                    ? PendingIntent.FLAG_MUTABLE
+                                                    : 0);
+                            var reply = PendingIntent.getBroadcast(c, sessionId, result, flags);
+                            c.getSharedPreferences(STORE, 0)
+                                    .edit()
+                                    .remove("awaiting")
+                                    .putInt("session", sessionId)
+                                    .commit();
+                            session.commit(reply.getIntentSender());
+                        }
+                    } catch (Exception error) {
+                        if (sessionId >= 0) {
+                            try {
+                                installer.abandonSession(sessionId);
+                            } catch (RuntimeException ignored) {
+                            }
+                        }
+                        status = "Не удалось установить обновление";
+                        ClientErrors.report(c, status);
+                    } finally {
+                        if (apk != null) apk.delete();
+                        downloading = false;
+                    }
+                });
+    }
+
+    static void checkInBackground(Context c) {
+        if (!automatic(c)
+                || downloading
+                || pending(c)
+                || !c.getPackageManager().canRequestPackageInstalls()) return;
+        var prefs = c.getSharedPreferences(STORE, 0);
+        long now = System.currentTimeMillis();
+        if (now - prefs.getLong("checked", 0) < 4 * 3600_000L) return;
+        prefs.edit().putLong("checked", now).apply();
+        try {
+            var release = Updates.latest(Updates::open);
+            if (release != null) start(c, release);
+        } catch (Exception ignored) {
+            /* The next scheduled check retries. */
+        }
+    }
+
+    @Override
+    public void onReceive(Context c, Intent intent) {
+        var prefs = c.getSharedPreferences(STORE, 0);
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
+            prefs.edit()
+                    .remove("session")
+                    .remove("awaiting")
+                    .putBoolean("resume", prefs.getBoolean("vpnIntent", false))
+                    .commit();
+            resumeVpn(c);
+            return;
+        }
+        if (!RESULT.equals(intent.getAction())
+                || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2)
+                        != prefs.getInt("session", -1)) return;
+        int code =
+                intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        var notifications = c.getSystemService(NotificationManager.class);
+        if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent prompt = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (prompt == null) return;
+            prefs.edit().putBoolean("awaiting", true).commit();
+            confirmation = prompt;
+            status = "Подтвердите установку";
+            if (foreground != null) {
+                foreground.startActivity(prompt);
+                return;
+            }
+            notifications.createNotificationChannel(
+                    new NotificationChannel(
+                            "updates", "Обновления", NotificationManager.IMPORTANCE_DEFAULT));
+            var action =
+                    PendingIntent.getActivity(
+                            c,
+                            23,
+                            prompt,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            notifications.notify(
+                    23,
+                    new Notification.Builder(c, "updates")
+                            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                            .setContentTitle("Обновление VakaVPN")
+                            .setContentText(status)
+                            .setContentIntent(action)
+                            .setAutoCancel(true)
+                            .build());
+        } else {
+            prefs.edit().remove("session").remove("awaiting").commit();
+            confirmation = null;
+            notifications.cancel(23);
+            status =
+                    code == PackageInstaller.STATUS_SUCCESS
+                            ? "Обновление установлено"
+                            : "Установка не завершена";
+            if (code != PackageInstaller.STATUS_SUCCESS) ClientErrors.report(c, status);
+        }
+    }
+}

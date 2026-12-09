@@ -5,6 +5,7 @@ import android.content.Context;
 import com.velnovgr.vpn.api.VpnEngine;
 
 import org.amnezia.awg.backend.GoBackend;
+import org.amnezia.awg.backend.Statistics;
 import org.amnezia.awg.backend.Tunnel;
 import org.amnezia.awg.config.Config;
 
@@ -43,6 +44,12 @@ public final class AmneziaEngine implements VpnEngine, Tunnel {
     @Override
     public void disconnect() throws Exception {
         backend.setState(this, State.DOWN, null);
+    }
+
+    @Override
+    public long[] transferBytes() {
+        Statistics stats = backend.getStatistics(this);
+        return new long[] {stats.totalRx(), stats.totalTx()};
     }
 
     private static Config parse(String text) throws Exception {

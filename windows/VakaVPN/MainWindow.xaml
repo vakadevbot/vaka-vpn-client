@@ -1,12 +1,13 @@
 <Window x:Class="VakaVPN.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:VakaVPN" Title="VakaVPN" Icon="/VakaVPN;component/brand.ico" Width="462" Height="558" MinWidth="360" MinHeight="410" WindowStartupLocation="CenterScreen" Background="#111017" FontFamily="Segoe UI" FontSize="15">
-  <Grid Margin="18,12,18,8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid Margin="18,12,18,8" MaxWidth="536"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel Margin="5,0"><Image DockPanel.Dock="Left" x:Name="Brand" Width="23" Height="23" Source="{StaticResource OrbitaMark}"/>
       <Button x:Name="Gear" DockPanel.Dock="Right" Content="⚙" AutomationProperties.Name="Настройки" ToolTip="Настройки" Click="OpenSettings" Width="36" Height="36" Padding="0" Margin="0" Background="#211E27"/>
       <TextBlock Text="VakaVPN" Margin="9,0,0,0" VerticalAlignment="Center" FontSize="17" FontWeight="SemiBold"/></DockPanel>
     <ScrollViewer x:Name="BodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Grid>
     <StackPanel x:Name="Body" Margin="18,12">
     <Button x:Name="InstallUpdateButton" Visibility="Collapsed" Style="{StaticResource Primary}" Click="InstallUpdate"/>
+    <ProgressBar x:Name="UpdateProgress" Height="3" Margin="4,-3,4,0" Maximum="100" Foreground="#C29DF4" Visibility="Collapsed"/>
     <Border x:Name="EntryBanner" Style="{StaticResource Card}" Visibility="Collapsed">
       <StackPanel><TextBlock x:Name="EntryTitle" Text="Адрес входа обновлён" Style="{StaticResource Heading}"/>
         <TextBlock x:Name="EntryMessage" Style="{StaticResource Hint}"/>
@@ -54,6 +55,7 @@
             <TextBlock x:Name="ConnectionStatus" FontSize="12" Foreground="#A9A4B5" AutomationProperties.LiveSetting="Polite"/>
             <TextBlock x:Name="Duration" FontSize="12" Foreground="#A9A4B5"/><TextBlock x:Name="Device" FontSize="12" Foreground="#A9A4B5"/>
           </WrapPanel>
+          <TextBlock x:Name="Rate" HorizontalAlignment="Center" FontSize="12" Foreground="#B7AECB" Margin="0,3" Visibility="Collapsed"/>
         </StackPanel>
       </Button>
       <Border x:Name="CatalogCard">

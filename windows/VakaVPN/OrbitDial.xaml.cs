@@ -6,7 +6,7 @@ namespace VakaVPN;
 
 public partial class OrbitDial : UserControl
 {
-    private bool working, connected, rendering;
+    private bool working, connected, rendering, stopping;
 
     private TimeSpan? lastFrame;
 
@@ -17,9 +17,10 @@ public partial class OrbitDial : UserControl
         Unloaded += (_, _) => SetRendering(false);
     }
 
-    internal void Update(bool changing, bool on)
+    internal void Update(bool changing, bool on,bool disconnecting=false)
     {
-        if (working == changing && connected == on) return;
+        if (working == changing && connected == on && stopping==disconnecting) return;
+        stopping=disconnecting;
         if (changing && !working) Rotation.Angle = 0;
         working = changing;
         connected = on;
@@ -49,7 +50,7 @@ public partial class OrbitDial : UserControl
         double dt = Math.Clamp((now - (lastFrame ?? now)).TotalSeconds, 0, .05);
         lastFrame = now;
         double blend = 1 - Math.Exp(-dt / .13);
-        if (working) Rotation.Angle = (Rotation.Angle + 360d / 1.65 * dt) % 360;
+        if (working) Rotation.Angle = (Rotation.Angle + (stopping?-1:1)*360d / 1.65 * dt) % 360;
         Halo.Opacity += ((connected ? 1 : working ? .17 : 0) - Halo.Opacity) * blend;
         LitRing.Opacity = working ? 0 : Halo.Opacity;
         if (!working && Math.Abs(Halo.Opacity-(connected?1:0)) < .004) {
