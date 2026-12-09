@@ -698,45 +698,36 @@ public partial class MainWindow : Window
         export.Click += (_,_)=>{
             var save = new Microsoft.Win32.SaveFileDialog { FileName="VakaVPN-log.txt", Filter="Текст (*.txt)|*.txt" };
             if (save.ShowDialog(this) == true) {
-                try { File.WriteAllText(save.FileName,ClientJournal.Read()); }
+                try { File.WriteAllText(save.FileName,ClientJournal.Export()); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { export.Content="Не удалось сохранить. Повторить"; }
             }
         };
-        var log=ClientJournal.Read().Split('\n',StringSplitOptions.RemoveEmptyEntries).Reverse().ToArray();
-        var search=new W.TextBox{ToolTip="IP, путь API или Request ID",Text=journalQuery};
-        System.Windows.Automation.AutomationProperties.SetName(search,(string)search.ToolTip);
-        body.Children.Add(search);
-        var filters=new W.Primitives.UniformGrid{Columns=4};body.Children.Add(filters);
-        var rows=new W.StackPanel();body.Children.Add(rows);
-        void Filter(){
-            rows.Children.Clear();
-            foreach(var line in log){
-                bool api=line.Contains("  API · ");
-                bool error=System.Text.RegularExpressions.Regex.IsMatch(line,"ошиб|не удалось|недоступ|HTTP [45][0-9]{2}",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                if(!line.Contains(journalQuery,StringComparison.OrdinalIgnoreCase) || journalCategory=="API"&&!api || journalCategory=="VPN"&&api || journalCategory=="Ошибки"&&!error)continue;
-                var record=line.Split("  ",2);
-                var fields=record[^1].Split(" · ");
-                int key=fields.Length>1 && (fields[0]=="VPN"||api)?1:0;
-                var time=record.Length>1?record[0]:"";
-                var summary=string.Join(" · ",fields.Skip(key+1));
-                Row(rows,fields[key],time+" · "+(api?"API":"VPN")+(summary.Length>0?"\n"+summary:""),api?"link":"log","›",()=>{
-                    ShowDetail("event",api?"Вызов API":"Событие VPN");
-                    DetailContent.Children.Add(new W.TextBlock{Text=fields[key],Style=(Style)FindResource("Heading")});
-                    if(time.Length>0)DetailValue(DetailContent,"Время",time);
-                    for(int i=key+1;i<fields.Length;i++){
-                        string v=fields[i],label=v.EndsWith(" мс")?"Длительность":v.StartsWith("ID ")?"Request ID":i==key+1?"Результат":"Подробности";
-                        DetailValue(DetailContent,label,v.StartsWith("ID ")?v[3..]:v);
-                    }
-                });
-            }
-            if(rows.Children.Count==0)rows.Children.Add(new W.TextBlock{Text="Записей нет",Style=(Style)FindResource("Hint")});
-            foreach(W.Button chip in filters.Children)chip.Background=new SolidColorBrush(Equals(chip.Content,journalCategory)?Color.FromRgb(73,57,82):Color.FromRgb(27,25,34));
+        var view = new JournalView(ClientJournal.Read(), journalQuery, journalCategory,
+            (query, category) => { journalQuery = query; journalCategory = category; }, entry => {
+                ShowDetail("event", entry.Category == "API" ? "Вызов API" : "Событие VPN");
+                DetailContent.Children.Add(new W.TextBlock { Text=entry.Title, FontSize=18,
+                    FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,8,0,6) });
+                if (entry.Time.Length > 0) DetailValue(DetailContent, "Время", entry.Time);
+                if (entry.Category == "API" && entry.Title.Split(' ', 2) is [var method, var path]) {
+                    DetailValue(DetailContent, "Метод", method);
+                    DetailValue(DetailContent, "Путь", path);
+                }
+                foreach (string value in entry.Details) {
+                    if (value.StartsWith("ID ")) DetailValue(DetailContent, "Request ID", value[3..]);
+                    else if (value.EndsWith(" мс")) DetailValue(DetailContent, "Длительность", value);
+                    else DetailValue(DetailContent, value == entry.Status ? "Результат" : "Подробности", value);
+                }
+            });
+        void Fit(object? sender, EventArgs args) {
+            if (!view.IsLoaded) return;
+            double top = view.TranslatePoint(new Point(), BodyScroll).Y + BodyScroll.VerticalOffset;
+            double height = Math.Max(170, BodyScroll.ActualHeight - top - 8);
+            if (double.IsNaN(view.Height) || Math.Abs(view.Height-height) > 1) view.Height = height;
         }
-        foreach(string value in new[]{"Все","VPN","API","Ошибки"}){
-            var chip=new W.Button{Content=value,Padding=new Thickness(3,6,3,6),Margin=new Thickness(1,4,1,6),FontSize=12};
-            chip.Click+=(_,_)=>{journalCategory=value;Filter();};filters.Children.Add(chip);
-        }
-        search.TextChanged+=(_,_)=>{journalQuery=search.Text;Filter();};Filter();
+        view.Loaded += Fit;
+        BodyScroll.SizeChanged += Fit;
+        view.Unloaded += (_,_) => BodyScroll.SizeChanged -= Fit;
+        body.Children.Add(view);
     }
 
     private string journalQuery="", journalCategory="Все";

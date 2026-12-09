@@ -1386,6 +1386,8 @@ public final class MainActivity extends Activity {
                     startActivityForResult(save, 14);
                 });
         String events = ClientJournal.text(this);
+        var clock = ClientJournal.displayClock(this, false);
+        var detailClock = ClientJournal.displayClock(this, true);
         EditText search = field(body, "IP, путь API или Request ID", "");
         LinearLayout filters = new LinearLayout(this);
         body.addView(filters);
@@ -1395,7 +1397,10 @@ public final class MainActivity extends Activity {
         list.setDivider(new ColorDrawable(BG));
         list.setDividerHeight(dp(6));
         list.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        body.addView(list, new LinearLayout.LayoutParams(-1, dp(260)));
+        body.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView empty = label(body, "Записей нет", 14, MUTED, false);
+        empty.setGravity(Gravity.CENTER);
+        list.setEmptyView(empty);
         ArrayAdapter<String> adapter =
                 new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, rows) {
                     @Override
@@ -1408,25 +1413,40 @@ public final class MainActivity extends Activity {
                                         && (fields[0].equals("API") || fields[0].equals("VPN"));
                         LinearLayout row = column(10);
                         row.setBackground(shape(CARD, 11));
-                        label(
-                                row,
-                                (record.length > 1 ? record[0] + " · " : "")
-                                        + (typed ? fields[0] : "VPN"),
-                                11,
-                                MUTED,
-                                false);
-                        label(row, fields[typed ? 1 : 0], 15, Color.WHITE, true);
-                        if (fields.length > (typed ? 2 : 1))
-                            label(
-                                            row,
-                                            String.join(
-                                                    " · ",
-                                                    java.util.Arrays.copyOfRange(
-                                                            fields, typed ? 2 : 1, fields.length)),
+                        int first = typed ? 1 : 0;
+                        String result = first + 1 < fields.length ? fields[first + 1] : "";
+                        if (result.startsWith("ID ") || result.endsWith(" мс")) result = "";
+                        LinearLayout meta = new LinearLayout(MainActivity.this);
+                        meta.setGravity(Gravity.CENTER_VERTICAL);
+                        row.addView(meta);
+                        String time =
+                                record.length < 2
+                                        ? ""
+                                        : ClientJournal.localTime(
+                                                        record[0],
+                                                        java.time.ZoneId.systemDefault(),
+                                                        clock)
+                                                + " · ";
+                        TextView stamp =
+                                label(meta, time + (typed ? fields[0] : "VPN"), 12, MUTED, false);
+                        stamp.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                        if (!result.isEmpty()) {
+                            TextView status =
+                                    label(
+                                            meta,
+                                            result,
                                             12,
-                                            MUTED,
-                                            false)
-                                    .setTypeface(Typeface.MONOSPACE);
+                                            journalError(line) ? 0xffffb3bd : MUTED,
+                                            false);
+                            status.setMaxWidth(
+                                    getResources().getDisplayMetrics().widthPixels * 2 / 5);
+                        }
+                        label(row, fields[first], 15, Color.WHITE, true);
+                        for (int i = first + 1; i < fields.length; i++) {
+                            if (fields[i].endsWith(" мс"))
+                                label(row, fields[i], 12, MUTED, false)
+                                        .setTypeface(Typeface.MONOSPACE);
+                        }
                         return row;
                     }
                 };
@@ -1442,7 +1462,19 @@ public final class MainActivity extends Activity {
                     int key = fields.length > 1 && (api || fields[0].equals("VPN")) ? 1 : 0;
                     label(content, api ? "Вызов API" : "Событие VPN", 25, Color.WHITE, true);
                     label(content, fields[key], 17, Color.WHITE, true).setTextIsSelectable(true);
-                    if (record.length > 1) detailValue(content, "Время", record[0]);
+                    if (record.length > 1)
+                        detailValue(
+                                content,
+                                "Время",
+                                ClientJournal.localTime(
+                                        record[0], java.time.ZoneId.systemDefault(), detailClock));
+                    if (api) {
+                        String[] request = fields[key].split(" ", 2);
+                        if (request.length == 2) {
+                            detailValue(content, "Метод", request[0]);
+                            detailValue(content, "Путь", request[1]);
+                        }
+                    }
                     for (int i = key + 1; i < fields.length; i++) {
                         String v = fields[i];
                         String label =
@@ -1466,11 +1498,7 @@ public final class MainActivity extends Activity {
                     for (String line : events.split("\n")) {
                         String lower = line.toLowerCase(java.util.Locale.ROOT);
                         boolean api = line.contains("  API · ");
-                        boolean error =
-                                lower.contains("ошиб")
-                                        || lower.contains("недоступ")
-                                        || lower.contains("не удалось")
-                                        || lower.matches(".*http [45][0-9]{2}.*");
+                        boolean error = journalError(lower);
                         boolean match =
                                 switch (category[0]) {
                                     case "API" -> api;
@@ -1478,7 +1506,18 @@ public final class MainActivity extends Activity {
                                     case "Ошибки" -> error;
                                     default -> true;
                                 };
-                        if (!line.isEmpty() && match && lower.contains(q)) rows.add(line);
+                        if (line.isEmpty() || !match) continue;
+                        if (!lower.contains(q)) {
+                            int split = line.indexOf("  ");
+                            if (split < 0
+                                    || !ClientJournal.localTime(
+                                                    line.substring(0, split),
+                                                    java.time.ZoneId.systemDefault(),
+                                                    clock)
+                                            .toLowerCase(java.util.Locale.ROOT)
+                                            .contains(q)) continue;
+                        }
+                        rows.add(line);
                     }
                     java.util.Collections.reverse(rows);
                     adapter.notifyDataSetChanged();
@@ -1511,7 +1550,15 @@ public final class MainActivity extends Activity {
                     }
                 });
         filter.run();
-        showPage(dialog, body, "Настройки");
+        showPage(dialog, body, "Настройки", false);
+    }
+
+    private static boolean journalError(String text) {
+        String value = text.toLowerCase(java.util.Locale.ROOT);
+        return value.contains("ошиб")
+                || value.contains("недоступ")
+                || value.contains("не удалось")
+                || value.matches(".*http [45][0-9]{2}.*");
     }
 
     private void toggle() {
@@ -1553,7 +1600,8 @@ public final class MainActivity extends Activity {
             try (var stream = getContentResolver().openOutputStream(data.getData(), "wt")) {
                 if (stream == null) throw new java.io.IOException();
                 stream.write(
-                        ClientJournal.text(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        ClientJournal.export(this)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception failure) {
                 message("Не удалось сохранить журнал");
             }
@@ -1730,6 +1778,10 @@ public final class MainActivity extends Activity {
     }
 
     void showPage(Dialog dialog, LinearLayout body, String back) {
+        showPage(dialog, body, back, true);
+    }
+
+    private void showPage(Dialog dialog, LinearLayout body, String back, boolean scrollPage) {
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout shell = column(20);
         shell.setBackgroundColor(BG);
@@ -1752,11 +1804,15 @@ public final class MainActivity extends Activity {
         close.setContentDescription("Закрыть");
         close.setPadding(dp(9), dp(9), dp(9), dp(9));
         close.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        ScrollView scroll = new ScrollView(this);
         LinearLayout inner = column(0);
         inner.setPadding(0, dp(18), 0, 0);
-        scroll.addView(inner);
-        shell.addView(scroll);
+        if (scrollPage) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(inner);
+            shell.addView(scroll);
+        } else {
+            shell.addView(inner, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
         if (!back.isEmpty()) {
             Button crumb = button(inner, "‹  " + back, false, dialog::dismiss);
             crumb.setTextSize(12);
@@ -1766,7 +1822,8 @@ public final class MainActivity extends Activity {
         }
         body.setPadding(0, dp(6), 0, 0);
         body.setBackgroundColor(BG);
-        inner.addView(body);
+        if (scrollPage) inner.addView(body);
+        else inner.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         dialog.setContentView(shell);
         dialog.show();
         var win = dialog.getWindow();

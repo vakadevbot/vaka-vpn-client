@@ -12,6 +12,10 @@ static void Reject(Action action) {
 }
 static string B64(byte[] data) => Convert.ToBase64String(data);
 static string Key() => B64(RandomNumberGenerator.GetBytes(32));
+var eastern = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+Require(ClientJournal.LocalTime("2026-03-08T06:59:00Z", eastern)?.ToString("HH:mm zzz") == "01:59 -05:00" &&
+    ClientJournal.LocalTime("2026-03-08T07:01:00Z", eastern)?.ToString("HH:mm zzz") == "03:01 -04:00",
+    "Archived UTC records use the device timezone including historical DST");
 var d = Panel.NewDevice("Office", "https://127.0.0.1:1/");
 Require(d.Challenge.Length == 64 && !Panel.Pairing(d).AbsoluteUri.Contains(d.Secret), "Pairing secret");
 string conf = $"[Interface]\nPrivateKey = {Key()}\nAddress = 192.0.2.200/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs = 192.0.2.201/32\nEndpoint = 127.0.0.1:51892";

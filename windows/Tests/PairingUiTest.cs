@@ -157,6 +157,17 @@ internal static class PairingUiTest
                 ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
                 throw new Exception("Settings must open the five-section menu");
             var sections=(StackPanel)window.FindName("DetailContent");
+            ClientJournal.Record("API · GET /api/portal/mobile/profile · HTTP 503 · ID journal-check · 34 мс");
+            Click((Button)sections.Children[2]);
+            window.UpdateLayout();
+            var journal = (JournalView)sections.Children[0];
+            ((TextBox)journal.FindName("Search")).Text = "journal-check";
+            var events = (ListBox)journal.FindName("Events");
+            if (events.Items.Count == 0 || events.Items[0] is not JournalEntry entry ||
+                entry.Stamp.Contains("T") && entry.Stamp.Contains("Z") || entry.Status != "HTTP 503" ||
+                entry.Duration != "34 мс" || !entry.Error)
+                throw new Exception("Journal must expose a searchable, locally formatted API error");
+            Click((Button)window.FindName("BackDetail"));
             Click((Button)sections.Children[0]);
             window.UpdateLayout();
             var editor=(TrafficDialog)sections.Children[0];
