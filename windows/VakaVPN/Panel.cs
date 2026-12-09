@@ -15,8 +15,9 @@ internal sealed class CatalogOnly(Catalog catalog) : Exception
 }
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
-internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope)
+internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope, string? TrustedKey = null)
 {
+    internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
 internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false)
@@ -76,7 +77,40 @@ internal static class Panel
         return new(name, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Nonce(32), Origin(address), null);
     }
 
-    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&name={Uri.EscapeDataString(d.Name)}");
+    internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&flow=devices");
+
+    internal sealed record DeviceItem(long Id, string Name);
+    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol);
+    internal sealed record RouteItem(string? Id, string Name);
+    internal sealed record Workspace(long? Device, string? Name, long? Selected, DeviceItem[]? Devices,
+        ConnectionItem[]? Connections, RouteItem[]? Routes,
+        [property: JsonPropertyName("can_create_device")] bool CanCreateDevice,
+        [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection);
+
+    internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace");
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        using var response = await Http.SendAsync(request, token);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return JsonSerializer.Deserialize<Workspace>(await response.Content.ReadAsByteArrayAsync(token), Vault.Json);
+    }
+
+    internal static async Task WorkspaceAction(Identity device, string path, object values)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/" + path);
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        request.Headers.Add("Origin", device.Origin);
+        request.Content = new StringContent(JsonSerializer.Serialize(values), Encoding.UTF8, "application/json");
+        using var response = await Commands.SendAsync(request);
+        if (response.IsSuccessStatusCode) return;
+        string reason = $"Действие не выполнено (HTTP {(int)response.StatusCode})";
+        using var error = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+        if (error.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String)
+            reason = detail.GetString() ?? reason;
+        throw new InvalidDataException(reason);
+    }
 
     internal static async Task<Channel?> ChannelUpdate(long revision, CancellationToken token = default)
     {
@@ -112,7 +146,7 @@ internal static class Panel
     internal static Profile Verify(Identity d, Envelope e)
     {
         var bytes = Convert.FromBase64String(e.Payload);
-        if ((d.Envelope != null && e.Key != d.Envelope.Key) || !Signed(e.Key, bytes, e.Signature))
+        if ((d.SigningKey != null && e.Key != d.SigningKey) || !Signed(e.Key, bytes, e.Signature))
             throw new CryptographicException("Не удалось подтвердить подпись профиля.");
         var p = JsonSerializer.Deserialize<Profile>(bytes, Vault.Json) ?? throw new InvalidDataException();
         if (p.Version != 1 || p.Challenge != d.Challenge || p.Format != "amneziawg-conf" ||
@@ -168,12 +202,13 @@ internal static class Panel
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new("Bearer", d.Secret);
         using var r = await Http.SendAsync(req, token);
-        if (r.StatusCode == HttpStatusCode.Unauthorized && d.Envelope == null) return d;
-        if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Gone && d.Envelope != null)
+        if (r.StatusCode == HttpStatusCode.Unauthorized && d.SigningKey == null) return d;
+        if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Gone && d.SigningKey is {} key)
         {
             string proof = $"vpn-panel-access/v1\n{d.Origin}\n{d.Challenge}\n{nonce}\n{(int)r.StatusCode}";
             if (r.Headers.TryGetValues("X-Panel-Access-Proof", out var values) &&
-                Signed(d.Envelope.Key, Encoding.UTF8.GetBytes(proof), values.Single())) return null;
+                Signed(key, Encoding.UTF8.GetBytes(proof), values.Single()))
+                return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key } : null;
         }
         if (r.StatusCode == HttpStatusCode.ServiceUnavailable && prior != null) {
             using var problem = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync(token));

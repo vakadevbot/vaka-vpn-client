@@ -50,6 +50,11 @@ public final class TunnelService extends Service {
     private String applied = "";
     private int index, failures;
     private long refreshed, lastHealthCheck;
+    private final java.util.concurrent.ExecutorService profileWorker =
+            Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean syncing =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     private volatile boolean stopping;
     private static final String[] CHECKS = {
         "https://connectivitycheck.gstatic.com/generate_204",
@@ -173,22 +178,28 @@ public final class TunnelService extends Service {
                 BackendHealth.worker.execute(
                         () -> BackendHealth.check(getApplicationContext(), false));
             }
-            if (profile == null
-                    || (!foregroundPolling
-                            && !applied.isEmpty()
-                            && (refreshed == 0 || now - refreshed >= 30_000))) {
+            if (profile == null) {
+                stopSelf();
+                return;
+            }
+            if (!foregroundPolling
+                    && !applied.isEmpty()
+                    && (refreshed == 0 || now - refreshed >= 30_000)) {
                 refreshed = now;
-                try {
-                    profile = panel.refresh();
-                } catch (Panel.Denied | Panel.Pending revoked) {
-                    stopSelf();
-                    return;
-                } catch (Exception offline) {
-                    if (profile == null) {
-                        show("Ожидаем профиль подключения…");
-                        return;
-                    }
-                }
+                if (syncing.compareAndSet(false, true))
+                    profileWorker.execute(
+                            () -> {
+                                try {
+                                    panel.refresh();
+                                } catch (Panel.Denied revoked) {
+                                    if (!stopping) stopSelf();
+                                } catch (Exception unavailable) {
+                                    // The data plane continues with the last verified local
+                                    // profile.
+                                } finally {
+                                    syncing.set(false);
+                                }
+                            });
             }
             if (stopping) return;
             List<String> configs = Panel.configs(profile);
@@ -289,6 +300,7 @@ public final class TunnelService extends Service {
     @Override
     public void onDestroy() {
         stopping = true;
+        profileWorker.shutdownNow();
         if (task != null) task.cancel(false);
         connectedSince = 0;
         verifiedConnection = 0;

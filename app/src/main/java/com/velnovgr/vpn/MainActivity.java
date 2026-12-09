@@ -41,14 +41,14 @@ public final class MainActivity extends Activity {
     private Button connect;
     private OrbitDial orbit;
     private TextView tunnelTitle;
-    private EditText name;
+    private volatile JSONObject workspace;
+    private boolean choosingConnection, workspaceBusy;
     private volatile boolean resumed;
     private boolean checking, checkingHealth;
     private String displayedHealth = "";
     private long nextHealth;
-    private Button retryConnection;
     private Updates.Release update;
-    private String draftName = "", updateMessage = "";
+    private String updateMessage = "";
     private boolean checkingUpdate;
     private Button updateButton;
     private TextView updateStatus;
@@ -75,7 +75,6 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) visitId = saved.getString("noticeVisit", visitId);
-        if (saved != null) draftName = saved.getString("draftName", "");
         panel = Panel.get(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -147,19 +146,16 @@ public final class MainActivity extends Activity {
     }
 
     private void draw() {
-        if (name != null) draftName = name.getText().toString();
         displayedHealth = BackendHealth.status(this);
         displayedRevision = panel.revision;
         displayedProfile = null;
         cancelPreset = null;
         routeValue = null;
         routeCaption = null;
-        retryConnection = null;
         orbit = null;
         tunnelTitle = null;
         status = null;
         connect = null;
-        name = null;
         code = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -230,12 +226,33 @@ public final class MainActivity extends Activity {
             JSONObject data = panel.state();
             JSONObject profile = data.optJSONObject("profile");
             displayedProfile = profile;
+            if (workspace != null
+                    && !data.optString("challenge").equals(workspace.optString("challenge")))
+                workspace = null;
             if (picker != null && picker.isShowing()) picker.update(profile);
-            if (displayedHealth.equals("down")
-                    || displayedHealth.equals("offline")
-                    || displayedHealth.equals("rebind")) {
-                orbitHeader();
-                outage(data);
+            boolean unavailable =
+                    displayedHealth.equals("down")
+                            || displayedHealth.equals("offline")
+                            || displayedHealth.equals("rebind");
+            if (unavailable) {
+                String caption =
+                        switch (displayedHealth) {
+                            case "offline" -> "Нет сети";
+                            case "rebind" -> "Проверьте адрес панели";
+                            default -> getString(R.string.cabinet_unavailable);
+                        };
+                Button info = button(root, caption + "　›", false, this::outageDetails);
+                info.setId(R.id.panel_status);
+                info.setTextSize(14);
+                info.setSingleLine(true);
+                info.setMinHeight(dp(44));
+                info.setMinimumHeight(dp(44));
+                root.removeView(info);
+                root.addView(
+                        info, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, dp(44)));
+            }
+            if (!unavailable && workspace != null && (choosingConnection || profile == null)) {
+                deviceWorkspace(workspace);
             } else if (profile != null) {
                 lp.weight = 1;
                 card.setLayoutParams(lp);
@@ -244,14 +261,7 @@ public final class MainActivity extends Activity {
             } else if (data.has("challenge")) {
                 orbitHeader();
                 label(card, "Сверьте код", 30, Color.WHITE, true);
-                label(
-                        card,
-                        "Откройте кабинет и подтвердите привязку устройства «"
-                                + data.getString("name")
-                                + "».",
-                        16,
-                        MUTED,
-                        false);
+                label(card, "Откройте кабинет и подтвердите вход.", 16, MUTED, false);
                 String digits =
                         data.getString("challenge")
                                 .substring(0, 8)
@@ -293,35 +303,20 @@ public final class MainActivity extends Activity {
                         () -> confirmReset(true, () -> resetBinding(null)));
             } else {
                 orbitHeader();
-                label(card, "Привязать устройство", 28, Color.WHITE, true);
-                label(card, "Под этим именем телефон появится в кабинете.", 16, MUTED, false);
-                label(card, "Название устройства", 15, Color.WHITE, true);
-                name = field(card, "Например, мой телефон", draftName);
-                name.setFilters(
-                        new android.text.InputFilter[] {
-                            new android.text.InputFilter.LengthFilter(100)
-                        });
-                String system = Settings.Global.getString(getContentResolver(), "device_name");
-                String suggested =
-                        system == null || system.trim().isEmpty() ? Build.MODEL : system.trim();
-                if (suggested != null && !suggested.isEmpty()) {
-                    button(
-                            card,
-                            "Использовать «" + suggested + "»",
-                            false,
-                            () -> name.setText(suggested));
-                }
+                label(card, "Войти в VakaVPN", 28, Color.WHITE, true);
+                label(
+                        card,
+                        "Войдите в браузере, затем выберите устройство в приложении.",
+                        16,
+                        MUTED,
+                        false);
                 button(
                         card,
                         "Продолжить в кабинете",
                         true,
                         () -> {
-                            if (name.getText().toString().trim().isEmpty()) {
-                                name.setError("Введите или выберите имя");
-                                return;
-                            }
                             try {
-                                Uri uri = panel.pair(name.getText().toString());
+                                Uri uri = panel.pair("VakaVPN");
                                 draw();
                                 browse(uri);
                             } catch (Exception e) {
@@ -339,6 +334,120 @@ public final class MainActivity extends Activity {
         }
         if (update != null)
             button(root, "Установить обновление " + update.tag(), false, this::installUpdate);
+    }
+
+    private void deviceWorkspace(JSONObject view) throws Exception {
+        boolean bound = view.has("device");
+        label(card, bound ? view.getString("name") : "Выберите устройство", 26, Color.WHITE, true);
+        org.json.JSONArray items = view.getJSONArray(bound ? "connections" : "devices");
+        if (bound) label(card, "Подключения", 16, MUTED, false);
+        if (items.length() == 0)
+            label(card, bound ? "Пока нет подключений" : "Пока нет устройств", 16, MUTED, false);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            String key = bound ? "connection" : "device";
+            JSONObject args = new JSONObject().put(key, item.getLong("id"));
+            button(card, item.getString("name"), false, () -> applyWorkspace(view, key, args))
+                    .setEnabled(
+                            !workspaceBusy
+                                    && (!bound
+                                            || ("Active".equals(item.optString("status"))
+                                                    && com.velnovgr.vpn.Engines.vpn
+                                                            .versions()
+                                                            .contains(
+                                                                    item.optString("protocol")))));
+        }
+        if (view.optBoolean("can_create_device"))
+            button(
+                            card,
+                            "Создать устройство",
+                            true,
+                            () -> applyWorkspace(view, "device", new JSONObject()))
+                    .setEnabled(!workspaceBusy);
+        if (view.optBoolean("can_create_connection")) {
+            org.json.JSONArray routes = view.getJSONArray("routes");
+            if (routes.length() > 0)
+                button(
+                                card,
+                                "Создать подключение",
+                                true,
+                                () -> {
+                                    String[] names = new String[routes.length()];
+                                    for (int i = 0; i < names.length; i++)
+                                        names[i] = routes.optJSONObject(i).optString("name");
+                                    new android.app.AlertDialog.Builder(this)
+                                            .setTitle("Выберите маршрут")
+                                            .setItems(
+                                                    names,
+                                                    (dialog, index) -> {
+                                                        try {
+                                                            JSONObject args =
+                                                                    new JSONObject()
+                                                                            .put(
+                                                                                    "request",
+                                                                                    java.util
+                                                                                            .UUID
+                                                                                            .randomUUID()
+                                                                                            .toString())
+                                                                            .put(
+                                                                                    "preset",
+                                                                                    routes.getJSONObject(
+                                                                                                    index)
+                                                                                            .get(
+                                                                                                    "id"));
+                                                            applyWorkspace(
+                                                                    view, "connections", args);
+                                                        } catch (Exception e) {
+                                                            message("Маршрут недоступен");
+                                                        }
+                                                    })
+                                            .show();
+                                })
+                        .setEnabled(!workspaceBusy);
+        }
+        if (displayedProfile != null)
+            button(
+                    card,
+                    "Назад",
+                    false,
+                    () -> {
+                        choosingConnection = false;
+                        draw();
+                    });
+    }
+
+    private void applyWorkspace(JSONObject view, String action, JSONObject args) {
+        if (workspaceBusy) return;
+        if ("connection".equals(action) && TunnelService.running) {
+            message("Отключите VPN перед выбором другого подключения");
+            return;
+        }
+        workspaceBusy = true;
+        draw();
+        worker.execute(
+                () -> {
+                    String error = null;
+                    boolean selected = false;
+                    try {
+                        panel.workspaceAction(view.getString("challenge"), action, args);
+                        workspace = panel.workspace();
+                        if ("connection".equals(action)) {
+                            panel.refresh();
+                            selected = true;
+                        }
+                    } catch (Exception e) {
+                        error = e.getMessage();
+                    }
+                    String problem = error;
+                    boolean done = selected;
+                    runOnUiThread(
+                            () -> {
+                                workspaceBusy = false;
+                                if (done) choosingConnection = false;
+                                draw();
+                                if (problem != null) message(problem);
+                            });
+                });
     }
 
     private void orbitHeader() {
@@ -427,6 +536,16 @@ public final class MainActivity extends Activity {
                                             profile.optLong("connection"),
                                             null));
         }
+        if (workspace != null)
+            button(
+                    card,
+                    "Мои подключения",
+                    false,
+                    () -> {
+                        choosingConnection = true;
+                        draw();
+                        refreshScreen(false);
+                    });
         button(card, "Журнал клиента", false, this::journal);
         showStatus();
     }
@@ -545,7 +664,8 @@ public final class MainActivity extends Activity {
         }
         if (checking) return;
         checking = true;
-        boolean bound = displayedProfile != null || code != null;
+        boolean bound = displayedProfile != null || code != null || workspace != null;
+        JSONObject beforeWorkspace = workspace;
         nextPoll = SystemClock.elapsedRealtime() + (code != null ? 4_000 : 15_000);
         worker.execute(
                 () -> {
@@ -553,7 +673,11 @@ public final class MainActivity extends Activity {
                     boolean failed = false;
                     try {
                         if (bound) {
-                            JSONObject fresh = panel.refresh();
+                            workspace = panel.workspace();
+                            JSONObject fresh =
+                                    workspace != null && workspace.isNull("selected")
+                                            ? workspace
+                                            : panel.refresh();
                             result =
                                     fresh.has("presets")
                                             ? "Маршруты обновлены"
@@ -604,7 +728,9 @@ public final class MainActivity extends Activity {
                                 }
                                 boolean show = manualRefresh;
                                 manualRefresh = false;
-                                if (displayedRevision != panel.revision
+                                if (!String.valueOf(beforeWorkspace)
+                                                .equals(String.valueOf(workspace))
+                                        || displayedRevision != panel.revision
                                         || !displayedHealth.equals(BackendHealth.status(this)))
                                     draw();
                                 swipe.setRefreshing(false);
@@ -614,80 +740,68 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private void outage(JSONObject data) {
+    private void outageDetails() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(20);
+        body.setBackground(shape(CARD, 20));
         boolean offline = displayedHealth.equals("offline"),
                 rebind = displayedHealth.equals("rebind");
-        LinearLayout heading = new LinearLayout(this);
-        heading.setGravity(Gravity.CENTER_VERTICAL);
-        card.addView(heading);
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.connection_off);
-        mark.setBackground(shape(0xff30283f, 16));
-        mark.setPadding(dp(9), dp(9), dp(9), dp(9));
-        mark.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        heading.addView(mark, dp(44), dp(44));
-        TextView title =
-                label(
-                        heading,
-                        offline
-                                ? "Нет сети"
-                                : rebind
-                                        ? "Подтвердите кабинет"
-                                        : getString(R.string.cabinet_unavailable),
-                        24,
-                        Color.WHITE,
-                        true);
-        title.setPadding(dp(12), 0, 0, 0);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        TextView advice =
-                label(
-                        card,
-                        offline
-                                ? "Подключитесь к Wi-Fi или мобильной сети."
-                                : rebind
-                                        ? "У нового кабинета другой ключ. Подтвердите вход, если"
-                                                + " узнали адрес у администратора."
-                                        : getString(R.string.cabinet_address_advice),
-                        16,
-                        MUTED,
-                        false);
-        advice.setPadding(0, dp(16), 0, dp(8));
-        advice.setLineSpacing(dp(2), 1f);
-        retryConnection =
-                button(card, getString(R.string.check_again), true, () -> checkHealth(true));
-        retryConnection.setId(R.id.check_connection);
-        showCheckState();
-        Button address =
-                button(card, getString(R.string.change_address), false, () -> settings(true));
-        address.setTextColor(ACCENT);
-        android.util.TypedValue selectable = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
-        address.setBackgroundResource(selectable.resourceId);
+        label(
+                body,
+                offline
+                        ? "Нет сети"
+                        : rebind
+                                ? "Проверьте адрес панели"
+                                : getString(R.string.cabinet_unavailable),
+                22,
+                Color.WHITE,
+                true);
+        if (displayedProfile != null)
+            label(body, "Сохранённое подключение доступно в приложении.", 16, MUTED, false);
+        label(
+                body,
+                offline
+                        ? "Подключитесь к Wi-Fi или мобильной сети."
+                        : rebind
+                                ? "Ключ панели изменился. Уточните адрес у администратора."
+                                : getString(R.string.cabinet_address_advice),
+                15,
+                MUTED,
+                false);
+        Button retry =
+                button(
+                        body,
+                        getString(R.string.check_again),
+                        true,
+                        () -> {
+                            dialog.dismiss();
+                            checkHealth(true);
+                        });
+        retry.setId(R.id.check_connection);
+        button(
+                body,
+                getString(R.string.change_address),
+                false,
+                () -> {
+                    dialog.dismiss();
+                    settings(true);
+                });
         if (rebind)
             button(
-                    card,
-                    "Привязать к новому кабинету",
+                    body,
+                    "Привязать к новой панели",
                     false,
-                    () -> confirmReset(false, () -> resetBinding(null)));
-        JSONObject cached = data.optJSONObject("profile");
-        if (cached != null) {
-            card = column(0);
-            root.addView(card);
-            connectionScreen(cached);
-        }
-    }
-
-    private void showCheckState() {
-        if (retryConnection == null) return;
-        retryConnection.setText(
-                checkingHealth ? R.string.checking_connection : R.string.check_again);
-        retryConnection.setEnabled(!checkingHealth);
+                    () -> {
+                        dialog.dismiss();
+                        confirmReset(false, () -> resetBinding(null));
+                    });
+        button(body, "Закрыть", false, dialog::dismiss);
+        showDialog(dialog, body);
     }
 
     private void checkHealth(boolean force) {
         if (checkingHealth) return;
         checkingHealth = true;
-        showCheckState();
         BackendHealth.worker.execute(
                 () -> {
                     BackendHealth.check(this, force);
@@ -696,7 +810,6 @@ public final class MainActivity extends Activity {
                                 checkingHealth = false;
                                 if (isDestroyed()) return;
                                 if (!BackendHealth.status(this).equals(displayedHealth)) draw();
-                                else showCheckState();
                             });
                 });
     }
@@ -1285,7 +1398,6 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("noticeVisit", visitId);
-        out.putString("draftName", name == null ? draftName : name.getText().toString());
     }
 
     @Override

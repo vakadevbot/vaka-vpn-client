@@ -35,6 +35,27 @@ internal static class PairingUiTest
             var blocker = new TaskCompletionSource();
             var running = window.Run(() => blocker.Task);
             window.Show();
+            var privateInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var catalog = typeof(MainWindow).GetField("workspace", privateInstance)!;
+            var draw = typeof(MainWindow).GetMethod("Draw", privateInstance)!;
+            var view = new VakaVPN.Panel.Workspace(null, null, null, [new VakaVPN.Panel.DeviceItem(1, "Рабочий ПК")],
+                null, null, false, false);
+            catalog.SetValue(window, view);
+            draw.Invoke(window, null);
+            var choices = (StackPanel)window.FindName("WorkspaceOptions");
+            var create = (Button)window.FindName("CreateDevice");
+            if (choices.Children.Count != 1 || ((Button)choices.Children[0]).Content?.ToString() != "Рабочий ПК" || create.IsVisible)
+                throw new Exception("Device list does not reflect account quota");
+            catalog.SetValue(window, view with { CanCreateDevice = true });
+            draw.Invoke(window, null);
+            if (!create.IsVisible) throw new Exception("Allowed device creation is missing");
+            catalog.SetValue(window, view with { Device = 1, Devices = null,
+                Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1")] });
+            draw.Invoke(window, null);
+            if (((Button)choices.Children[0]).Content?.ToString() != "Офис")
+                throw new Exception("Assigned connection missing from device");
+            catalog.SetValue(window, null);
+            draw.Invoke(window, null);
             var dispatcher = window.Dispatcher;
             var button = (Button)window.FindName("RestartPairing");
             void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -58,18 +79,18 @@ internal static class PairingUiTest
             Respond(true);
             blocker.SetResult();
             var setup = (FrameworkElement)window.FindName("Setup");
-            var name = (TextBox)window.FindName("DeviceName");
+            if (window.FindName("DeviceName") != null) throw new Exception("Login asks for a device name");
             var frame = new DispatcherFrame();
             var deadline = DateTime.UtcNow.AddSeconds(5);
             var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(20), DispatcherPriority.Background,
                 (_, _) => {
-                    if ((running.IsCompleted && setup.IsVisible && name.Text == device.Name) || DateTime.UtcNow >= deadline)
+                    if ((running.IsCompleted && setup.IsVisible) || DateTime.UtcNow >= deadline)
                         frame.Continue = false;
                 }, dispatcher);
             Dispatcher.PushFrame(frame);
             timer.Stop();
-            if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible || name.Text != device.Name)
-                throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, prefilled={name.Text == device.Name}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
+            if (!running.IsCompletedSuccessfully || Vault.Read().Device != null || !setup.IsVisible)
+                throw new Exception($"Reset incomplete: operation={running.Status}, pending={Vault.Read().Device != null}, setup={setup.Visibility}, message={((TextBlock)window.FindName("Message")).Text}", running.Exception);
             window.Close();
             Vault.Save(original with { Device = paired, AutoInstall = false });
             CheckDialLayout();
@@ -83,6 +104,16 @@ internal static class PairingUiTest
         _ = window.Run(() => pending.Task);
         try {
             window.Show();
+            var members = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var health = typeof(MainWindow).GetField("health", members)!;
+            var draw = typeof(MainWindow).GetMethod("Draw", members)!;
+            health.SetValue(window, "down"); draw.Invoke(window, null);
+            window.UpdateLayout();
+            var warning = (Expander)window.FindName("Warning");
+            var orbit = (OrbitDial)window.FindName("Orbit");
+            if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
+                throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
+            health.SetValue(window, "up"); draw.Invoke(window, null);
             if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
                 || ((FrameworkElement)window.FindName("CatalogBody")).IsVisible
                 || !((Button)window.FindName("CatalogRefresh")).IsVisible)

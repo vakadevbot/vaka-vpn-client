@@ -12,7 +12,7 @@ static void Reject(Action action) {
 }
 static string B64(byte[] data) => Convert.ToBase64String(data);
 static string Key() => B64(RandomNumberGenerator.GetBytes(32));
-var d = Panel.NewDevice("Office", "https://panel.example/");
+var d = Panel.NewDevice("Office", "https://127.0.0.1:1/");
 Require(d.Challenge.Length == 64 && !Panel.Pairing(d).AbsoluteUri.Contains(d.Secret), "Pairing secret");
 string conf = $"[Interface]\nPrivateKey = {Key()}\nAddress = 192.0.2.200/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs = 192.0.2.201/32\nEndpoint = 127.0.0.1:51892";
 using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -52,6 +52,11 @@ try { File.WriteAllBytes(sample,new byte[12]); Reject(() => Updates.VerifyFile(s
 finally { File.Delete(sample); }
 if (args.Contains("--pairing-ui")) PairingUiTest.Run(d with { Envelope = signedFull });
 if (args.Contains("--driver")) {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+    try {
+        Panel.Check(d.Origin, env.Key, timeout.Token).GetAwaiter().GetResult();
+        throw new Exception("Test panel must be offline");
+    } catch (System.Net.Http.HttpRequestException) { } catch (OperationCanceledException) { }
     Require(Amnezia.Status()==null,"Disposable CI needs an unused tunnel name.");
     Amnezia.InstallBundledEngine();
     Amnezia.InstallBundledEngine();

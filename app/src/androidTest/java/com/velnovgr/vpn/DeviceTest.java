@@ -108,7 +108,7 @@ public class DeviceTest {
     }
 
     @Test
-    public void showsSystemNameBeforeSharing() throws Exception {
+    public void loginDoesNotRequestDeviceName() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Panel panel = Panel.get(ctx);
         panel.vault.clear();
@@ -118,13 +118,8 @@ public class DeviceTest {
                     a -> {
                         View root = a.getWindow().getDecorView();
                         assertNotNull(root.findViewById(R.id.orbit_art));
-                        EditText name = (EditText) find(root, EditText.class, null);
-                        assertEquals("", name.getText().toString());
-                        Button suggestion = (Button) find(root, Button.class, "Использовать «");
-                        assertNotNull(suggestion);
-                        String shown = suggestion.getText().toString();
-                        suggestion.performClick();
-                        assertEquals("Использовать «" + name.getText() + "»", shown);
+                        assertNull(find(root, EditText.class, null));
+                        assertNotNull(find(root, Button.class, "Продолжить в кабинете"));
                     });
             saveScreen("device-name");
             screen.onActivity(
@@ -152,6 +147,60 @@ public class DeviceTest {
                     });
             saveScreen("settings");
             assertFalse(panel.state().has("secret"));
+        }
+    }
+
+    @Test
+    public void devicePickerUsesServerCapabilities() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Panel panel = Panel.get(ctx);
+        ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
+        panel.pair("VakaVPN");
+        JSONObject view =
+                new JSONObject()
+                        .put("challenge", panel.state().getString("challenge"))
+                        .put(
+                                "devices",
+                                new JSONArray()
+                                        .put(
+                                                new JSONObject()
+                                                        .put("id", 1)
+                                                        .put("name", "Рабочий ПК")));
+        var field = MainActivity.class.getDeclaredField("workspace");
+        field.setAccessible(true);
+        var draw = MainActivity.class.getDeclaredMethod("draw");
+        draw.setAccessible(true);
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(
+                    a -> {
+                        try {
+                            field.set(a, view);
+                            draw.invoke(a);
+                            View root = a.getWindow().getDecorView();
+                            assertNotNull(find(root, Button.class, "Рабочий ПК"));
+                            assertNull(find(root, Button.class, "Создать устройство"));
+                            view.put("can_create_device", true);
+                            draw.invoke(a);
+                            assertNotNull(find(root, Button.class, "Создать устройство"));
+                            view.put("device", 1)
+                                    .put("name", "Рабочий ПК")
+                                    .put(
+                                            "connections",
+                                            new JSONArray()
+                                                    .put(
+                                                            new JSONObject()
+                                                                    .put("id", 3)
+                                                                    .put("name", "Офис")
+                                                                    .put("protocol", "1")
+                                                                    .put("status", "Active")));
+                            draw.invoke(a);
+                            assertNotNull(find(root, Button.class, "Офис"));
+                        } catch (Exception ex) {
+                            throw new AssertionError(ex);
+                        }
+                    });
+        } finally {
+            panel.vault.clear();
         }
     }
 
@@ -203,7 +252,12 @@ public class DeviceTest {
             }
             assertFalse(panel.state().has("challenge"));
             screen.onActivity(
-                    a -> assertNotNull(find(a.getWindow().getDecorView(), EditText.class, null)));
+                    a ->
+                            assertNotNull(
+                                    find(
+                                            a.getWindow().getDecorView(),
+                                            Button.class,
+                                            "Продолжить в кабинете")));
         } finally {
             panel.vault.clear();
         }
@@ -246,17 +300,16 @@ public class DeviceTest {
                             View root = a.getWindow().getDecorView();
                             assertEquals("VakaVPN", a.getString(R.string.app_name));
                             assertNotNull(root.findViewById(R.id.orbit_art));
-                            assertNotNull(root.findViewById(R.id.check_connection));
-                            java.util.ArrayList<View> matches = new java.util.ArrayList<>();
-                            root.findViewsWithText(
-                                    matches,
-                                    a.getString(R.string.cabinet_address_advice),
-                                    View.FIND_VIEWS_WITH_TEXT);
-                            assertEquals(1, matches.size());
-                            matches.clear();
-                            root.findViewsWithText(matches, origin, View.FIND_VIEWS_WITH_TEXT);
-                            assertTrue(matches.isEmpty());
-                            assertNotNull(find(root, Button.class, "Указать новый адрес"));
+                            assertNull(root.findViewById(R.id.check_connection));
+                            assertTrue(root.findViewById(R.id.panel_status).performClick());
+                            boolean found = false;
+                            for (View sheet :
+                                    android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                                if (sheet.findViewById(R.id.check_connection) == null) continue;
+                                assertNotNull(find(sheet, Button.class, "Указать новый адрес"));
+                                found = true;
+                            }
+                            assertTrue("Recovery actions should open on demand", found);
                         });
             }
             assertEquals(origin, panel.vault.origin());
@@ -419,16 +472,26 @@ public class DeviceTest {
                         .put("account", "Test")
                         .put("relays", new JSONArray().put("10.0.2.2:51820"));
         panel.vault.save(panel.state().put("profile", profile));
+        long now = System.currentTimeMillis();
+        String origin = panel.vault.origin();
+        ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
+        for (long offset : new long[] {62000, 31000, 0})
+            BackendHealth.record(ctx, origin, "down", now - offset, now - offset);
+        assertEquals("down", BackendHealth.status(ctx));
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
             assertNull(VpnService.prepare(ctx));
             screen.onActivity(
-                    a ->
-                            ((Button)
-                                            find(
-                                                    a.getWindow().getDecorView(),
-                                                    Button.class,
-                                                    "Подключить VPN"))
-                                    .performClick());
+                    a -> {
+                        View root = a.getWindow().getDecorView();
+                        View banner = root.findViewById(R.id.panel_status);
+                        assertNotNull(banner);
+                        assertTrue(
+                                banner.getLayoutParams().height
+                                        <= 48 * ctx.getResources().getDisplayMetrics().density);
+                        assertNull(root.findViewById(R.id.check_connection));
+                        Button dial = (Button) find(root, Button.class, "Подключить VPN");
+                        assertTrue(dial.isShown() && dial.isEnabled() && dial.performClick());
+                    });
             long until = android.os.SystemClock.elapsedRealtime() + 180000;
             boolean received = false;
             while (!received && android.os.SystemClock.elapsedRealtime() < until) {
