@@ -113,7 +113,7 @@ public partial class MainWindow : Window
             .Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (chosenPreset != null) chosenPreset = rows.FirstOrDefault(p => p.Id == chosenPreset.Id && (!p.Active || switchOperation.HasValue));
         PresetOptions.ItemsSource = rows.Select(p => new PresetItem(p, p.Name,
-            string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true && (!p.Active || switchOperation.HasValue), chosenPreset == null ? p.Active : chosenPreset.Id == p.Id)).ToArray();
+            string.Join(" → ", p.Route ?? []), profile?.CanSwitch == true, chosenPreset == null ? p.Active : chosenPreset.Id == p.Id)).ToArray();
         ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && (chosenPreset!=null && profile?.CanSwitch==true || chosenPreset==null && profile?.Presets?.Any(p=>p.Active)==true);
         ConfirmPreset.Content = chosenPreset==null && options.Any(p=>p.Active) ? "Готово" : "Переключиться";
         CatalogInfo.Text = options.Length == 0 ? "Панель пока не опубликовала маршруты для этого устройства."
@@ -125,11 +125,10 @@ public partial class MainWindow : Window
 
     private void ChoosePreset(object sender, RoutedEventArgs args)
     {
-        if (sender is not System.Windows.Controls.Button { Tag: Preset selected } || (selected.Active && !switchOperation.HasValue)) return;
-        chosenPreset = selected;
-        renderedCatalog=null;DrawCatalog();
-        ConfirmPreset.Content = "Переключиться на «" + selected.Name + "»";
-        ConfirmPreset.IsEnabled = PresetOptions.IsEnabled && profile?.CanSwitch == true;
+        if (sender is not W.Button {Tag: Preset selected} || profile?.CanSwitch!=true)return;
+        chosenPreset=selected.Active && !switchOperation.HasValue ? null : selected;
+        renderedCatalog=null;
+        DrawCatalog();
     }
 
     private async void RefreshCatalog(object sender, RoutedEventArgs args) => await ManualCatalog();

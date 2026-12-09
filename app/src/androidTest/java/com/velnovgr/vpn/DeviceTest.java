@@ -187,7 +187,7 @@ public class DeviceTest {
                                                                     .put("id", JSONObject.NULL)));
                             draw.invoke(a);
                             assertTrue(
-                                    find(root, Button.class, "Создать подключение").performClick());
+                                    find(root, Button.class, "＋ Новое подключение").performClick());
                             var pickerField = MainActivity.class.getDeclaredField("picker");
                             pickerField.setAccessible(true);
                             PresetPicker sheet = (PresetPicker) pickerField.get(a);
