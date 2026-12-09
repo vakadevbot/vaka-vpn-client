@@ -19,6 +19,8 @@
     <EmbeddedResource Include="../engine.json" LogicalName="VakaVPN.engine.json" />
     <EmbeddedResource Include="release.cer" LogicalName="VakaVPN.release.cer" />
     <EmbeddedResource Include="EnginePackage/runtime/amneziawg.exe;EnginePackage/runtime/wintun.dll" LogicalName="VakaVPN.engine.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="EnginePackage/runtime/vaka-traffic.exe" LogicalName="VakaVPN.engine.vaka-traffic.exe"/>
+    <EmbeddedResource Include="../../app/src/main/assets/licenses/mihomo-GPL-3.0.txt" LogicalName="VakaVPN.traffic-license.txt"/>
     <EmbeddedResource Include="../AMNEZIA-COPYING.txt" LogicalName="VakaVPN.engine-license.txt" />
     <InternalsVisibleTo Include="VakaVPN.Tests" />
   </ItemGroup>

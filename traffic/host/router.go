@@ -4,17 +4,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
+	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"github.com/metacubex/mihomo/vakatraffic/route"
 	"io"
 	"net/netip"
 	"os"
+	"time"
 )
 
 type request struct {
@@ -70,4 +74,21 @@ func apply(home, platform string, req request, fd int) error {
 	// not outlive removal of a bypass rule.
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { c.Close(); return true })
 	return nil
+}
+
+func probe() bool {
+	proxy := tunnel.Proxies()[route.Protected]
+	if proxy == nil {
+		return false
+	}
+	expected, _ := utils.NewUnsignedRanges[uint16]("204")
+	for _, url := range []string{"https://connectivitycheck.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, err := proxy.URLTest(ctx, url, expected)
+		cancel()
+		if err == nil && proxy.AliveForTestUrl(url) {
+			return true
+		}
+	}
+	return false
 }

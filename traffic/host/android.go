@@ -116,6 +116,14 @@ func main() {
 	reader := bufio.NewScanner(os.Stdin)
 	reader.Buffer(make([]byte, 4096), 512*1024)
 	for reader.Scan() {
+		if reader.Text() == "probe" {
+			if probe() {
+				fmt.Println("READY")
+			} else {
+				fmt.Println("FAILED")
+			}
+			continue
+		}
 		var req request
 		if e := json.Unmarshal(reader.Bytes(), &req); e != nil || apply(os.Args[2], "android", req, fd) != nil {
 			fmt.Println("FAILED")

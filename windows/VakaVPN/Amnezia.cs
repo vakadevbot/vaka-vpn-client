@@ -6,7 +6,7 @@ using System.ServiceProcess;
 
 namespace VakaVPN;
 
-internal static class Amnezia
+internal static partial class Amnezia
 {
     private sealed record Package(string[] Versions, string Msi, string Sha256);
     private static readonly Package Bundle = ReadBundle();
@@ -74,9 +74,16 @@ internal static class Amnezia
         return output.ToString();
     }
 
-    internal static ServiceControllerStatus? Status()
+    internal static ServiceControllerStatus? Status() {
+        var traffic=ServiceStatus(TrafficService);
+        if(IsActive(traffic))return traffic;
+        var legacy=ServiceStatus(ServiceName);
+        return IsActive(legacy)?legacy:traffic??legacy;
+    }
+
+    private static ServiceControllerStatus? ServiceStatus(string name)
     {
-        using var service = new ServiceController(ServiceName);
+        using var service = new ServiceController(name);
         try { return service.Status; }
         catch (InvalidOperationException e) when (e.InnerException is Win32Exception { NativeErrorCode: 1060 }) { return null; }
     }
@@ -140,10 +147,11 @@ internal static class Amnezia
 
     internal static int? PreparedEntryIndex(Profile profile)
     {
-        var prepared=PreparedProfile;
+        var policy=Vault.Read().Traffic;
+        var prepared=policy?.Enabled==true ? TrafficDescription : PreparedProfile;
         for (int i=0;i<=profile.Relays.Length;i++) {
             var conf=ForEntry(profile.Config,i==0?null:profile.Relays[i-1]);
-            if (Fingerprint(conf)==prepared) return i;
+            if (RequestedFingerprint(profile.Protocol,conf,policy)==prepared) return i;
         }
         return null;
     }
@@ -159,7 +167,8 @@ internal static class Amnezia
     // Only the administrator-prepared configuration can be reused by an unelevated caller.
     internal static void SwitchPrepared(bool start)
     {
-        using var service = new ServiceController(ServiceName);
+        string name = (start ? Vault.Read().Traffic?.Enabled==true : IsActive(ServiceStatus(TrafficService))) ? TrafficService : ServiceName;
+        using var service = new ServiceController(name);
         var target = start ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped;
         if (service.Status == target) return;
         if (start) {
@@ -172,8 +181,16 @@ internal static class Amnezia
 
     internal static void Request(string action, int index = 0)
     {
+        var state=Vault.Read();
+        if(action=="--disconnect" && IsActive(ServiceStatus(TrafficService))){SwitchPrepared(false);return;}
+        if(action=="--connect" && state.Traffic?.Enabled==true && state.Device?.Envelope is {} envelope) {
+            var profile=Panel.Verify(state.Device,envelope);
+            if(TrafficDescription==RequestedFingerprint(profile.Protocol,SignedConfiguration(index),state.Traffic) && !IsActive(ServiceStatus(ServiceName))){
+                SwitchPrepared(true);return;
+            }
+        }
         string? prepared = PreparedProfile;
-        if (action == "--connect" && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
+        if (action == "--connect" && state.Traffic?.Enabled!=true && !IsActive(ServiceStatus(TrafficService)) && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
             SwitchPrepared(true);
             return;
         }
@@ -197,8 +214,15 @@ internal static class Amnezia
         if (args[0] is "--disconnect" or "--forget") { Disconnect(); return; }
         if (args[0] != "--connect" || !int.TryParse(args[1], out int index)) throw new InvalidDataException();
         var config = SignedConfiguration(index);
-        InstallBundledEngine();
-        Apply(config);
+        var state=Vault.Read();
+        if(state.Traffic?.Enabled==true && state.Device?.Envelope is {} envelope){
+            var profile=Panel.Verify(state.Device,envelope);
+            ApplyTraffic(profile.Protocol,config,state.Traffic);
+        }else{
+            InstallBundledEngine();
+            Apply(config);
+            RemoveTrafficService();
+        }
     }
 
     private static string Storage()
@@ -217,15 +241,16 @@ internal static class Amnezia
 
     private static void StopService()
     {
-        if (Status() == null) return;
+        if (ServiceStatus(ServiceName) == null) return;
         InstallBundledEngine(); // Also handles tunnels created by an earlier release of VakaVPN.
         if (Run(Engine, false, "/uninstalltunnelservice", Name) != 0) throw new IOException("Не удалось отключить тоннель.");
-        for (int i = 0; i < 50 && Status() != null; i++) Thread.Sleep(100);
-        if (Status() != null) throw new IOException("Служба ещё завершает работу.");
+        for (int i = 0; i < 50 && ServiceStatus(ServiceName) != null; i++) Thread.Sleep(100);
+        if (ServiceStatus(ServiceName) != null) throw new IOException("Служба ещё завершает работу.");
     }
 
     internal static void Disconnect()
     {
+        RemoveTrafficService();
         StopService();
         File.Delete(Storage());
     }

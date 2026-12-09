@@ -131,6 +131,21 @@ final class TrafficTunnel implements AutoCloseable {
         OutputStream out = child.getOutputStream();
         out.write((req + "\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
+        if (!awaitReply()) throw new IOException("Движок не применил правила трафика");
+    }
+
+    boolean available() {
+        try {
+            if (!active()) return false;
+            child.getOutputStream().write("probe\n".getBytes(StandardCharsets.US_ASCII));
+            child.getOutputStream().flush();
+            return awaitReply();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean awaitReply() throws Exception {
         BufferedReader reader = replies;
         Future<Boolean> answer =
                 responses.submit(
@@ -143,8 +158,7 @@ final class TrafficTunnel implements AutoCloseable {
                             return false;
                         });
         try {
-            if (!answer.get(12, TimeUnit.SECONDS))
-                throw new IOException("Движок не применил правила трафика");
+            return answer.get(12, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
             child.destroyForcibly();
             throw new IOException("Движок трафика не ответил", e);

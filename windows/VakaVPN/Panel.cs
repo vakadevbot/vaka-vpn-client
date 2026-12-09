@@ -4,11 +4,22 @@ namespace VakaVPN;
 
 internal sealed record Preset(string? Id, string Name, string[] Route, string Protocol, bool Active);
 
+internal sealed record TrafficPolicy(
+    string Name = "Свои правила", string? Id = null, bool Split = false,
+    [property:JsonPropertyName("kill_switch")] bool KillSwitch = false,
+    [property:JsonPropertyName("site_action")] string SiteAction = "direct",
+    [property:JsonPropertyName("app_action")] string AppAction = "direct",
+    string[]? Sites = null,
+    [property:JsonPropertyName("windows_apps")] string[]? WindowsApps = null,
+    [property:JsonPropertyName("android_apps")] string[]? AndroidApps = null)
+{
+    [JsonIgnore] public bool Enabled => Split || KillSwitch;
+}
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null);
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null);
 internal sealed class CatalogOnly(Catalog catalog) : Exception
 {
     internal Catalog Value { get; } = catalog;
@@ -20,7 +31,7 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, bool AutoInstall = false, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null)
 {
     internal string Address => Override ?? Channel.Origin;
 }

@@ -149,6 +149,7 @@ public final class TunnelService extends VpnService {
     }
 
     private boolean hasInternet() {
+        if (traffic != null) return traffic.available();
         Network vpn = panel.network(true);
         if (vpn == null || !engineActive()) return false;
         for (String probe : CHECKS) {

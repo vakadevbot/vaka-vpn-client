@@ -484,6 +484,85 @@ public class DeviceTest {
         }
     }
 
+    private static int trafficByte(String host) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, 8082), 1600);
+            s.setSoTimeout(1800);
+            s.getOutputStream().write(1);
+            return s.getInputStream().read();
+        } catch (java.io.IOException e) {
+            return -1;
+        }
+    }
+
+    private static void waitForTraffic(String host, int expected, long seconds) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + seconds * 1000;
+        int got;
+        do {
+            got = trafficByte(host);
+            if (got == expected) return;
+            Thread.sleep(150);
+        } while (android.os.SystemClock.elapsedRealtime() < until);
+        assertEquals("Unexpected traffic path for " + host, expected, got);
+    }
+
+    @Test
+    public void killSwitchKeepsExplicitExceptionWhenPeerDrops() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Context fixture = InstrumentationRegistry.getInstrumentation().getContext();
+        String offline =
+                new String(
+                                Panel.read(fixture.getAssets().open("tunnel.conf"), 8192),
+                                StandardCharsets.UTF_8)
+                        .replace("[Interface]", "[Interface]\nDNS = 1.1.1.1");
+        Panel panel = Panel.get(ctx);
+        var prefs = ctx.getSharedPreferences("traffic", Context.MODE_PRIVATE);
+        String previous = prefs.getString("rules", null);
+        panel.vault.setOrigin("https://127.0.0.1:1");
+        try {
+            panel.pair("Traffic test");
+            JSONObject profile =
+                    new JSONObject()
+                            .put("format", "amneziawg-conf")
+                            .put("protocol", "1")
+                            .put("config", offline.replace(":51821", ":51820"))
+                            .put("device", "Emulator")
+                            .put("account", "Test")
+                            .put("relays", new JSONArray());
+            panel.vault.save(panel.state().put("profile", profile));
+            prefs.edit()
+                    .putString(
+                            "rules",
+                            new JSONObject()
+                                    .put("split", true)
+                                    .put("kill_switch", true)
+                                    .put("sites", new JSONArray().put("10.0.2.2"))
+                                    .put("site_action", "direct")
+                                    .toString())
+                    .commit();
+            ctx.startForegroundService(new Intent(ctx, TunnelService.class).setAction("start"));
+            waitForTraffic("10.77.0.1", 'T', 45);
+            waitForTraffic("10.0.2.2", 'D', 10);
+            profile.put("config", offline);
+            panel.vault.save(panel.state().put("profile", profile));
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.77.0.1", -1, 35);
+            for (int i = 0; i < 3; i++) {
+                assertEquals('D', trafficByte("10.0.2.2"));
+                assertEquals(-1, trafficByte("10.77.0.1"));
+            }
+            profile.put("config", offline.replace(":51821", ":51820"));
+            panel.vault.save(panel.state().put("profile", profile));
+            ctx.startService(new Intent(ctx, TunnelService.class).setAction("reload"));
+            waitForTraffic("10.77.0.1", 'T', 45);
+        } finally {
+            ctx.stopService(new Intent(ctx, TunnelService.class));
+            prefs.edit().putString("rules", previous).commit();
+            panel.vault.clear();
+            panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
+        }
+    }
+
     @Test
     public void cachedBackupCarriesTrafficAfterPrimaryFails() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();

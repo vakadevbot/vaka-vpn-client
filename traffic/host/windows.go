@@ -5,11 +5,15 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"golang.org/x/sys/windows/registry"
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 	"unsafe"
 
 	"github.com/metacubex/mihomo/hub/executor"
@@ -43,7 +47,15 @@ func (s service) load() error {
 	if e = json.Unmarshal(bytes, &req); e != nil {
 		return e
 	}
-	return apply(s.home, "windows", req, 0)
+	if e := apply(s.home, "windows", req, 0); e != nil {
+		return e
+	}
+	sum := sha256.Sum256(b)
+	ack := filepath.Join(s.home, "applied")
+	if e := os.WriteFile(ack+".tmp", []byte(hex.EncodeToString(sum[:])), 0600); e != nil {
+		return e
+	}
+	return os.Rename(ack+".tmp", ack)
 }
 
 func (s service) Execute(_ []string, controls <-chan svc.ChangeRequest, report chan<- svc.Status) (bool, uint32) {
@@ -52,6 +64,28 @@ func (s service) Execute(_ []string, controls <-chan svc.ChangeRequest, report c
 		return true, 1
 	}
 	defer executor.Shutdown()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		key, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\VakaTraffic-`+os.Args[1], registry.SET_VALUE)
+		if e != nil {
+			return
+		}
+		defer key.Close()
+		defer key.SetQWordValue("VerifiedAt", 0)
+		for {
+			t := uint64(0)
+			if probe() {
+				t = uint64(time.Now().Unix())
+			}
+			key.SetQWordValue("VerifiedAt", t)
+			select {
+			case <-done:
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
 	status := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptParamChange}
 	report <- status
 	for ctl := range controls {
@@ -62,9 +96,7 @@ func (s service) Execute(_ []string, controls <-chan svc.ChangeRequest, report c
 		case svc.Interrogate:
 			report <- status
 		case svc.ParamChange:
-			if s.load() != nil {
-				return true, 2
-			}
+			_ = s.load() // Retain the running TUN when an update fails validation.
 		}
 	}
 	return false, 0

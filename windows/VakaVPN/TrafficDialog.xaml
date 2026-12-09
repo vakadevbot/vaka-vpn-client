@@ -1,0 +1,28 @@
+<Window x:Class="VakaVPN.TrafficDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Раздельное туннелирование" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+    ResizeMode="NoResize" ShowInTaskbar="False" SizeToContent="Height" Width="420" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="15">
+  <Border Margin="8" Padding="20" CornerRadius="19" Background="#211E2B" BorderBrush="#52485E" BorderThickness="1">
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+      <TextBlock Text="Раздельное туннелирование" Style="{StaticResource Heading}"/>
+      <CheckBox x:Name="Split" Content="Правила трафика" Foreground="White" Click="Toggle" Margin="4,12,0,6"/>
+      <CheckBox x:Name="Kill" Content="Kill Switch" Foreground="White" Margin="4,6,0,2"/>
+      <TextBlock Style="{StaticResource Hint}" Text="При обрыве VPN прямой доступ сохраняется для явных исключений."/>
+      <StackPanel x:Name="Editor">
+        <Expander x:Name="ProfilePicker" Foreground="White" Margin="0,10">
+          <StackPanel x:Name="Profiles"/>
+        </Expander>
+        <UniformGrid Columns="2"><Button x:Name="SitesButton" Content="Сайты" Click="SitesTab"/><Button x:Name="AppsButton" Content="Приложения" Click="AppsTab"/></UniformGrid>
+        <UniformGrid Columns="2"><Button x:Name="DirectButton" Content="В обход VPN" Click="Direct"/><Button x:Name="VPNButton" Content="Через VPN" Click="VPN"/></UniformGrid>
+        <TextBlock x:Name="RulesLabel" Margin="0,8,0,0"/>
+        <TextBox x:Name="Entries" AutomationProperties.Name="Правила, по одному в строке" AcceptsReturn="True" MinLines="3" MaxLines="5" VerticalScrollBarVisibility="Auto"/>
+        <TextBlock Style="{StaticResource Hint}" Text="По одному правилу в строке"/>
+        <Expander x:Name="Chooser" Margin="0,7" Foreground="White" Expanded="ExpandChoices">
+          <StackPanel><TextBox x:Name="Query" AutomationProperties.Name="Найти правило" TextChanged="Search"/><ScrollViewer MaxHeight="160"><StackPanel x:Name="Choices"/></ScrollViewer></StackPanel>
+        </Expander>
+      </StackPanel>
+      <TextBlock x:Name="Error" Foreground="#FFB3AC"/>
+      <Button Content="Сохранить" Click="Save" Style="{StaticResource Primary}"/>
+      <Button Content="Отмена" IsCancel="True"/>
+    </StackPanel></ScrollViewer>
+  </Border>
+</Window>
