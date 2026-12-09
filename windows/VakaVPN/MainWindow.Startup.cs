@@ -11,10 +11,19 @@ public partial class MainWindow
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private bool started, exiting, restoringSession;
+    private static string StartupCommand => $"\"{Environment.ProcessPath}\" --background";
 
     private void ConfigureTray(bool background)
     {
         if (background) { ShowActivated=false; ShowInTaskbar=false; Opacity=0; }
+        // Portable clients can be moved. Refresh only an existing opt-in registration.
+        try {
+            using var run=Registry.CurrentUser.OpenSubKey(RunKey,writable:true);
+            if (run?.GetValue("VakaVPN") is string previous && !previous.Equals(StartupCommand,StringComparison.OrdinalIgnoreCase))
+                run.SetValue("VakaVPN",StartupCommand);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+            ClientJournal.Record("Windows · Не удалось обновить путь автозапуска");
+        }
         tray.Visible=true;
         tray.MouseClick += (_, e) => { if (e.Button==Forms.MouseButtons.Left) RestoreFromTray(); };
         StateChanged += (_, _) => { if (WindowState==WindowState.Minimized) Hide(); };
@@ -81,7 +90,7 @@ public partial class MainWindow
             bool enabled=launch.IsChecked==true;
             try {
                 using var key=Registry.CurrentUser.CreateSubKey(RunKey);
-                if (enabled) key.SetValue("VakaVPN",$"\"{Environment.ProcessPath}\" --background");
+                if (enabled) key.SetValue("VakaVPN",StartupCommand);
                 else key.DeleteValue("VakaVPN",false);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
                 launch.IsChecked=!enabled;

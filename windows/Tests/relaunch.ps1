@@ -8,8 +8,15 @@ public static extern bool IsWindowVisible(System.IntPtr hwnd);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool PostMessage(System.IntPtr hwnd, uint message, System.IntPtr wParam, System.IntPtr lParam);
 '@
-$first = Start-Process $Executable -PassThru
+$first = Start-Process $Executable -ArgumentList "--background" -PassThru
 try {
+    if (!$first.WaitForInputIdle(15000)) { throw 'Background startup did not initialize' }
+    $first.Refresh()
+    if ($first.HasExited -or $first.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Background startup unexpectedly showed a window' }
+    $launcher = Start-Process $Executable -PassThru
+    try {
+        if (!$launcher.WaitForExit(15000) -or $launcher.ExitCode -ne 0) { throw 'Shortcut did not activate background client' }
+    } finally { $launcher.Dispose() }
     $end = [DateTime]::UtcNow.AddSeconds(25)
     do {
         $first.Refresh()

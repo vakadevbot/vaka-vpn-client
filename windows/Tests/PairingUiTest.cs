@@ -32,12 +32,28 @@ internal static class PairingUiTest
                 if (((TextBlock)window.FindName("ConnectionStatus")).Text!="Подключён")
                     throw new Exception("A running prepared tunnel must appear connected before network checks");
                 window.ExitClient();
+                Amnezia.SwitchPrepared(false);
+                var state=Vault.Read();
+                Vault.Save(state with {AutoConnect=true});
+                var background=new MainWindow(true);
+                background.Show();
+                var frame=new DispatcherFrame();
+                var deadline=DateTime.UtcNow.AddSeconds(12);
+                var timer=new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_,_)=>{
+                    if (Amnezia.Status()==System.ServiceProcess.ServiceControllerStatus.Running || DateTime.UtcNow>=deadline)
+                        frame.Continue=false;
+                },Dispatcher.CurrentDispatcher);
+                Dispatcher.PushFrame(frame);
+                timer.Stop();
+                if (Amnezia.Status()!=System.ServiceProcess.ServiceControllerStatus.Running || background.IsVisible)
+                    throw new Exception("Background startup must reconnect the saved VPN without opening a window");
+                background.ExitClient();
                 app.Shutdown();
             } catch(Exception ex){error=ex;}
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        if (!thread.Join(TimeSpan.FromSeconds(15))) throw new TimeoutException("Local tunnel state timed out");
+        if (!thread.Join(TimeSpan.FromSeconds(30))) throw new TimeoutException("Local tunnel state timed out");
         if(error!=null) throw new Exception("Initial tunnel display failed",error);
     }
 
