@@ -53,7 +53,9 @@ public class DeviceTest {
         JSONObject data=panel.state();String challenge=data.getString("challenge");
         JSONArray routes=new JSONArray("[{id:'eu',name:'Европа',protocol:'3.1',active:true,route:['TW RU','CNT EU']},{id:'nl',name:'Нидерланды',protocol:'3.1',route:['TW RU','TW NL']}]");
         JSONObject profile=new JSONObject().put("challenge",challenge).put("account","Vaka").put("device","S25 U").put("connection",4).put("connectionName","Личное").put("can_switch",true).put("protocol","3.1").put("config","Endpoint = 192.0.2.24:51820").put("exitAddress","198.51.100.10").put("route",routes.getJSONObject(0).getJSONArray("route")).put("presets",routes);
-        panel.vault.save(data.put("profile",profile));
+        profile.put("traffic_presets",new JSONArray("[{id:'sample',name:'Повседневный',sites:['*.ru'],vpn_sites:['github.com'],windows_apps:['firefox.exe'],android_apps:['org.mozilla.firefox']}]"));panel.vault.save(data.put("profile",profile));
+        ctx.getSharedPreferences("traffic",0).edit().putString("rules",profile.getJSONArray("traffic_presets").getJSONObject(0).put("split",true).toString()).commit();
+        ClientJournal.add(ctx,"API · GET /api/portal/mobile/profile · HTTP 200 · 124 мс · ID demo-7f28a1");
         java.util.function.Consumer<String> shot=name->{try{
             Thread.sleep(400);inst.waitForIdleSync();
             try(var f=new java.io.FileOutputStream(new java.io.File(ctx.getFilesDir(),name+".png"))){
@@ -61,12 +63,53 @@ public class DeviceTest {
             }
         }catch(Exception e){throw new RuntimeException(e);}};
         try(var screen=ActivityScenario.launch(MainActivity.class)) {
-            shot.accept("android-home");screen.onActivity(a->{try {var m=a.getClass().getDeclaredMethod("showRouteDetails",JSONObject.class);m.setAccessible(true);m.invoke(a,profile);}catch(Exception e){throw new RuntimeException(e);}});
-            shot.accept("android-route"); inst.getUiAutomation().executeShellCommand("input keyevent 4").close();Thread.sleep(400);
-            screen.onActivity(a->{item(a.getWindow().getDecorView(),"Настройки").performClick();});shot.accept("android-settings");
-            inst.getUiAutomation().executeShellCommand("input keyevent 4").close();Thread.sleep(400);
-            screen.onActivity(a->{try {var f=a.getClass().getDeclaredField("workspace");f.setAccessible(true);f.set(a,new JSONObject("{device:1,name:'S25 U',selected:4,can_create_connection:true,connections:[{id:4,name:'Личное',status:'Active',protocol:'3.1',route:['TW RU','CNT EU']},{id:5,name:'Рабочее',status:'Active',protocol:'3.1',route:['TW RU','TW NL']}]}").put("challenge",challenge).put("routes",routes));a.openPage(1);}catch(Exception e){throw new RuntimeException(e);}});shot.accept("android-connections");
-            screen.onActivity(a->a.openPage(2));shot.accept("android-routes");
+            Runnable gear=()->screen.onActivity(a->item(a.getWindow().getDecorView(),"Настройки").performClick());
+            java.util.function.Consumer<String> tap=t->screen.onActivity(a->{
+                View r=frontWindow();View v=item(r,t);if(v==null)v=find(r,Button.class,t);
+                if(v==null)throw new AssertionError(t);v.performClick();
+            });
+            Runnable back=()->{try{inst.getUiAutomation().executeShellCommand("input keyevent 4").close();Thread.sleep(350);}catch(Exception e){throw new RuntimeException(e);}};
+            gear.run();tap.accept("Правила трафика");shot.accept("android-traffic");
+            tap.accept("Приложения");shot.accept("android-apps");tap.accept("Шаблоны");shot.accept("android-templates");
+            tap.accept("Повседневный");shot.accept("android-preview");back.run();
+            tap.accept("Сохранить текущие как шаблон");shot.accept("android-naming");back.run();back.run();back.run();
+            tap.accept("Kill Switch");shot.accept("android-kill");back.run();
+            tap.accept("Обновления");shot.accept("android-updates");back.run();
+            tap.accept("Панель управления");shot.accept("android-backend");back.run();
+            tap.accept("Журнал клиента");shot.accept("android-journal");
+            screen.onActivity(a->{var list=(android.widget.ListView)find(frontWindow(),android.widget.ListView.class,null);list.performItemClick(list.getChildAt(0),0,0);});
+            shot.accept("android-event");
+
+        }
+    }
+
+    private static View frontWindow() {
+        var windows = android.view.inspector.WindowInspector.getGlobalWindowViews();
+        return windows.get(windows.size() - 1);
+    }
+
+    @Test
+    public void settingsOpensEditableRulesAndLocalTemplateForm() {
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(
+                    a -> item(a.getWindow().getDecorView(), "Настройки").performClick());
+            activity.onActivity(a -> item(frontWindow(), "Правила трафика").performClick());
+            activity.onActivity(
+                    a -> {
+                        View rules = frontWindow();
+                        assertNotNull(item(rules, "В обход VPN, по одному правилу"));
+                        assertNotNull(item(rules, "Через VPN, по одному правилу"));
+                        item(rules, "Шаблоны").performClick();
+                    });
+            activity.onActivity(
+                    a ->
+                            find(frontWindow(), Button.class, "Сохранить текущие как шаблон")
+                                    .performClick());
+            activity.onActivity(
+                    a -> {
+                        assertNotNull(find(frontWindow(), EditText.class, null));
+                        assertNotNull(find(frontWindow(), Button.class, "Сохранить на устройстве"));
+                    });
         }
     }
 
@@ -146,7 +189,7 @@ public class DeviceTest {
                                 android.view.inspector.WindowInspector.getGlobalWindowViews())
                             root.findViewsWithText(
                                     matches,
-                                    "Версия " + BuildConfig.VERSION_NAME,
+                                    "VakaVPN " + BuildConfig.VERSION_NAME,
                                     View.FIND_VIEWS_WITH_TEXT);
                         assertEquals(1, matches.size());
                     });
@@ -232,7 +275,7 @@ public class DeviceTest {
                                 find(
                                                 a.getWindow().getDecorView(),
                                                 Button.class,
-                                                "Создать подключение")
+                                                "＋ Новое подключение")
                                         .isShown());
                     });
         } finally {

@@ -45,7 +45,7 @@ public partial class MainWindow : Window
         };
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
-        InstalledVersion.Text = $"VakaVPN · Версия {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
+
         using (var resource = System.Windows.Application.GetResourceStream(new Uri("/VakaVPN;component/brand.ico", UriKind.Relative)).Stream)
         using (var icon = new System.Drawing.Icon(resource, 32, 32)) tray.Icon = (System.Drawing.Icon)icon.Clone();
         tray.DoubleClick += (_, _) => RestoreFromTray();
@@ -254,7 +254,7 @@ public partial class MainWindow : Window
         if(settingsOpen) {Setup.Visibility=Pending.Visibility=WorkspaceCard.Visibility=Visibility.Collapsed;}
         Pages.Visibility=SideNav.Visibility=Visible(profile!=null && !settingsOpen);
         string gear=settingsOpen?"close":"gear";
-        if (!Equals(Gear.Tag,gear)) { Gear.Tag=gear; Gear.Content=NavigationIcon(gear,19); }
+        if (!Equals(Gear.Tag,gear)) { Gear.Tag=gear; Gear.Content=NavigationIcon(this,gear,19); }
         Gear.ToolTip=settingsOpen?"Закрыть":"Настройки";
         System.Windows.Automation.AutomationProperties.SetName(Gear,(string)Gear.ToolTip);
         Body.VerticalAlignment=!settingsOpen && page==0 && profile!=null?VerticalAlignment.Center:VerticalAlignment.Top;
@@ -495,14 +495,16 @@ public partial class MainWindow : Window
             },kill);
         editor.Navigated+=(title,back)=>{DetailTitle.Text=title;BackDetail.Content="‹  "+back;BodyScroll.ScrollToTop();AnimatePage(1);};
         editor.Saved+=async (_,_)=>{
+            editor.IsEnabled=false;
             await Run(async()=>{
                 int index=profile==null?0:Amnezia.PreparedEntryIndex(profile)??0;
                 bool active=Amnezia.IsActive(Amnezia.Status());
                 var old=state.Traffic;Vault.Save(state=state with{Traffic=editor.Result});
                 try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
-                catch{Vault.Save(state=state with{Traffic=old});throw;}
-                SettingsMenu();
+                catch{Vault.Save(state=state with{Traffic=old});editor.Restore(old??new TrafficPolicy());throw;}
+                if(!kill)Message.Text="Правила применены";
             },true);
+            editor.IsEnabled=true;
         };
         DetailContent.Children.Add(editor);
     }
@@ -516,17 +518,17 @@ public partial class MainWindow : Window
         translate.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(20*direction,0,duration){EasingFunction=ease});
         Body.BeginAnimation(OpacityProperty,new DoubleAnimation(.45,1,duration){EasingFunction=ease});
     }
-    private W.Image NavigationIcon(string key,int size) => new(){
-        Source=(ImageSource)FindResource("Icon"+key),Width=size,Height=size,IsHitTestVisible=false
+    private static W.Image NavigationIcon(FrameworkElement owner,string key,int size) => new(){
+        Source=(ImageSource)owner.FindResource("Icon"+key),Width=size,Height=size,IsHitTestVisible=false
     };
-    private W.Button Row(W.Panel panel,string title,string sub,string icon,string end,Action action,bool selected=false){
+    internal static W.Button Row(W.Panel panel,string title,string sub,string icon,string end,Action action,bool selected=false){
         var b=new W.Button{HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0),Background=Brushes.Transparent,Margin=new Thickness(0,3,0,3)};
         var fill=new SolidColorBrush(selected?Color.FromRgb(52,40,63):Color.FromRgb(27,25,34));
         var stroke=new SolidColorBrush(selected?Color.FromRgb(165,116,206):Color.FromRgb(53,49,63));
         var border=new W.Border{Background=fill,BorderBrush=stroke,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(10)};
         var dock=new W.DockPanel{MinHeight=32};border.Child=dock;b.Content=border;
         var lead=new W.Border{Width=32,Height=32,CornerRadius=new CornerRadius(9),Background=new SolidColorBrush(Color.FromRgb(42,37,48)),
-            Child=NavigationIcon(icon,17)};
+            Child=NavigationIcon(panel,icon,17)};
         W.DockPanel.SetDock(lead,W.Dock.Left);dock.Children.Add(lead);
         var trail=new W.TextBlock{Text=end,VerticalAlignment=VerticalAlignment.Center};W.DockPanel.SetDock(trail,W.Dock.Right);dock.Children.Add(trail);
         var copy=new W.StackPanel{Margin=new Thickness(10,0,8,0),VerticalAlignment=VerticalAlignment.Center};dock.Children.Add(copy);
@@ -535,8 +537,17 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(b,title);
         b.Click+=(_,_)=>action();panel.Children.Add(b);return b;
     }
+    internal static void DetailValue(W.Panel parent,string label,string value){
+        var row=new W.Grid();
+        row.ColumnDefinitions.Add(new W.ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new W.ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
+        row.Children.Add(new W.TextBlock{Text=label,FontSize=12,Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center});
+        var text=new W.TextBlock{Text=value,FontSize=12,FontFamily=new FontFamily("Consolas"),TextAlignment=TextAlignment.Right};
+        W.Grid.SetColumn(text,1);row.Children.Add(text);
+        parent.Children.Add(new W.Border{Child=row,BorderThickness=new Thickness(0,0,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(53,49,63)),Padding=new Thickness(0,12,0,12)});
+    }
     private void ShowDetail(string key,string title){
-        detail=key;Settings.Visibility=Visibility.Visible;DetailTitle.Text=title;DetailContent.Children.Clear();
+        DetailAction.Children.Clear();detail=key;Settings.Visibility=Visibility.Visible;DetailTitle.Text=title;DetailContent.Children.Clear();
         BackDetail.Content=key=="route"?"‹  VPN":key is "new" or "devices"?"‹  Подключения":key=="event"?"‹  Журнал":"‹  Настройки";
         BackDetail.Visibility=Visible(key!="settings");
         BackendSettings.Visibility=Visible(key=="backend");UpdateSettings.Visibility=Visible(key=="updates");
@@ -548,7 +559,12 @@ public partial class MainWindow : Window
         Row(DetailContent,"Правила трафика",state.Traffic?.Name??"Свои правила","routes","›",()=>TrafficPage(false));
         Row(DetailContent,"Kill Switch",state.Traffic?.KillSwitch==true?"Включён":"Выключен","shield","›",()=>TrafficPage(true));
         Row(DetailContent,"Журнал клиента","Туннель, сеть и API","log","›",()=>OpenJournal(this,new RoutedEventArgs()));
-        Row(DetailContent,"Обновления",InstalledVersion.Text,"refresh","›",()=>{ShowDetail("updates","Обновления");PanelVersion.Text=profile?.ClientRelease==null?"":"Версия от панели · "+profile.ClientRelease;});
+        string version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+        Row(DetailContent,"Обновления","VakaVPN "+version,"refresh","›",()=>{
+            ShowDetail("updates","Обновления");
+            DetailValue(DetailContent,"Установлена",version);
+            DetailValue(DetailContent,"Версия от панели",profile?.ClientRelease??"Нет данных");
+        });
         Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"link","›",OpenBackend);
     }
     private void OpenBackend(){ShowDetail("backend","Панель управления");Address.Text=state.Address;}
@@ -576,7 +592,9 @@ public partial class MainWindow : Window
     }
     private void ChangeAddress(object s, RoutedEventArgs e) => SetAddress(Address.Text);
     private void DefaultAddress(object s, RoutedEventArgs e) => SetAddress(null);
-    private async void ManualUpdate(object s, RoutedEventArgs e) => await CheckUpdates(true);
+    private async void ManualUpdate(object s, RoutedEventArgs e){
+        if(available==null)await CheckUpdates(true);else await ApplyUpdate();
+    }
     private void AutoChanged(object s, RoutedEventArgs e)
     {
         Save(state with { AutoInstall = Auto.IsChecked == true });
@@ -612,7 +630,7 @@ public partial class MainWindow : Window
                 if (!manual && state.AutoInstall && !busy) await ApplyUpdate();
             }
         } catch { if (manual) UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
-        finally { checkingUpdate = false; }
+        finally { checkingUpdate = false; VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
     }
 
     private async void InstallUpdate(object s, RoutedEventArgs e) {
@@ -657,8 +675,9 @@ public partial class MainWindow : Window
     private void OpenJournal(object sender, RoutedEventArgs args)
     {
         ShowDetail("journal","Журнал");
-        var body = new System.Windows.Controls.DockPanel { Margin=new Thickness(16) };
-        var export = new System.Windows.Controls.Button { Content="Экспортировать журнал", Margin=new Thickness(0,0,0,10) };
+        var body=DetailContent;
+        var export=new W.Button{Content="Экспорт",Style=(Style)FindResource("Quiet"),HorizontalAlignment=HorizontalAlignment.Right};
+        DetailAction.Children.Add(export);
         export.Click += (_,_)=>{
             var save = new Microsoft.Win32.SaveFileDialog { FileName="VakaVPN-log.txt", Filter="Текст (*.txt)|*.txt" };
             if (save.ShowDialog(this) == true) {
@@ -666,36 +685,44 @@ public partial class MainWindow : Window
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { export.Content="Не удалось сохранить. Повторить"; }
             }
         };
-        System.Windows.Controls.DockPanel.SetDock(export,System.Windows.Controls.Dock.Top); body.Children.Add(export);
-        string log=ClientJournal.Read();
-        var search=new System.Windows.Controls.TextBox{ToolTip="Поиск по API, IP или событию"};
-        var label=new System.Windows.Controls.TextBlock{Text="Поиск по API, IP или событию"};
-        System.Windows.Controls.DockPanel.SetDock(label,System.Windows.Controls.Dock.Top);body.Children.Add(label);
-        System.Windows.Controls.DockPanel.SetDock(search,System.Windows.Controls.Dock.Top);body.Children.Add(search);
-        string category="Все";
-        var filters=new System.Windows.Controls.WrapPanel();
-        System.Windows.Controls.DockPanel.SetDock(filters,System.Windows.Controls.Dock.Top);body.Children.Add(filters);
-        var rows=new System.Windows.Controls.ListBox{Background=Background,Foreground=Foreground};
+        var log=ClientJournal.Read().Split('\n',StringSplitOptions.RemoveEmptyEntries).Reverse().ToArray();
+        var search=new W.TextBox{ToolTip="IP, путь API или Request ID",Text=journalQuery};
+        System.Windows.Automation.AutomationProperties.SetName(search,(string)search.ToolTip);
+        body.Children.Add(search);
+        var filters=new W.Primitives.UniformGrid{Columns=4};body.Children.Add(filters);
+        var rows=new W.StackPanel();body.Children.Add(rows);
         void Filter(){
-            rows.ItemsSource=log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Reverse().Where(x=>{
-                bool api=x.Contains("  API · ");
-                bool error=System.Text.RegularExpressions.Regex.IsMatch(x,"ошиб|не удалось|недоступ|HTTP [45][0-9]{2}",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                return x.Contains(search.Text,StringComparison.OrdinalIgnoreCase) && (category switch{"API"=>api,"VPN"=>!api,"Ошибки"=>error,_=>true});
-            }).ToArray();
+            rows.Children.Clear();
+            foreach(var line in log){
+                bool api=line.Contains("  API · ");
+                bool error=System.Text.RegularExpressions.Regex.IsMatch(line,"ошиб|не удалось|недоступ|HTTP [45][0-9]{2}",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if(!line.Contains(journalQuery,StringComparison.OrdinalIgnoreCase) || journalCategory=="API"&&!api || journalCategory=="VPN"&&api || journalCategory=="Ошибки"&&!error)continue;
+                var record=line.Split("  ",2);
+                var fields=record[^1].Split(" · ");
+                int key=fields.Length>1 && (fields[0]=="VPN"||api)?1:0;
+                var time=record.Length>1?record[0]:"";
+                var summary=string.Join(" · ",fields.Skip(key+1));
+                Row(rows,fields[key],time+" · "+(api?"API":"VPN")+(summary.Length>0?"\n"+summary:""),api?"link":"log","›",()=>{
+                    ShowDetail("event",api?"Вызов API":"Событие VPN");
+                    DetailContent.Children.Add(new W.TextBlock{Text=fields[key],Style=(Style)FindResource("Heading")});
+                    if(time.Length>0)DetailValue(DetailContent,"Время",time);
+                    for(int i=key+1;i<fields.Length;i++){
+                        string v=fields[i],label=v.EndsWith(" мс")?"Длительность":v.StartsWith("ID ")?"Request ID":i==key+1?"Результат":"Подробности";
+                        DetailValue(DetailContent,label,v.StartsWith("ID ")?v[3..]:v);
+                    }
+                });
+            }
+            if(rows.Children.Count==0)rows.Children.Add(new W.TextBlock{Text="Записей нет",Style=(Style)FindResource("Hint")});
+            foreach(W.Button chip in filters.Children)chip.Background=new SolidColorBrush(Equals(chip.Content,journalCategory)?Color.FromRgb(73,57,82):Color.FromRgb(27,25,34));
         }
         foreach(string value in new[]{"Все","VPN","API","Ошибки"}){
-            var chip=new System.Windows.Controls.Button{Content=value};
-            chip.Click+=(_,_)=>{category=value;foreach(System.Windows.Controls.Button other in filters.Children)other.FontWeight=Equals(other.Content,value)?FontWeights.Bold:FontWeights.Normal;Filter();};
-            filters.Children.Add(chip);
+            var chip=new W.Button{Content=value,Padding=new Thickness(3,6,3,6),Margin=new Thickness(1,4,1,6),FontSize=12};
+            chip.Click+=(_,_)=>{journalCategory=value;Filter();};filters.Children.Add(chip);
         }
-        rows.SelectionChanged+=(_,_)=>{
-            if(rows.SelectedItem is not string line)return;
-            ShowDetail("event",line.Contains("  API · ")?"Вызов API":"Событие VPN");
-            DetailContent.Children.Add(new W.TextBox{Text=line.Replace(" · ","\n"),IsReadOnly=true,TextWrapping=TextWrapping.Wrap});
-        };
-        search.TextChanged+=(_,_)=>Filter();Filter();body.Children.Add(rows);
-        DetailContent.Children.Add(body);
+        search.TextChanged+=(_,_)=>{journalQuery=search.Text;Filter();};Filter();
     }
+
+    private string journalQuery="", journalCategory="Все";
 
     private static string EntryHost(string config) =>
         System.Text.RegularExpressions.Regex.Match(config, @"(?im)^\s*Endpoint\s*=\s*(\[[^\]]+\]|[a-zA-Z0-9.:-]+):[0-9]+\s*$").Groups[1].Value.Trim('[',']');
@@ -723,11 +750,7 @@ public partial class MainWindow : Window
         ShowDetail("route","Текущий маршрут");
         Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",()=>OpenPage(2));
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){
-            var row=new W.DockPanel();
-            var name=new W.TextBlock{Text=label,FontSize=12,Foreground=Brushes.Silver};
-            W.DockPanel.SetDock(name,W.Dock.Left);row.Children.Add(name);
-            row.Children.Add(new W.TextBlock{Text=string.IsNullOrEmpty(value)?"Нет данных":value,FontSize=12,FontFamily=new FontFamily("Consolas"),HorizontalAlignment=HorizontalAlignment.Right});
-            DetailContent.Children.Add(new W.Border{Child=row,BorderThickness=new Thickness(0,0,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(53,49,63)),Padding=new Thickness(0,13,0,13)});
+            DetailValue(DetailContent,label,string.IsNullOrEmpty(value)?"Нет данных":value);
         }
     }
 

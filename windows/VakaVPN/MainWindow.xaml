@@ -20,14 +20,14 @@
         <Button Content="Проверить ещё раз" Click="Retry"/><Button Content="Указать новый адрес" Click="OpenSettings"/>
       </StackPanel>
     </Expander>
-    <Border x:Name="Setup" Style="{StaticResource Card}"><StackPanel>
-      <Image Source="/VakaVPN;component/Artwork/orbit.png" Height="100" Stretch="Uniform" Margin="0,0,0,10"/>
+    <Border x:Name="Setup" Style="{StaticResource EntryPage}"><StackPanel>
+      <Border CornerRadius="14" Background="#211E27" Width="46" Height="46" HorizontalAlignment="Left" Margin="0,0,0,12"><Image Source="{StaticResource Iconlink}" Width="23" Height="23"/></Border>
       <TextBlock Text="Войти в VakaVPN" Style="{StaticResource Heading}"/>
       <TextBlock Text="Войдите в браузере, затем выберите устройство в приложении." Style="{StaticResource Hint}"/>
       <Button x:Name="SignIn" Style="{StaticResource Primary}" Content="Продолжить в кабинете" Click="Pair"/>
     </StackPanel></Border>
-    <Border x:Name="Pending" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
-      <Image Source="/VakaVPN;component/Artwork/orbit.png" Height="100" Stretch="Uniform" Margin="0,0,0,10"/>
+    <Border x:Name="Pending" Style="{StaticResource EntryPage}" Visibility="Collapsed"><StackPanel>
+      <Border CornerRadius="14" Background="#211E27" Width="46" Height="46" HorizontalAlignment="Left" Margin="0,0,0,12"><Image Source="{StaticResource Iconlink}" Width="23" Height="23"/></Border>
       <TextBlock Text="Привязка устройства" Style="{StaticResource Heading}"/>
       <TextBlock x:Name="PairDevice" Style="{StaticResource Hint}"/>
       <Border CornerRadius="12" Background="#15121D" Padding="15,12" Margin="0,4,0,8"><StackPanel>
@@ -87,7 +87,7 @@
     </StackPanel>
     <StackPanel x:Name="Settings" Visibility="Collapsed">
       <Button x:Name="BackDetail" Content="‹  Настройки" HorizontalAlignment="Left" Click="BackFromDetail" Padding="8,4"/>
-      <TextBlock x:Name="DetailTitle" Style="{StaticResource Heading}" Margin="0,12,0,8"/>
+      <DockPanel><StackPanel x:Name="DetailAction" DockPanel.Dock="Right" VerticalAlignment="Center"/><TextBlock x:Name="DetailTitle" Style="{StaticResource Heading}" Margin="0,12,0,8"/></DockPanel>
       <StackPanel x:Name="DetailContent"/>
       <Button x:Name="EntryChooser" Click="PickEntry" Content="Выбрать вход VPN" Visibility="Collapsed"/>
       <StackPanel x:Name="NewProfileForm" Visibility="Collapsed"><TextBlock Text="Название подключения"/><TextBox x:Name="NewProfileName" MaxLength="100"/>
@@ -96,8 +96,7 @@
       <StackPanel x:Name="BackendSettings"><TextBlock Text="HTTPS-адрес"/><TextBox x:Name="Address" AutomationProperties.Name="HTTPS-адрес панели управления"/>
         <Button Content="Сохранить" Style="{StaticResource Primary}" Click="ChangeAddress"/><Button Content="Адрес разработчиков" Click="DefaultAddress"/>
         <Button x:Name="ResetBinding" Content="Сбросить привязку" Click="Reset"/></StackPanel>
-      <StackPanel x:Name="UpdateSettings"><TextBlock x:Name="InstalledVersion" Style="{StaticResource Hint}"/><TextBlock x:Name="PanelVersion" Style="{StaticResource Hint}"/>
-        <Button Content="Проверить обновления" Click="ManualUpdate"/><CheckBox x:Name="Auto" Content="Устанавливать обновления автоматически" Foreground="#E8E3F4" Margin="4,12,0,4" Click="AutoChanged"/>
+      <StackPanel x:Name="UpdateSettings"><Button x:Name="VersionAction" Content="Проверить обновления" Click="ManualUpdate"/><CheckBox x:Name="Auto" Content="Устанавливать обновления автоматически" Style="{StaticResource OrbitSwitch}" Click="AutoChanged"/>
         <TextBlock x:Name="UpdateNote" Style="{StaticResource Hint}"/></StackPanel>
     </StackPanel>
     <TextBlock x:Name="Message" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>

@@ -142,12 +142,26 @@ internal static class PairingUiTest
             profileField.SetValue(window,stored with {Config=stored.Config.Replace("127.0.0.1:51892","192.0.2.24:51820"),Presets=[new("eu","Европа",["TW RU","CNT EU"],"3.1",true),new("nl","Нидерланды",["TW RU","TW NL"],"3.1",false)], Relays=[]});
             busyField.SetValue(window,false);
             draw.Invoke(window,null);
-            Capture("windows-home");
-            Click((Button)window.FindName("RouteDetails"));Capture("windows-route");
-            Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("Gear"));Capture("windows-settings");Click((Button)window.FindName("Gear"));
-            typeof(MainWindow).GetField("workspace",members)!.SetValue(window,new VakaVPN.Panel.Workspace(1,"MAXXPC",17,null,[new(17,"Личное","Active","3.1",["TW RU","CNT EU"]),new(18,"Рабочее","Active","3.1",["TW RU","TW NL"])],[new("nl","Нидерланды")],false,true));
-            Click((Button)window.FindName("ConnectionsDot"));Capture("windows-connections");
-            Click((Button)window.FindName("RoutesDot"));Capture("windows-routes");Click((Button)window.FindName("HomeDot"));
+            var demoRules=new TrafficPolicy("Повседневный",Split:true,Sites:["*.ru"],VpnSites:["github.com"],WindowsApps:["firefox.exe"],AndroidApps:["org.mozilla.firefox"]);
+            profileField.SetValue(window,((Profile)profileField.GetValue(window)!) with{TrafficPresets=[demoRules]});
+            void OpenSection(int n){Click((Button)window.FindName("Gear"));Click((Button)((StackPanel)window.FindName("DetailContent")).Children[n]);}
+            OpenSection(0);
+            var traffic=(TrafficDialog)((StackPanel)window.FindName("DetailContent")).Children[0];
+            Click((Button)traffic.FindName("ProfilePicker"));
+            var templates=(StackPanel)traffic.FindName("Profiles");
+            Click(templates.Children.OfType<Button>().First());
+            var preview=(StackPanel)traffic.FindName("Preview");
+            Click(preview.Children.OfType<Button>().First());
+            Capture("windows-traffic");Click((Button)traffic.FindName("AppsButton"));Capture("windows-apps");
+            Click((Button)traffic.FindName("ProfilePicker"));Capture("windows-templates");
+            Click(templates.Children.OfType<Button>().First());Capture("windows-preview");Click((Button)window.FindName("BackDetail"));
+            Click(((StackPanel)traffic.FindName("Library")).Children.OfType<Button>().Single());Capture("windows-naming");
+            Click((Button)window.FindName("Gear"));OpenSection(1);Capture("windows-kill");Click((Button)window.FindName("Gear"));
+            OpenSection(3);Capture("windows-updates");Click((Button)window.FindName("Gear"));OpenSection(4);Capture("windows-backend");Click((Button)window.FindName("Gear"));
+            ClientJournal.Record("API · GET /api/portal/mobile/profile · HTTP 200 · ID demo-7f28a1 · 124 мс");
+            OpenSection(2);Capture("windows-journal");
+            var logRows=(StackPanel)((StackPanel)window.FindName("DetailContent")).Children[2];Click((Button)logRows.Children[0]);
+            Capture("windows-event");Click((Button)window.FindName("Gear"));
             busyField.SetValue(window,true);profileField.SetValue(window,stored);draw.Invoke(window,null);
             if (((FrameworkElement)window.FindName("CatalogCard")).IsVisible)
                 throw new Exception("Home should show only the current route");
@@ -184,6 +198,18 @@ internal static class PairingUiTest
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
                 ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
                 throw new Exception("Settings must open the five-section menu");
+            var sections=(StackPanel)window.FindName("DetailContent");
+            Click((Button)sections.Children[0]);
+            var editor=(TrafficDialog)sections.Children[0];
+            if(!((TextBox)editor.FindName("Entries")).IsVisible || !((TextBox)editor.FindName("VpnEntries")).IsVisible)
+                throw new Exception("Both traffic directions must be visible while editing a draft");
+            Click((Button)editor.FindName("ProfilePicker"));
+            if(!((StackPanel)editor.FindName("Library")).IsVisible)throw new Exception("Template library did not open");
+            var library=(StackPanel)editor.FindName("Library");
+            Click(library.Children.OfType<Button>().Single());
+            if(!((TextBox)editor.FindName("TemplateName")).IsVisible)throw new Exception("Local template form did not open");
+            Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("BackDetail"));
+            Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
             Click((Button)window.FindName("RoutesDot"));
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));

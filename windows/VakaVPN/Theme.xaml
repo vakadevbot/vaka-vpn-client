@@ -42,7 +42,9 @@
     </DrawingImage.Drawing>
   </DrawingImage>
     <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#F4F1FA"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
-    <Style TargetType="TextBox"><Setter Property="Background" Value="#14121B"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#544B64"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,6,0,4"/><Setter Property="CaretBrush" Value="White"/></Style>
+    <Style TargetType="TextBox"><Setter Property="Background" Value="#14121B"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#544B64"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,6,0,4"/><Setter Property="CaretBrush" Value="White"/><Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="TextBox"><Border x:Name="Field" CornerRadius="11" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost"/></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#C69EE6"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
     <Style TargetType="Button"><Setter Property="Background" Value="#332E40"/><Setter Property="Foreground" Value="#F4F1FA"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="14,10"/><Setter Property="Margin" Value="0,6,0,0"/><Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Button">
         <ControlTemplate.Resources>
@@ -50,13 +52,14 @@
         </ControlTemplate.Resources><Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}"><ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/></Border>
       <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".85"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".55"/></Trigger></ControlTemplate.Triggers></ControlTemplate>
     </Setter.Value></Setter></Style>
-    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="#C9B7FF"/><Setter Property="Foreground" Value="#20162F"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="#D7B4FF"/><Setter Property="Foreground" Value="#211730"/><Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" TextAlignment="Center" FontWeight="SemiBold" Foreground="#211730"/></DataTemplate></Setter.Value></Setter><Setter Property="FontWeight" Value="SemiBold"/></Style>
     <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="4"/><Setter Property="Margin" Value="0"/><Setter Property="Foreground" Value="#ABA6B4"/></Style>
     <Style x:Key="PageDot" TargetType="Button" BasedOn="{StaticResource Quiet}"><Setter Property="Width" Value="26"/><Setter Property="Height" Value="32"/><Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Button"><Grid Background="Transparent"><Border x:Name="Pip" Background="#635E70" Width="5" Height="5" CornerRadius="3"/></Grid>
         <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Pip" Property="Background" Value="White"/></Trigger>
         <Trigger Property="Content" Value="●"><Setter TargetName="Pip" Property="Width" Value="15"/><Setter TargetName="Pip" Property="Background" Value="#D7B4FF"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key="EntryPage" TargetType="Border"><Setter Property="Margin" Value="0,18,0,0"/></Style>
     <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="#1F1C29"/><Setter Property="BorderBrush" Value="#393345"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="18"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,12,0,0"/></Style>
     <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,8"/></Style>
     <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="Foreground" Value="#BCB4C9"/><Setter Property="Margin" Value="0,4,0,8"/></Style>
