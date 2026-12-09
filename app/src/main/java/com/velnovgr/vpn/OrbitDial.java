@@ -24,9 +24,18 @@ final class OrbitDial extends FrameLayout {
                     0,
                     0,
                     121,
-                    new int[] {0x00cba1ff, 0x00cba1ff, 0x50cba1ff, 0x00cba1ff},
+                    new int[] {0x00cba1ff, 0x00cba1ff, 0x99ae65ff, 0x00cba1ff},
                     new float[] {0f, .69f, .73f, 1f},
                     Shader.TileMode.CLAMP);
+    private final Shader graphite = disk(0xff3c3b45, 0xff201f29);
+    private final Shader preparing = disk(0xff59436d, 0xff2b2034);
+    private final Shader amethyst = disk(0xff704794, 0xff382146);
+    private final ColorMatrixColorFilter gray;
+
+    private static Shader disk(int top, int base) {
+        return new RadialGradient(-17, -39, 130, top, base, Shader.TileMode.CLAMP);
+    }
+
     private boolean running, connected;
     private float scale, angle = -80, speed, light;
     private long lastFrame;
@@ -34,6 +43,9 @@ final class OrbitDial extends FrameLayout {
     OrbitDial(Context context, Runnable toggle) {
         super(context);
         setWillNotDraw(false);
+        ColorMatrix neutral = new ColorMatrix();
+        neutral.setSaturation(0);
+        gray = new ColorMatrixColorFilter(neutral);
         field = BitmapFactory.decodeResource(getResources(), R.drawable.orbit_field);
         button = new Button(context);
         button.setAllCaps(false);
@@ -52,6 +64,7 @@ final class OrbitDial extends FrameLayout {
 
     void state(boolean active, boolean verified) {
         if (running == active && connected == verified) return;
+        if (active && !running && !verified) speed = 180;
         running = active;
         connected = verified;
         invalidate();
@@ -75,30 +88,55 @@ final class OrbitDial extends FrameLayout {
         long now = SystemClock.uptimeMillis();
         float dt = Math.min(.05f, (now - lastFrame) / 1000f);
         lastFrame = now;
-        float targetSpeed = connected ? 12.5f : running ? 48 : 0;
+        float targetSpeed = connected ? 90f : running ? 180 : 0;
         boolean animate = ValueAnimator.areAnimatorsEnabled();
-        float mix = animate ? (float) -Math.expm1(-dt / .42) : 1;
+        float mix = animate ? (float) -Math.expm1(-dt / .13) : 1;
         speed += (targetSpeed - speed) * mix;
-        light += ((connected ? 1f : 0f) - light) * mix;
+        light += ((connected ? 1f : running ? .42f : 0f) - light) * mix;
         if (animate) angle = (angle + speed * dt) % 360;
         int saved = canvas.save();
         canvas.translate(getWidth() / 2f, getHeight() / 2f);
         canvas.scale(scale, scale);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Color.WHITE);
+        paint.setColorFilter(running || connected ? null : gray);
         canvas.drawBitmap(field, null, artwork, paint);
+        paint.setColorFilter(null);
         paint.setShader(halo);
         paint.setAlpha(Math.round(255 * light));
         canvas.drawCircle(0, 0, 121, paint);
         paint.setShader(null);
-        paint.setColor(0xffc7a6dd);
+        paint.setAlpha(255);
+        paint.setShader(connected ? amethyst : running ? preparing : graphite);
+        canvas.drawCircle(0, 0, 88, paint);
+        paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.35f);
-        canvas.drawArc(-102, -102, 102, 102, angle - 207, 207, false, paint);
-        canvas.rotate(angle);
+        paint.setColor(connected ? 0xffae65ff : running ? 0xffaf83fe : 0xff666574);
+        paint.setStrokeWidth(connected ? 2.8f : 1.4f);
+        canvas.drawCircle(0, 0, 88, paint);
+        paint.setColor(connected ? 0xaaae65ff : 0x44848393);
+        paint.setStrokeWidth(1);
+        canvas.drawCircle(0, 0, 101, paint);
+        if (running || connected) {
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            for (int i = 0; i < 32; i++) {
+                float f = i / 31f;
+                paint.setColor(
+                        Color.argb(
+                                (int) (18 + 237 * f),
+                                (int) (174 + 66 * f),
+                                (int) (101 + 96 * f),
+                                255));
+                paint.setStrokeWidth(1.3f + 2.5f * f);
+                canvas.drawArc(-101, -101, 101, 101, angle - 96 + i * 3, 3.8f, false, paint);
+            }
+        }
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xfff2dfff);
-        canvas.drawCircle(102, 0, 2.45f, paint);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        paint.setColor(connected ? 0xfff0c5ff : 0xffe6e3ec);
+        paint.setTextSize(55);
+        canvas.drawText("V", 0, 8, paint);
         canvas.restoreToCount(saved);
         if (animate
                 && isShown()

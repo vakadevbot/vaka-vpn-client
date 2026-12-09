@@ -1,0 +1,20 @@
+<Window x:Class="VakaVPN.NoticeDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="VakaVPN" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+    ResizeMode="NoResize" ShowInTaskbar="False" SizeToContent="Height" Width="365" MaxHeight="620" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI">
+  <Border Margin="5" CornerRadius="21" Background="#221E29" BorderBrush="#55445F" BorderThickness="1" Padding="16">
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+      <Border CornerRadius="12" Background="#261D30"><Viewbox Height="92" Stretch="Uniform"><Grid Width="320" Height="98">
+        <Ellipse Width="246" Height="54" Stroke="#785689" StrokeThickness=".8" RenderTransformOrigin=".5,.5"><Ellipse.RenderTransform><RotateTransform Angle="-16"/></Ellipse.RenderTransform></Ellipse>
+        <Ellipse Width="311" Height="76" Stroke="#463550" RenderTransformOrigin=".5,.5"><Ellipse.RenderTransform><RotateTransform Angle="-16"/></Ellipse.RenderTransform></Ellipse>
+        <Ellipse Width="79" Height="79" Fill="#224F3466"/><Ellipse Width="60" Height="60" Fill="#493654" Stroke="#B98BCD"/>
+        <Path x:Name="Symbol" Width="25" Height="25" Stretch="Uniform" Stroke="#F3E4FF" StrokeThickness="1.6" StrokeLineJoin="Round"
+          Data="M 4,17 L 20,17 C 17,14 18,12 18,9 A 6,6 0 0 0 6,9 C 6,12 7,14 4,17 M 10,20 Q 12,22 14,20"/>
+      </Grid></Viewbox></Border>
+      <TextBlock x:Name="SourceLabel" Margin="4,16,0,0" Foreground="#D5B9EB" FontSize="13"/>
+      <TextBlock x:Name="Heading" Margin="4,5,0,8" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Body" Margin="4,0,4,18" Foreground="#D6CEDF" FontSize="15" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="Later" Content="Закрыть" IsCancel="True" Margin="0,0,8,0"/>
+        <Button x:Name="Confirm" Style="{StaticResource Primary}" Click="Accept"/></StackPanel>
+    </StackPanel></ScrollViewer>
+  </Border>
+</Window>

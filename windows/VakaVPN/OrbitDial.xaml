@@ -6,14 +6,24 @@
       </Canvas>
       <Ellipse x:Name="Halo" Width="242" Height="242" Opacity="0" IsHitTestVisible="False">
         <Ellipse.Fill><RadialGradientBrush>
-          <GradientStop Offset="0.69" Color="#00CBA1FF"/><GradientStop Offset=".73" Color="#50CBA1FF"/><GradientStop Offset="1" Color="#00CBA1FF"/>
+          <GradientStop Offset="0.69" Color="#00CBA1FF"/><GradientStop Offset=".73" Color="#99AE65FF"/><GradientStop Offset="1" Color="#00CBA1FF"/>
         </RadialGradientBrush></Ellipse.Fill>
       </Ellipse>
-      <Canvas Width="210" Height="210" IsHitTestVisible="False" RenderTransformOrigin=".5,.5">
+      <Canvas x:Name="Comet" Opacity=".28" Width="210" Height="210" IsHitTestVisible="False" RenderTransformOrigin=".5,.5">
         <Canvas.RenderTransform><RotateTransform x:Name="Rotation" Angle="-80"/></Canvas.RenderTransform>
-        <Path Data="M 14.1,151.3 A 102,102 0 1 1 207,105" Stroke="#C7A6DD" StrokeThickness="1.35"/>
-        <Ellipse Canvas.Left="204.5" Canvas.Top="102.5" Width="5" Height="5" Fill="#F2DFFF"/>
+        <Path x:Name="Trail" Data="M 90,4 A 102,102 0 0 1 207,105" StrokeThickness="3.3" StrokeEndLineCap="Round">
+          <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,.75"><GradientStop Color="#00AF83FE" Offset="0"/>
+            <GradientStop Color="#BBAE65FF" Offset=".65"/><GradientStop Color="#F0C5FF" Offset="1"/></LinearGradientBrush></Path.Stroke>
+        </Path>
+        <Ellipse x:Name="Head" Canvas.Left="204.5" Canvas.Top="102.5" Width="5" Height="5" Fill="#F2DFFF"/>
       </Canvas>
+      <Ellipse Width="175" Height="175" StrokeThickness="2" x:Name="Disk" Stroke="#777481" IsHitTestVisible="False">
+        <Ellipse.Fill><RadialGradientBrush GradientOrigin=".34,.18" RadiusX=".8" RadiusY=".8">
+          <GradientStop x:Name="DiskTop" Offset="0" Color="#3C3B45"/><GradientStop x:Name="DiskBase" Offset="1" Color="#201F29"/>
+        </RadialGradientBrush></Ellipse.Fill>
+      </Ellipse>
+      <TextBlock Text="V" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,25"
+          FontSize="54" FontWeight="Bold" Foreground="#F3E9FC" IsHitTestVisible="False"/>
       <Button x:Name="Action" Width="172" Height="172" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Background="Transparent" Foreground="#F0E5FF" Cursor="Hand">
         <Button.Template><ControlTemplate TargetType="Button"><Grid>
           <Ellipse x:Name="Hit" Fill="Transparent"/>

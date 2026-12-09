@@ -126,7 +126,7 @@ internal static class Panel
     {
         if (current.Challenge != device.Challenge || current.Connection <= 0 || !current.CanSwitch ||
             selected.Active || current.Presets?.Any(p => p.Id == selected.Id && !p.Active) != true)
-            throw new InvalidDataException("Выбор пресета изменился. Обновите список.");
+            throw new InvalidDataException("Выбор маршрута изменился. Обновите список.");
         using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/preset");
         request.Headers.Authorization = new("Bearer", device.Secret);
         request.Headers.Add("Origin", device.Origin);
@@ -134,7 +134,7 @@ internal static class Panel
         using var response = await Commands.SendAsync(request, token);
         if (!response.IsSuccessStatusCode)
         {
-            string reason = $"Смена пресета не подтверждена (HTTP {(int)response.StatusCode}).";
+            string reason = $"Смена маршрута не подтверждена (HTTP {(int)response.StatusCode}).";
             try {
                 using var error = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
                 if (error.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String &&

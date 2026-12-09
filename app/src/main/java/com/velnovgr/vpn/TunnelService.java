@@ -23,6 +23,22 @@ import java.util.concurrent.TimeUnit;
 public final class TunnelService extends Service {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running;
+    static volatile String activeEndpoint = "", verifiedRoute = "";
+    private long nextCheck, episodeStarted;
+    private int attempts;
+    private boolean reported, wasConnected;
+    private String checkedRoute = "";
+
+    static String routeKey(JSONObject profile) {
+        return profile.optLong("connection")
+                + "/"
+                + profile.optString("protocol")
+                + "/"
+                + profile.optString("route")
+                + "/"
+                + profile.optString("routeRevision");
+    }
+
     static volatile long connectedSince, verifiedConnection, appliedConnection;
     static volatile boolean foregroundPolling;
     static volatile String status = "Отключено";
@@ -88,6 +104,7 @@ public final class TunnelService extends Service {
         else if (connectedSince == 0) connectedSince = SystemClock.elapsedRealtime();
         if (message.equals(status)) return;
         status = message;
+        ClientJournal.add(this, message);
         getSystemService(NotificationManager.class).notify(1, notification(message));
     }
 
@@ -98,7 +115,12 @@ public final class TunnelService extends Service {
             return START_NOT_STICKY;
         }
         if ("reload".equals(intent.getAction())) {
-            if (running) worker.execute(this::check);
+            if (running)
+                worker.execute(
+                        () -> {
+                            nextCheck = 0;
+                            check();
+                        });
             else stopSelf();
             return START_NOT_STICKY;
         }
@@ -106,7 +128,7 @@ public final class TunnelService extends Service {
             running = true;
             status = "Подключаемся…";
             startForeground(1, notification(status));
-            task = worker.scheduleWithFixedDelay(this::check, 0, 12, TimeUnit.SECONDS);
+            task = worker.scheduleWithFixedDelay(this::check, 0, 1, TimeUnit.SECONDS);
         }
         return START_NOT_STICKY;
     }
@@ -118,6 +140,8 @@ public final class TunnelService extends Service {
             HttpURLConnection c = null;
             try {
                 c = Panel.open(vpn, probe);
+                c.setConnectTimeout(2500);
+                c.setReadTimeout(2500);
                 if (c.getResponseCode() == 204) return true;
             } catch (Exception ignored) {
             } finally {
@@ -130,9 +154,17 @@ public final class TunnelService extends Service {
     private void check() {
         try {
             if (stopping) return;
-            if (!applied.isEmpty() && !engine.active()) {
+            long tick = SystemClock.elapsedRealtime();
+            if (tick < nextCheck) return;
+            nextCheck = tick + 1000;
+            if (android.net.VpnService.prepare(this) != null) {
                 stopSelf();
                 return;
+            }
+            if (!applied.isEmpty() && !engine.active()) {
+                applied = "";
+                activeEndpoint = "";
+                show("Туннель прерван · переподключаемся");
             }
             JSONObject profile = panel.state().optJSONObject("profile");
             long now = SystemClock.elapsedRealtime();
@@ -160,6 +192,17 @@ public final class TunnelService extends Service {
             }
             if (stopping) return;
             List<String> configs = Panel.configs(profile);
+            String currentRoute = routeKey(profile);
+            if (!currentRoute.equals(checkedRoute)) {
+                checkedRoute = currentRoute;
+                verifiedRoute = "";
+                attempts = 0;
+                failures = 0;
+                reported = false;
+                episodeStarted = now;
+                wasConnected = false;
+            }
+            if (episodeStarted == 0) episodeStarted = now;
             int retained = configs.indexOf(applied);
             if (retained >= 0) index = retained;
             else if (index >= configs.size()) index = 0;
@@ -167,33 +210,79 @@ public final class TunnelService extends Service {
                 connectedSince = 0;
                 verifiedConnection = 0;
                 appliedConnection = 0;
+                attempts++;
                 engine.connect(configs.get(index));
                 appliedConnection = profile.optLong("connection");
                 applied = configs.get(index);
+                activeEndpoint = Panel.endpoint(applied);
                 failures = 0;
                 show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");
-                return;
             }
             if (hasInternet()) {
                 verifiedConnection = profile.optLong("connection");
+                verifiedRoute = currentRoute;
+                wasConnected = true;
+                attempts = 0;
+                reported = false;
+                episodeStarted = 0;
+                nextCheck = SystemClock.elapsedRealtime() + 12_000;
+                ClientFeedback.flush(this);
                 failures = 0;
                 show(
                         index == 0
                                 ? "Подключено · основной вход"
                                 : "Подключено · резервный вход " + index,
                         true);
-            } else if (++failures >= 2 && configs.size() > 1 && !stopping) {
-                index = (index + 1) % configs.size();
-                applied = "";
-                failures = 0;
-                show("Меняем вход…");
             } else {
-                show("Проверяем доступ в интернет…");
+                if (stopping) return;
+                failures++;
+                if (failures < 2) {
+                    if (!wasConnected) show("Проверяем доступ в интернет…");
+                    return;
+                }
+                verifiedConnection = 0;
+                verifiedRoute = "";
+                show("Интернет недоступен · переподключаем VPN");
+                maybeReport(profile, wasConnected ? "internet_lost" : "no_internet");
+                engine.disconnect();
+                activeEndpoint = "";
+                applied = "";
+                index = (index + 1) % configs.size();
+                failures = 0;
+                nextCheck =
+                        SystemClock.elapsedRealtime()
+                                + Math.min(30000, Math.max(1, attempts) * 2000L);
             }
         } catch (Exception failure) {
-            show("Ошибка подключения · повторяем проверку");
+            if (stopping) return;
+            show("Ошибка подключения · повторяем попытку");
+            try {
+                JSONObject profile = panel.state().optJSONObject("profile");
+                if (profile != null) maybeReport(profile, "tunnel_start");
+            } catch (Exception ignored) {
+            }
             index++;
             applied = "";
+            activeEndpoint = "";
+            nextCheck =
+                    SystemClock.elapsedRealtime() + Math.min(30000, Math.max(1, attempts) * 2000L);
+        }
+    }
+
+    private void maybeReport(JSONObject profile, String reason) {
+        if (episodeStarted == 0) episodeStarted = SystemClock.elapsedRealtime();
+        long elapsed = SystemClock.elapsedRealtime() - episodeStarted;
+        if (!reported && (attempts >= 3 || elapsed >= 45_000)) {
+            reported = true;
+            ClientFeedback.failure(this, profile, reason, attempts, elapsed);
+            ClientJournal.add(this, "Не удалось подтвердить соединение");
+            ClientErrors.report(
+                    this,
+                    "Извините, не удалось подключиться. Попыток: "
+                            + Math.max(1, attempts)
+                            + ". Ожидание: "
+                            + elapsed / 1000
+                            + " с.");
         }
     }
 
@@ -205,6 +294,9 @@ public final class TunnelService extends Service {
         verifiedConnection = 0;
         running = false;
         status = "Отключено";
+        activeEndpoint = "";
+        verifiedRoute = "";
+        ClientJournal.add(this, status);
         worker.execute(
                 () -> {
                     try {

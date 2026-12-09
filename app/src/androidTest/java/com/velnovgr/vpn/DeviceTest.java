@@ -279,7 +279,7 @@ public class DeviceTest {
                                     "name",
                                     i == 0
                                             ? "Через Германию"
-                                            : i == 1 ? "Через Нидерланды" : "Пресет " + i)
+                                            : i == 1 ? "Через Нидерланды" : "Маршрут " + i)
                             .put("protocol", "1")
                             .put("active", i == 0)
                             .put(
@@ -309,7 +309,7 @@ public class DeviceTest {
                                         main,
                                         androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class,
                                         null));
-                        ((Button) find(main, Button.class, "Сменить пресет")).performClick();
+                        ((Button) find(main, Button.class, "Сменить маршрут")).performClick();
                     });
             screen.onActivity(
                     a -> {
