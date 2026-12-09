@@ -68,6 +68,8 @@ public partial class MainWindow
 
     private void TunnelIntent(bool on)
     {
+        restoringSession=false;
+        if (state.Session != null) Save(state with {Session=null});
         desiredInitialized=true;targetOn=on;intentGeneration++;nextProbe=DateTime.MinValue;
         failures=0;attempts=on?1:0;sinceFailure=DateTime.UtcNow;failureReported=false;
         pendingFailure=null;tunnelVerified=false;meter.Reset();Rate.Visibility=Visibility.Collapsed;
@@ -82,6 +84,8 @@ public partial class MainWindow
             if(generation!=intentGeneration || profile?.Config!=current.Config || state.Device?.Challenge!=d.Challenge || changingTunnel)return;
             if(ok){
                 if(!tunnelVerified)ClientJournal.Record(failures>0?"Интернет через VPN восстановлен":"Интернет через VPN подтверждён");
+                if (!SessionMatches(current)) Save(state with {Session=new TunnelSession(d.Challenge,current.Connection,DateTimeOffset.UtcNow)});
+                restoringSession=false;
                 failures=0;attempts=0;failureReported=false;tunnelVerified=true;pendingFailure=null;
                 sinceFailure=DateTime.MinValue;nextProbe=DateTime.UtcNow.AddSeconds(12);return;
             }
@@ -92,7 +96,8 @@ public partial class MainWindow
                 ClientJournal.Record("Интернет недоступен · переподключаем VPN");
                 if(!IsVisible)tray.ShowBalloonTip(5000,"VakaVPN","Интернет недоступен · переподключаем VPN",System.Windows.Forms.ToolTipIcon.Warning);
             }
-            tunnelVerified=false;
+            tunnelVerified=false; restoringSession=false;
+            if (state.Session!=null) Save(state with {Session=null});
             int seconds=(int)Math.Min(604800,(DateTime.UtcNow-sinceFailure).TotalSeconds);
             if(!failureReported && (attempts>=3 || seconds>=45)){
                 failureReported=true;
@@ -118,7 +123,7 @@ public partial class MainWindow
             ClientJournal.Record("Проверка соединения не завершена");
         }finally{
             if(failures>=2)nextProbe=DateTime.UtcNow.AddSeconds(Math.Min(30,Math.Max(2,attempts)*2));
-            probeBusy=false;
+            probeBusy=false; Draw();
         }
     }
 }

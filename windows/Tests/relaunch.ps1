@@ -5,6 +5,8 @@ Add-Type -Name Desktop -Namespace VakaTest -MemberDefinition @'
 public static extern bool ShowWindowAsync(System.IntPtr hwnd, int command);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool IsWindowVisible(System.IntPtr hwnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool PostMessage(System.IntPtr hwnd, uint message, System.IntPtr wParam, System.IntPtr lParam);
 '@
 $first = Start-Process $Executable -PassThru
 try {
@@ -17,7 +19,8 @@ try {
         Start-Sleep -Milliseconds 100
     } until ($window -ne [IntPtr]::Zero)
     foreach ($attempt in 1..2) {
-        [void][VakaTest.Desktop]::ShowWindowAsync($window, 6)
+        if ($attempt -eq 1) { [void][VakaTest.Desktop]::ShowWindowAsync($window, 6) }
+        else { [void][VakaTest.Desktop]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
         $end = [DateTime]::UtcNow.AddSeconds(5)
         while ([VakaTest.Desktop]::IsWindowVisible($window)) {
             if ([DateTime]::UtcNow -gt $end) { throw 'Window did not hide in tray' }

@@ -109,20 +109,7 @@ final class TrafficSheet {
     }
 
     private void toggle(String title, String key) {
-        Switch sw = new Switch(host);
-        sw.setText(title);
-        sw.setTextSize(15);
-        sw.setBackground(host.shape(MainActivity.CARD, 12));
-        var colors =
-                new android.content.res.ColorStateList(
-                        new int[][] {new int[] {android.R.attr.state_checked}, new int[] {}},
-                        new int[] {0xff9267bc, 0xff504a59});
-        sw.setTrackTintList(colors);
-        sw.setThumbTintList(android.content.res.ColorStateList.valueOf(0xfff4f1fa));
-        sw.setTextColor(Color.WHITE);
-        sw.setPadding(host.dp(12), host.dp(12), host.dp(12), host.dp(12));
-        sw.setChecked(draft.optBoolean(key));
-        body.addView(sw);
+        Switch sw = host.switchRow(body, title, draft.optBoolean(key));
         sw.setOnCheckedChangeListener(
                 (b, on) -> {
                     capture();

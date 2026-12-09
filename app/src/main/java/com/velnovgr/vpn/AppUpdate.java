@@ -67,6 +67,10 @@ public final class AppUpdate extends BroadcastReceiver {
         start(activity, release);
     }
 
+    static boolean vpnRequested(Context c) {
+        return c.getSharedPreferences(STORE, 0).getBoolean("vpnIntent", false);
+    }
+
     static void enableVpn(Context c, boolean enable) {
         c.getSharedPreferences(STORE, 0)
                 .edit()
@@ -75,15 +79,17 @@ public final class AppUpdate extends BroadcastReceiver {
                 .commit();
     }
 
-    static void resumeVpn(Context c) {
+    static boolean resumeVpn(Context c) {
         var prefs = c.getSharedPreferences(STORE, 0);
-        if (!prefs.getBoolean("resume", false) || !prefs.getBoolean("vpnIntent", false)) return;
+        if (!prefs.getBoolean("resume", false) || !vpnRequested(c)) return false;
         try {
             if (VpnService.prepare(c) != null
-                    || Panel.get(c).state().optJSONObject("profile") == null) return;
+                    || Panel.get(c).state().optJSONObject("profile") == null) return false;
             c.startForegroundService(new Intent(c, TunnelService.class).setAction("start"));
+            return true;
         } catch (Exception ignored) {
             /* Retry when the app is visible. */
+            return false;
         }
     }
 

@@ -649,6 +649,67 @@ public class DeviceTest {
     }
 
     @Test
+    public void lastConnectionStartsOnLaunchAndSurvivesTaskRemoval() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Context fixture = InstrumentationRegistry.getInstrumentation().getContext();
+        Panel panel = Panel.get(ctx);
+        stopTunnel(ctx);
+        String config =
+                new String(
+                                Panel.read(fixture.getAssets().open("tunnel.conf"), 8192),
+                                StandardCharsets.UTF_8)
+                        .replace(":51821", ":51820");
+        boolean boot = ClientStartup.atBoot(ctx), connect = ClientStartup.autoConnect(ctx);
+        try {
+            ClientStartup.atBoot(ctx, false);
+            ClientStartup.autoConnect(ctx, false);
+            panel.vault.setOrigin("https://127.0.0.1:1");
+            panel.pair("Startup test");
+            panel.vault.save(
+                    panel.state()
+                            .put(
+                                    "profile",
+                                    new JSONObject()
+                                            .put("format", "amneziawg-conf")
+                                            .put("protocol", "1")
+                                            .put("config", config)
+                                            .put("device", "Startup test")
+                                            .put("connection", 410)
+                                            .put("account", "Test")
+                                            .put("relays", new JSONArray())));
+            try (var screen = ActivityScenario.launch(MainActivity.class)) {
+                screen.onActivity(
+                        a -> item(a.getWindow().getDecorView(), "Настройки").performClick());
+                screen.onActivity(a -> item(frontWindow(), "Автозапуск").performClick());
+                screen.onActivity(
+                        a -> {
+                            find(frontWindow(), android.widget.Switch.class, "Запускать после")
+                                    .performClick();
+                            find(frontWindow(), android.widget.Switch.class, "Подключать последний")
+                                    .performClick();
+                        });
+                assertTrue(ClientStartup.autoConnect(ctx));
+                assertTrue(ClientStartup.atBoot(ctx));
+                assertFalse(TunnelService.running);
+            }
+            try (var screen = ActivityScenario.launch(MainActivity.class)) {
+                waitForTraffic("10.77.0.1", 'T', 45);
+                screen.onActivity(MainActivity::finishAndRemoveTask);
+            }
+            assertTrue(TunnelService.running);
+            waitForTraffic("10.77.0.1", 'T', 10);
+            stopTunnel(ctx);
+            assertFalse(AppUpdate.vpnRequested(ctx));
+        } finally {
+            ClientStartup.autoConnect(ctx, connect);
+            ClientStartup.atBoot(ctx, boot);
+            stopTunnel(ctx);
+            panel.vault.clear();
+            panel.vault.setOrigin(BuildConfig.PANEL_ORIGIN);
+        }
+    }
+
+    @Test
     public void cachedBackupCarriesTrafficAfterPrimaryFails() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         stopTunnel(ctx);

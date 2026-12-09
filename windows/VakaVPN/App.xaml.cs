@@ -13,14 +13,15 @@ public partial class App : Application
             catch { new NoticeDialog("Не удалось обновить приложение", "Откройте прежний VakaVPN или скачайте релиз с GitHub.").ShowDialog(); Shutdown(1); }
             return;
         }
-        if (e.Args.Length > 0 && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized/") && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized")) {
+        bool background = e.Args is ["--background"];
+        if (!background && e.Args.Length > 0 && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized/") && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized")) {
             try { Amnezia.Privileged(e.Args); Shutdown(0); }
             catch { Shutdown(1); }
             return;
         }
         instance = new Mutex(true, @"Local\VakaVPN-Window", out bool first);
         if (!first) {
-            if (WindowActivation.ShowExisting()) { Shutdown(); return; }
+            if (background || WindowActivation.ShowExisting()) { Shutdown(); return; }
             // The previous process may have exited while its window was being created.
             try { first = instance.WaitOne(0); }
             catch (AbandonedMutexException) { first = true; }
@@ -37,7 +38,7 @@ public partial class App : Application
             using var command = protocol.CreateSubKey(@"shell\open\command");
             command.SetValue("", $"\"{Environment.ProcessPath}\" \"%1\"");
         } catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
-        try { new MainWindow().Show(); }
+        try { new MainWindow(background).Show(); }
         catch { new NoticeDialog("Не удалось открыть VakaVPN", "Проверьте доступ к хранилищу приложения в этой учётной записи Windows.").ShowDialog(); Shutdown(1); }
     }
     protected override void OnExit(ExitEventArgs e) { instance?.Dispose(); base.OnExit(e); }

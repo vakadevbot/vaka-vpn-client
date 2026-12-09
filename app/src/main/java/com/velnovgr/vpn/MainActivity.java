@@ -72,10 +72,14 @@ public final class MainActivity extends Activity {
         return !preset.optBoolean("active") || switchOperation != null;
     }
 
+    private boolean launchPending;
+    private Switch startupConnect;
+
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) visitId = saved.getString("noticeVisit", visitId);
+        launchPending = saved == null;
         panel = Panel.get(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -1629,6 +1633,11 @@ public final class MainActivity extends Activity {
             }
             showStatus();
         }
+        if (request == 15) {
+            boolean allowed = result == RESULT_OK && VpnService.prepare(this) == null;
+            ClientStartup.autoConnect(this, allowed);
+            if (startupConnect != null) startupConnect.setChecked(allowed);
+        }
         if (request == 11 && getPackageManager().canRequestPackageInstalls()) installUpdate();
     }
 
@@ -1943,6 +1952,12 @@ public final class MainActivity extends Activity {
                     Uri.parse(panel.vault.origin()).getHost(),
                     R.drawable.orbita_link,
                     () -> settings(true));
+            menuRow(
+                    box,
+                    "Автозапуск",
+                    "Приложение и VPN",
+                    R.drawable.orbita_refresh,
+                    this::startupPage);
             showPage(dialog, box, "");
             box.getViewTreeObserver()
                     .addOnWindowFocusChangeListener(
@@ -2024,6 +2039,55 @@ public final class MainActivity extends Activity {
         } catch (Exception e) {
             message("Не удалось открыть правила трафика");
         }
+    }
+
+    Switch switchRow(LinearLayout body, String title, boolean checked) {
+        Switch sw = new Switch(this);
+        sw.setText(title);
+        sw.setTextSize(15);
+        sw.setBackground(shape(MainActivity.CARD, 12));
+        var colors =
+                new android.content.res.ColorStateList(
+                        new int[][] {new int[] {android.R.attr.state_checked}, new int[] {}},
+                        new int[] {0xff9267bc, 0xff504a59});
+        sw.setTrackTintList(colors);
+        sw.setThumbTintList(android.content.res.ColorStateList.valueOf(0xfff4f1fa));
+        sw.setTextColor(Color.WHITE);
+        sw.setPadding(dp(12), dp(12), dp(12), dp(12));
+        sw.setChecked(checked);
+        body.addView(sw);
+        return sw;
+    }
+
+    private void startupPage() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(0);
+        label(body, "Автозапуск", 25, Color.WHITE, true);
+        Switch boot =
+                switchRow(
+                        body, "Запускать после перезагрузки телефона", ClientStartup.atBoot(this));
+        boot.setOnCheckedChangeListener((b, on) -> ClientStartup.atBoot(this, on));
+        Switch connect =
+                switchRow(
+                        body,
+                        "Подключать последний VPN при запуске",
+                        ClientStartup.autoConnect(this));
+        startupConnect = connect;
+        connect.setOnClickListener(
+                v -> {
+                    boolean enable = connect.isChecked();
+                    Intent permission = enable ? VpnService.prepare(this) : null;
+                    if (permission == null) ClientStartup.autoConnect(this, enable);
+                    else {
+                        connect.setChecked(false);
+                        startActivityForResult(permission, 15);
+                    }
+                });
+        dialog.setOnDismissListener(
+                d -> {
+                    if (startupConnect == connect) startupConnect = null;
+                });
+        showPage(dialog, body, "Настройки");
     }
 
     private void updatesPage() {
@@ -2191,7 +2255,11 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         AppUpdate.foreground = this;
-        AppUpdate.resumeVpn(this);
+        boolean resuming = AppUpdate.resumeVpn(this);
+        if (launchPending) {
+            launchPending = false;
+            if (!resuming) ClientStartup.connectIfEnabled(this);
+        }
         ClientErrors.resume(this);
         ClientFeedback.flush(this);
         TunnelService.foregroundPolling = true;
