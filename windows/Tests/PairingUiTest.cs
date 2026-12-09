@@ -151,6 +151,18 @@ internal static class PairingUiTest
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
                 ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
                 throw new Exception("Settings must open the five-section menu");
+            var sections=(StackPanel)window.FindName("DetailContent");
+            Click((Button)sections.Children[0]);
+            var editor=(TrafficDialog)sections.Children[0];
+            if(!((TextBox)editor.FindName("Entries")).IsVisible || !((TextBox)editor.FindName("VpnEntries")).IsVisible)
+                throw new Exception("Both traffic directions must be visible while editing a draft");
+            Click((Button)editor.FindName("ProfilePicker"));
+            if(!((StackPanel)editor.FindName("Library")).IsVisible)throw new Exception("Template library did not open");
+            var library=(StackPanel)editor.FindName("Library");
+            Click(library.Children.OfType<Button>().Single());
+            if(!((TextBox)editor.FindName("TemplateName")).IsVisible)throw new Exception("Local template form did not open");
+            Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("BackDetail"));
+            Click((Button)window.FindName("BackDetail"));
             Click((Button)window.FindName("Gear"));
             Click((Button)window.FindName("RoutesDot"));
             _ = window.RequestRoute(new Preset("nl","Нидерланды",["RU","NL"],"3.1",false));

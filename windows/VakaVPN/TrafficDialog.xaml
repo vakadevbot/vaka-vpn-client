@@ -3,15 +3,18 @@
 
       <StackPanel x:Name="Library" Visibility="Collapsed">
         <StackPanel x:Name="Profiles"/>
-        <TextBlock Text="Название шаблона" Style="{StaticResource Hint}"/>
+        <Button Content="Сохранить текущие как шаблон" Click="LocalName"/>
+      </StackPanel>
+      <StackPanel x:Name="Naming" Visibility="Collapsed">
+        <TextBlock Text="Название" Style="{StaticResource Hint}"/>
         <TextBox x:Name="TemplateName" AutomationProperties.Name="Название шаблона" MaxLength="80"/>
-        <Button Content="Сохранить на устройстве" Click="StoreLocal"/>
-        <Button x:Name="Publish" Content="Сохранить в моё облако" Click="StoreCloud"/>
+        <TextBlock Text="Сохранится на этом устройстве. Позже шаблон можно добавить в личное облако." Style="{StaticResource Hint}"/>
+        <Button Content="Сохранить на устройстве" Click="StoreLocal" Style="{StaticResource Primary}"/>
       </StackPanel>
       <StackPanel x:Name="Preview" Visibility="Collapsed"/>
       <StackPanel x:Name="Form">
       <CheckBox x:Name="Split" Content="Раздельное туннелирование" Click="Toggle" Style="{StaticResource OrbitSwitch}"/>
-      <CheckBox x:Name="Kill" Content="Блокировка при обрыве" Style="{StaticResource OrbitSwitch}"/>
+      <CheckBox Click="Save" x:Name="Kill" Content="Блокировка при обрыве" Style="{StaticResource OrbitSwitch}"/>
       <TextBlock x:Name="KillHint" Style="{StaticResource Hint}" Text="При обрыве VPN прямой доступ сохраняется для явных исключений."/>
       <StackPanel x:Name="Editor">
         <Button x:Name="ProfilePicker" HorizontalContentAlignment="Left" Click="OpenLibrary"/>
@@ -29,12 +32,12 @@
             <Button Content="＋ Из списка" Tag="vpn" Click="PickRules"/>
           </StackPanel></Border>
         </UniformGrid>
-        <Expander x:Name="Chooser" Margin="0,7" Foreground="White" Expanded="ExpandChoices">
+        <StackPanel x:Name="Chooser" Margin="0,7" Visibility="Collapsed">
           <StackPanel><TextBox x:Name="Query" AutomationProperties.Name="Найти правило" TextChanged="Search"/><ScrollViewer MaxHeight="160"><StackPanel x:Name="Choices"/></ScrollViewer></StackPanel>
-        </Expander>
+        </StackPanel>
       </StackPanel>
 
-      <Button Content="Применить" Click="Save" Style="{StaticResource Primary}"/>
+      <Button x:Name="ApplyRules" Content="Применить" Click="Save" Style="{StaticResource Primary}"/>
 
       </StackPanel>
       <TextBlock x:Name="Error" Foreground="#FFB3AC"/>

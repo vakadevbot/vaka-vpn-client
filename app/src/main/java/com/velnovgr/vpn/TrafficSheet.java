@@ -111,16 +111,24 @@ final class TrafficSheet {
     private void toggle(String title, String key) {
         Switch sw = new Switch(host);
         sw.setText(title);
-        sw.setTextSize(17);
+        sw.setTextSize(15);
+        sw.setBackground(host.shape(MainActivity.CARD, 12));
+        var colors =
+                new android.content.res.ColorStateList(
+                        new int[][] {new int[] {android.R.attr.state_checked}, new int[] {}},
+                        new int[] {0xff9267bc, 0xff504a59});
+        sw.setTrackTintList(colors);
+        sw.setThumbTintList(android.content.res.ColorStateList.valueOf(0xfff4f1fa));
         sw.setTextColor(Color.WHITE);
-        sw.setPadding(0, host.dp(10), 0, host.dp(10));
+        sw.setPadding(host.dp(12), host.dp(12), host.dp(12), host.dp(12));
         sw.setChecked(draft.optBoolean(key));
         body.addView(sw);
         sw.setOnCheckedChangeListener(
                 (b, on) -> {
                     capture();
                     put(key, on);
-                    render();
+                    if (killOnly) save();
+                    else render();
                 });
     }
 
@@ -137,17 +145,18 @@ final class TrafficSheet {
                     14,
                     MainActivity.MUTED,
                     false);
-        if (!killOnly && draft.optBoolean("split")) {
-            host.button(
+        if (!killOnly) {
+            host.menuRow(
                     body,
-                    "Шаблоны · " + draft.optString("name", "Свои правила"),
-                    false,
+                    "Шаблоны",
+                    draft.optString("name", "Свои правила"),
+                    R.drawable.orbita_log,
                     this::templates);
             LinearLayout tabs = new LinearLayout(host);
             body.addView(tabs);
             host.button(
                     tabs,
-                    "Сайты",
+                    "Сайты и IP",
                     tab.equals("sites"),
                     () -> {
                         capture();
@@ -168,8 +177,7 @@ final class TrafficSheet {
             vpnEntries = ruleEditor("Через VPN", "vpn_" + tab);
         }
         body.addView(message);
-        host.button(body, "Сохранить", true, this::save);
-        host.button(body, "Отмена", false, dialog::dismiss);
+        if (!killOnly) host.button(body, "Применить", true, this::save);
     }
 
     private EditText ruleEditor(String title, String key) {
@@ -192,16 +200,13 @@ final class TrafficSheet {
         field.setMinLines(2);
         field.setMaxLines(5);
         field.setContentDescription(title + ", по одному правилу в строке");
-        host.button(group, "＋ Из списка", false, () -> chooseEntry(field));
+        host.compactAction(group, "＋ Из списка", () -> chooseEntry(field));
         return field;
     }
 
     private void equalWidth(LinearLayout row) {
-        for (int i = 0; i < row.getChildCount(); i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            lp.setMargins(0, host.dp(8), host.dp(4), 0);
-            row.getChildAt(i).setLayoutParams(lp);
-        }
+        for (int i = 0; i < row.getChildCount(); i++)
+            host.segment((Button) row.getChildAt(i), i == (tab.equals("sites") ? 0 : 1));
     }
 
     private void picker(
@@ -245,7 +250,7 @@ final class TrafficSheet {
                     public void afterTextChanged(android.text.Editable s) {}
                 });
         filter.run();
-        host.button(box, "Закрыть", false, pick::dismiss);
+
         host.showPage(pick, box, "Правила трафика");
     }
 
@@ -254,91 +259,113 @@ final class TrafficSheet {
         Dialog menu = new Dialog(host);
         LinearLayout box = host.column(20);
         box.setBackground(host.shape(MainActivity.CARD, 20));
-        host.label(box, "Шаблоны трафика", 24, Color.WHITE, true);
+        host.label(box, "Шаблоны", 25, Color.WHITE, true);
         templateGroup(box, menu, "Встроенные", presets);
         templateGroup(box, menu, "Личные в облаке", personal);
-        templateGroup(box, menu, "На этом устройстве", local);
-        EditText name = host.field(box, "Название шаблона", draft.optString("name", ""));
-        TextView error = host.label(box, "", 14, MainActivity.ACCENT, false);
-        for (boolean cloud : new boolean[] {false, true}) {
-            host.button(
-                    box,
-                    cloud ? "Опубликовать в облаке" : "Сохранить на устройстве",
-                    false,
-                    () -> {
-                        String title = name.getText().toString().trim();
-                        if (title.isEmpty() || title.length() > 80) {
-                            error.setText("Введите название до 80 символов");
-                            return;
-                        }
-                        JSONArray store = cloud ? personal : local;
-                        try {
-                            JSONObject item = new JSONObject(draft.toString());
-                            item.remove("split");
-                            item.remove("kill_switch");
-                            int index = store.length();
-                            for (int i = 0; i < store.length(); i++)
-                                if (title.equals(store.getJSONObject(i).optString("name"))) {
-                                    index = i;
-                                    break;
-                                }
-                            item.put("name", title);
-                            item.put(
-                                    "id",
-                                    index < store.length()
-                                            ? store.getJSONObject(index).getString("id")
-                                            : UUID.randomUUID().toString());
-                            int position = index;
-                            if (!cloud) {
-                                local.put(position, item);
-                                storage.edit().putString(binding, local.toString()).apply();
-                                menu.dismiss();
-                                put("name", title);
-                                render();
-                                return;
-                            }
-                            if (publishing) return;
-                            publishing = true;
-                            error.setText("Публикуем…");
-                            new Thread(
-                                            () -> {
-                                                try {
-                                                    Panel.get(host)
-                                                            .workspaceAction(
-                                                                    binding,
-                                                                    "traffic-template",
-                                                                    item);
-                                                    host.runOnUiThread(
-                                                            () -> {
-                                                                publishing = false;
-                                                                try {
-                                                                    personal.put(position, item);
-                                                                } catch (JSONException ignored) {
-                                                                }
-                                                                menu.dismiss();
-                                                                put("name", title);
-                                                                render();
-                                                            });
-                                                } catch (Exception failure) {
-                                                    host.runOnUiThread(
-                                                            () -> {
-                                                                publishing = false;
-                                                                error.setText(
-                                                                        "Не удалось опубликовать"
-                                                                                + " шаблон");
-                                                            });
-                                                }
-                                            },
-                                            "publish-template")
-                                    .start();
-                        } catch (JSONException invalid) {
-                            error.setText("Не удалось сохранить шаблон");
-                        }
-                    });
-        }
-        host.button(box, "Закрыть", false, menu::dismiss);
-        menu.setOnDismissListener(d -> render());
+        templateGroup(box, menu, "На устройстве", local);
+        host.button(box, "Сохранить текущие как шаблон", false, () -> localName(menu));
         host.showPage(menu, box, "Правила трафика");
+    }
+
+    private JSONObject namedCopy(JSONObject source, String title, JSONArray target)
+            throws JSONException {
+        JSONObject item = new JSONObject(source.toString());
+        item.remove("split");
+        item.remove("kill_switch");
+        String id = UUID.randomUUID().toString();
+        for (int i = 0; i < target.length(); i++) {
+            JSONObject old = target.getJSONObject(i);
+            if (title.equals(old.optString("name"))) {
+                id = old.getString("id");
+                break;
+            }
+        }
+        return item.put("name", title).put("id", id);
+    }
+
+    private void replace(JSONArray target, JSONObject item) throws JSONException {
+        int position = 0;
+        while (position < target.length()
+                && !target.getJSONObject(position).optString("id").equals(item.getString("id")))
+            position++;
+        target.put(position, item);
+    }
+
+    private void localName(Dialog library) {
+        Dialog edit = new Dialog(host);
+        LinearLayout box = host.column(0);
+        host.label(box, "Локальный шаблон", 25, Color.WHITE, true);
+        host.label(box, "Название", 13, MainActivity.MUTED, false);
+        EditText name = host.field(box, "Например, для работы", draft.optString("name", ""));
+        host.label(
+                box,
+                "Сохранится на этом устройстве. Позже шаблон можно добавить в личное облако.",
+                13,
+                MainActivity.MUTED,
+                false);
+        host.button(
+                box,
+                "Сохранить на устройстве",
+                true,
+                () -> {
+                    String title = name.getText().toString().trim();
+                    if (title.isEmpty() || title.length() > 80) {
+                        name.setError("Введите название до 80 символов");
+                        return;
+                    }
+                    try {
+                        JSONObject item = namedCopy(draft, title, local);
+                        replace(local, item);
+                        storage.edit().putString(binding, local.toString()).apply();
+                        edit.dismiss();
+                        library.dismiss();
+                        templates();
+                    } catch (JSONException invalid) {
+                        name.setError("Не удалось сохранить шаблон");
+                    }
+                });
+        host.showPage(edit, box, "Шаблоны");
+    }
+
+    private void publish(JSONObject source, Dialog preview, Dialog library, TextView status) {
+        if (publishing) return;
+        try {
+            JSONObject copy = namedCopy(source, source.getString("name"), personal);
+            publishing = true;
+            status.setText("Публикуем…");
+            new Thread(
+                            () -> {
+                                try {
+                                    Panel.get(host)
+                                            .workspaceAction(binding, "traffic-template", copy);
+                                    host.runOnUiThread(
+                                            () -> {
+                                                publishing = false;
+                                                try {
+                                                    replace(personal, copy);
+                                                } catch (JSONException e) {
+                                                    status.setText("Обновите список шаблонов");
+                                                    return;
+                                                }
+                                                if (preview.isShowing() && !host.isDestroyed()) {
+                                                    preview.dismiss();
+                                                    library.dismiss();
+                                                    templates();
+                                                }
+                                            });
+                                } catch (Exception e) {
+                                    host.runOnUiThread(
+                                            () -> {
+                                                publishing = false;
+                                                status.setText("Не удалось опубликовать шаблон");
+                                            });
+                                }
+                            },
+                            "publish-template")
+                    .start();
+        } catch (JSONException invalid) {
+            status.setText("Не удалось прочитать шаблон");
+        }
     }
 
     private boolean publishing;
@@ -346,7 +373,7 @@ final class TrafficSheet {
     private void templateGroup(LinearLayout box, Dialog menu, String title, JSONArray items) {
         host.label(box, title, 15, MainActivity.ACCENT, true);
         if (items == null || items.length() == 0) {
-            host.label(box, "Нет шаблонов", 14, MainActivity.MUTED, false);
+            host.label(box, "Пока пусто", 14, MainActivity.MUTED, false);
             return;
         }
         for (int i = 0; i < items.length(); i++) {
@@ -355,8 +382,10 @@ final class TrafficSheet {
             host.menuRow(
                     box,
                     item.optString("name"),
-                    title,
-                    R.drawable.orbita_routes,
+                    items == presets
+                            ? "Из панели управления"
+                            : items == local ? "На этом устройстве" : "Личное облако",
+                    items == local ? R.drawable.orbita_phone : R.drawable.orbita_log,
                     () -> {
                         Dialog preview = new Dialog(host);
                         LinearLayout content = host.column(0);
@@ -395,10 +424,20 @@ final class TrafficSheet {
                                         put("kill_switch", kill);
                                         preview.dismiss();
                                         menu.dismiss();
+                                        render();
                                     } catch (JSONException invalid) {
                                         message.setText("Не удалось открыть шаблон");
                                     }
                                 });
+                        if (items == local) {
+                            TextView status =
+                                    host.label(content, "", 13, MainActivity.MUTED, false);
+                            host.button(
+                                    content,
+                                    "Сохранить в моё облако",
+                                    false,
+                                    () -> publish(item, preview, menu, status));
+                        }
                         host.showPage(preview, content, "Шаблоны");
                     });
         }
@@ -456,7 +495,12 @@ final class TrafficSheet {
                                         .commit()) throw new java.io.IOException();
                                 host.runOnUiThread(
                                         () -> {
-                                            dialog.dismiss();
+                                            if (dialog.isShowing()) {
+                                                dialog.setCancelable(true);
+                                                message.setText(
+                                                        killOnly ? "" : "Правила применены");
+                                                render();
+                                            }
                                             if (TunnelService.running)
                                                 host.startService(
                                                         new Intent(host, TunnelService.class)
@@ -466,6 +510,10 @@ final class TrafficSheet {
                                 host.runOnUiThread(
                                         () -> {
                                             dialog.setCancelable(true);
+                                            if (killOnly)
+                                                put(
+                                                        "kill_switch",
+                                                        !draft.optBoolean("kill_switch"));
                                             message.setText(
                                                     "Проверьте домены, IP-подсети и имена"
                                                             + " пакетов.");
