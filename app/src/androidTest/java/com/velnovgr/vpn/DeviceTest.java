@@ -28,8 +28,9 @@ import java.nio.charset.StandardCharsets;
 public class DeviceTest {
     private static View find(View view, Class<?> type, String prefix) {
         if (type.isInstance(view)
-                && (prefix == null || ((Button) view).getText().toString().startsWith(prefix)))
-            return view;
+                && (prefix == null
+                        || (view instanceof android.widget.TextView text
+                                && text.getText().toString().startsWith(prefix)))) return view;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
