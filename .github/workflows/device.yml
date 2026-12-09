@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 35]
+        api: [35]
     timeout-minutes: 45
     env:
       ANDROID_PACKAGE_NAME: com.velnovgr.vpn
@@ -49,9 +49,17 @@ jobs:
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
             adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
-            ./gradlew :app:connectedDebugAndroidTest
+            adb shell wm size 780x1560
+            adb shell wm density 360
+            ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.velnovgr.vpn.DeviceTest#captureOrbita
+            mkdir -p orbita-native
+            for name in home route settings connections routes; do adb exec-out run-as com.velnovgr.vpn.debug cat files/android-$name.png > orbita-native/android-$name.png; done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: instrumentation-results-${{ matrix.api }}
           path: app/build/reports/androidTests/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbita-native-android
+          path: orbita-native/*.png

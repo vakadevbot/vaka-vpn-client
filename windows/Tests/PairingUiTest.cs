@@ -115,7 +115,22 @@ internal static class PairingUiTest
             var orbit = (OrbitDial)window.FindName("Orbit");
             if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
                 throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
+            void Capture(string name) {
+                window.UpdateLayout();
+                var root=(FrameworkElement)window.Content;
+                var img=new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth),(int)Math.Ceiling(root.ActualHeight),96,96,PixelFormats.Pbgra32);
+                img.Render(root);
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(img));
+                Directory.CreateDirectory("orbita-native");
+                using var f=File.Create("orbita-native/"+name+".png"); encoder.Save(f);
+            }
             health.SetValue(window, "up"); draw.Invoke(window, null);
+            Capture("windows-home");
+            Click((Button)window.FindName("RouteDetails"));Capture("windows-route");
+            Click((Button)window.FindName("BackDetail"));Click((Button)window.FindName("Gear"));Capture("windows-settings");Click((Button)window.FindName("Gear"));
+            typeof(MainWindow).GetField("workspace",members)!.SetValue(window,new VakaVPN.Panel.Workspace(1,"MAXXPC",17,null,[new(17,"Личное","Active","3.1",["TW RU","CNT EU"]),new(18,"Рабочее","Active","3.1",["TW RU","TW NL"])],[new("nl","Нидерланды")],false,true));
+            Click((Button)window.FindName("ConnectionsDot"));Capture("windows-connections");
+            Click((Button)window.FindName("RoutesDot"));Capture("windows-routes");Click((Button)window.FindName("HomeDot"));
             if (((FrameworkElement)window.FindName("CatalogCard")).IsVisible)
                 throw new Exception("Home should show only the current route");
             Click((Button)window.FindName("RoutesDot"));

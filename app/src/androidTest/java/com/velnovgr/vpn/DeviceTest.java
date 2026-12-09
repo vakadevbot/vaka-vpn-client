@@ -46,6 +46,30 @@ public class DeviceTest {
         return views.stream().filter(View::isShown).findFirst().orElse(null);
     }
 
+    @Test public void captureOrbita() throws Exception {
+        var inst=InstrumentationRegistry.getInstrumentation();
+        var ctx=inst.getTargetContext();var panel=Panel.get(ctx);
+        panel.vault.setOrigin("https://127.0.0.1:1");panel.pair("Phone");
+        JSONObject data=panel.state();String challenge=data.getString("challenge");
+        JSONArray routes=new JSONArray("[{id:'eu',name:'Европа',protocol:'3.1',active:true,route:['TW RU','CNT EU']},{id:'nl',name:'Нидерланды',protocol:'3.1',route:['TW RU','TW NL']}]");
+        JSONObject profile=new JSONObject().put("challenge",challenge).put("account","Vaka").put("device","S25 U").put("connection",4).put("connectionName","Личное").put("can_switch",true).put("protocol","3.1").put("config","Endpoint = 192.0.2.24:51820").put("exitAddress","198.51.100.10").put("route",routes.getJSONObject(0).getJSONArray("route")).put("presets",routes);
+        panel.vault.save(data.put("profile",profile));
+        java.util.function.Consumer<String> shot=name->{try{
+            Thread.sleep(400);inst.waitForIdleSync();
+            try(var f=new java.io.FileOutputStream(new java.io.File(ctx.getFilesDir(),name+".png"))){
+                inst.getUiAutomation().takeScreenshot().compress(android.graphics.Bitmap.CompressFormat.PNG,100,f);
+            }
+        }catch(Exception e){throw new RuntimeException(e);}};
+        try(var screen=ActivityScenario.launch(MainActivity.class)) {
+            shot.accept("android-home");screen.onActivity(a->{try {var m=a.getClass().getDeclaredMethod("showRouteDetails",JSONObject.class);m.setAccessible(true);m.invoke(a,profile);}catch(Exception e){throw new RuntimeException(e);}});
+            shot.accept("android-route"); inst.getUiAutomation().executeShellCommand("input keyevent 4").close();Thread.sleep(400);
+            screen.onActivity(a->{item(a.getWindow().getDecorView(),"Настройки").performClick();});shot.accept("android-settings");
+            inst.getUiAutomation().executeShellCommand("input keyevent 4").close();Thread.sleep(400);
+            screen.onActivity(a->{try {var f=a.getClass().getDeclaredField("workspace");f.setAccessible(true);f.set(a,new JSONObject("{device:1,name:'S25 U',selected:4,can_create_connection:true,connections:[{id:4,name:'Личное',status:'Active',protocol:'3.1',route:['TW RU','CNT EU']},{id:5,name:'Рабочее',status:'Active',protocol:'3.1',route:['TW RU','TW NL']}]}").put("challenge",challenge).put("routes",routes));a.openPage(1);}catch(Exception e){throw new RuntimeException(e);}});shot.accept("android-connections");
+            screen.onActivity(a->a.openPage(2));shot.accept("android-routes");
+        }
+    }
+
     @Test
     public void foregroundErrorsUseADialogAndBackgroundErrorsUseTheShade() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();

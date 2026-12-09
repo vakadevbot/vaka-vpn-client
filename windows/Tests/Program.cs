@@ -30,7 +30,7 @@ var current = p with { Connection = 17 };
 Require(Panel.VerifyCatalog(bound, current, receipt, "fresh").Presets.Single().Name == "Нидерланды", "Signed catalog");
 Reject(() => Panel.VerifyCatalog(bound, current, receipt, "different"));
 Reject(() => Panel.VerifyCatalog(bound, current with { Connection = 18 }, receipt, "fresh"));
-var withPresets = current with { CanSwitch = true, Presets = catalog.Presets };
+var withPresets = current with { CanSwitch = true, Device="MAXXPC",ConnectionName="Личное",Route=["TW RU","CNT EU"],ExitAddress="198.51.100.10", Presets = catalog.Presets };
 var full = JsonSerializer.SerializeToUtf8Bytes(withPresets, Vault.Json);
 var signedFull = new Envelope(env.Key, B64(full),
     B64(signer.SignData(full, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
