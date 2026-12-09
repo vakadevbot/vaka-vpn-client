@@ -131,57 +131,112 @@ final class Updates {
 
     static File download(Context context, Release release, java.util.function.IntConsumer progress)
             throws Exception {
+        return download(context, release, progress, Updates::open);
+    }
+
+    static File download(
+            Context context,
+            Release release,
+            java.util.function.IntConsumer progress,
+            Connection http)
+            throws Exception {
         String version = release.tag();
         URI uri = release.asset();
         if (!version.matches(TAG) || !trusted(uri, "github.com")) throw new SecurityException();
-        for (int hop = 0; hop < 4; hop++) {
-            HttpURLConnection c = open(uri.toString());
+        File dir = new File(context.getFilesDir(), "updates");
+        if (!dir.isDirectory() && !dir.mkdirs())
+            throw new IOException("Не удалось открыть хранилище обновлений");
+        File apk = new File(dir, version + ".apk");
+        if (apk.isFile()) {
             try {
-                int status = c.getResponseCode();
-                if (status >= 300 && status < 400) {
-                    String location = c.getHeaderField("Location");
-                    if (location == null) throw new IOException("Нет ссылки на APK");
-                    uri = uri.resolve(location);
-                    if (!trusted(uri, "release-assets.githubusercontent.com"))
-                        throw new SecurityException();
-                    continue;
-                }
-                if (status != 200) throw new IOException("Загрузка APK: HTTP " + status);
-                File dir = new File(context.getCacheDir(), "updates");
-                if (!dir.exists() && !dir.mkdirs()) throw new IOException();
-                File apk = new File(dir, "client.apk");
-                try (InputStream input = c.getInputStream();
-                        FileOutputStream out = new FileOutputStream(apk)) {
-                    byte[] buf = new byte[16384];
-                    int total = 0, len;
-                    while ((len = input.read(buf)) >= 0) {
-                        total += len;
-                        if (total > 100 * 1024 * 1024) throw new IOException();
-                        out.write(buf, 0, len);
-                        long size = c.getContentLengthLong();
-                        if (size > 0) progress.accept((int) Math.min(100, total * 100L / size));
-                    }
-                }
-                PackageManager pm = context.getPackageManager();
-                PackageInfo installed =
-                        pm.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNATURES);
-                PackageInfo next =
-                        pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNATURES);
-                if (next == null
-                        || !installed.packageName.equals(next.packageName)
-                        || !version.equals("v" + next.versionName)
-                        || next.versionCode <= installed.versionCode
-                        || installed.signatures == null
-                        || installed.signatures.length == 0
-                        || !Arrays.equals(installed.signatures, next.signatures)) {
-                    apk.delete();
-                    throw new SecurityException("Подпись или версия APK не совпала");
-                }
+                verify(context, apk, version);
+                progress.accept(100);
+                ClientJournal.add(
+                        context,
+                        "Обновление · " + version + " · используем проверенный APK с устройства");
                 return apk;
-            } finally {
-                c.disconnect();
+            } catch (SecurityException invalid) {
+                ClientJournal.add(
+                        context, "Обновление · кеш APK отклонён · " + invalid.getMessage());
+                if (!apk.delete()) throw new IOException("Недоступен кеш APK");
             }
         }
-        throw new IOException();
+        prune(dir, apk);
+        File part = new File(dir, "download.part.apk");
+        try {
+            for (int hop = 0; hop < 4; hop++) {
+                HttpURLConnection c = http.open(uri.toString());
+                try {
+                    c.setReadTimeout(45000);
+                    int status = c.getResponseCode();
+                    if (status >= 300 && status < 400) {
+                        String location = c.getHeaderField("Location");
+                        if (location == null) throw new IOException("Нет ссылки на APK");
+                        uri = uri.resolve(location);
+                        if (!trusted(uri, "release-assets.githubusercontent.com"))
+                            throw new SecurityException();
+                        continue;
+                    }
+                    if (status != 200) throw new IOException("Загрузка APK: HTTP " + status);
+
+                    try (InputStream input = c.getInputStream();
+                            FileOutputStream out = new FileOutputStream(part)) {
+                        byte[] buf = new byte[16384];
+                        int total = 0, len;
+                        while ((len = input.read(buf)) >= 0) {
+                            total += len;
+                            if (total > 192 * 1024 * 1024)
+                                throw new IOException("APK превышает лимит размера");
+                            out.write(buf, 0, len);
+                            long size = c.getContentLengthLong();
+                            if (size > 0) progress.accept((int) Math.min(100, total * 100L / size));
+                        }
+                    }
+                    verify(context, part, version);
+                    java.nio.file.Files.move(
+                            part.toPath(),
+                            apk.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    return apk;
+                } finally {
+                    c.disconnect();
+                }
+            }
+            throw new IOException("Слишком много перенаправлений при загрузке APK");
+        } finally {
+            part.delete();
+        }
+    }
+
+    static void verify(Context context, File apk, String version) throws Exception {
+        PackageManager pm = context.getPackageManager();
+        PackageInfo installed =
+                pm.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNATURES);
+        PackageInfo next = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNATURES);
+        if (next == null) throw new SecurityException("Android не распознал загруженный APK");
+        if (!installed.packageName.equals(next.packageName))
+            throw new SecurityException("Имя пакета APK не совпало");
+        if (!version.equals("v" + next.versionName))
+            throw new SecurityException(
+                    "Ожидалась " + version + ", в APK указана " + next.versionName);
+        if (next.versionCode <= installed.versionCode)
+            throw new SecurityException(
+                    "Код версии APK "
+                            + next.versionCode
+                            + " не новее установленного "
+                            + installed.versionCode);
+        if (installed.signatures == null
+                || installed.signatures.length == 0
+                || !Arrays.equals(installed.signatures, next.signatures))
+            throw new SecurityException("Подпись APK не совпала с установленным приложением");
+    }
+
+    private static void prune(File dir, File keep) {
+        File[] files = dir.listFiles();
+        if (files != null) for (File file : files) if (!file.equals(keep)) file.delete();
+    }
+
+    static void installed(Context context) {
+        prune(new File(context.getFilesDir(), "updates"), null);
     }
 }

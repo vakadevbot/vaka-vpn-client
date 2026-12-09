@@ -11,7 +11,8 @@ public partial class MainWindow
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private bool started, exiting, restoringSession;
-    private static string StartupCommand => $"\"{Environment.ProcessPath}\" --background";
+    private string StartupCommand => CommandForStartup(state.StartMinimized);
+    internal static string CommandForStartup(bool minimized) => $"\"{Environment.ProcessPath}\"" + (minimized ? " --background" : "");
 
     private void ConfigureTray(bool background)
     {
@@ -85,22 +86,36 @@ public partial class MainWindow
 
     private void StartupSettings()
     {
+        if(state.GuideStep==4)SetGuide(5);
         ShowDetail("startup","Автозапуск");
         var launch = new CheckBox { Content="Запускать при входе в Windows", Style=(Style)FindResource("OrbitSwitch") };
         using (var key=Registry.CurrentUser.OpenSubKey(RunKey))
             launch.IsChecked=key?.GetValue("VakaVPN") is string;
+        var minimized=new CheckBox { Content="Запускать свёрнутым",IsChecked=state.StartMinimized,IsEnabled=launch.IsChecked==true,Style=(Style)FindResource("OrbitSwitch") };
+        minimized.Click+=(_,_)=>{
+            bool before=state.StartMinimized;
+            try {
+                using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+                if(key.GetValue("VakaVPN") is string)key.SetValue("VakaVPN",CommandForStartup(minimized.IsChecked==true));
+                Save(state with { StartMinimized=minimized.IsChecked==true });
+            } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+                minimized.IsChecked=before;Message.Text="Windows не сохранила настройку запуска.";
+            }
+        };
         launch.Click += (_, _) => {
             bool enabled=launch.IsChecked==true;
             try {
                 using var key=Registry.CurrentUser.CreateSubKey(RunKey);
                 if (enabled) key.SetValue("VakaVPN",StartupCommand);
                 else key.DeleteValue("VakaVPN",false);
+                minimized.IsEnabled=enabled;
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
                 launch.IsChecked=!enabled;
                 Message.Text="Windows не сохранила настройку автозапуска.";
             }
         };
         DetailContent.Children.Add(launch);
+        DetailContent.Children.Add(minimized);
         var connect=new CheckBox { Content="Подключать последний VPN при запуске", IsChecked=state.AutoConnect, Style=(Style)FindResource("OrbitSwitch") };
         connect.Click += (_, _) => Save(state with {AutoConnect=connect.IsChecked==true});
         DetailContent.Children.Add(connect);

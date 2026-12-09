@@ -1,0 +1,11 @@
+// The emulator verifies reuse of a real, newer APK signed by the same debug key.
+gradle.beforeProject { project ->
+    if (project.path == ":app") {
+        project.pluginManager.withPlugin("com.android.application") {
+            project.androidComponents.finalizeDsl { android ->
+                android.defaultConfig.versionName = "0.1.999999"
+                android.defaultConfig.versionCode = 1000000
+            }
+        }
+    }
+}

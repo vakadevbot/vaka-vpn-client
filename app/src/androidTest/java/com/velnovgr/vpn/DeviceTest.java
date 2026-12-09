@@ -53,6 +53,100 @@ public class DeviceTest {
     }
 
     @Test
+    public void verifiedUpgradeIsReusedOnRetryWithoutDownloading() throws Exception {
+        var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var fixture = new java.io.File(ctx.getFilesDir(), "fixture-upgrade.apk");
+        boolean required =
+                "true"
+                        .equals(
+                                InstrumentationRegistry.getArguments()
+                                        .getString("requireUpdateFixture"));
+        if (required) assertTrue("CI must install the signed upgrade fixture", fixture.isFile());
+        org.junit.Assume.assumeTrue(fixture.isFile());
+        var dir = new java.io.File(ctx.getFilesDir(), "updates");
+        dir.mkdirs();
+        var cached = new java.io.File(dir, "v0.1.999999.apk");
+        cached.delete();
+        var release =
+                new Updates.Release(
+                        "v0.1.999999",
+                        java.net.URI.create(
+                                "https://github.com/vakadevbot/vaka-vpn-client/releases/download/v0.1.999999/fixture.apk"));
+        var fetches = new java.util.concurrent.atomic.AtomicInteger();
+        Updates.Connection transport =
+                url -> {
+                    if (fetches.incrementAndGet() != 1)
+                        throw new AssertionError("Retry downloaded the same signed APK again");
+                    return new java.net.HttpURLConnection(new java.net.URL(url)) {
+                        public int getResponseCode() {
+                            return 200;
+                        }
+
+                        public long getContentLengthLong() {
+                            return fixture.length();
+                        }
+
+                        public java.io.InputStream getInputStream() throws java.io.IOException {
+                            return new java.io.FileInputStream(fixture);
+                        }
+
+                        public void connect() {}
+
+                        public void disconnect() {}
+
+                        public boolean usingProxy() {
+                            return false;
+                        }
+                    };
+                };
+        try {
+            var progress = new java.util.concurrent.atomic.AtomicInteger();
+            for (int i = 0; i < 2; i++) {
+                progress.set(-1);
+                assertEquals(cached, Updates.download(ctx, release, progress::set, transport));
+                assertEquals(100, progress.get());
+            }
+            assertEquals(1, fetches.get());
+        } finally {
+            cached.delete();
+        }
+    }
+
+    @Test
+    public void guideStartsOnlyOnRequestAndSkipSurvivesRelaunch() {
+        var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var prefs = ctx.getSharedPreferences("walkthrough", Context.MODE_PRIVATE);
+        prefs.edit().remove("step").commit();
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(
+                    a -> {
+                        var root = a.getWindow().getDecorView();
+                        find(root, android.widget.TextView.class, "Начать обучение").performClick();
+                        assertEquals(1, a.guideStep());
+                        find(
+                                        a.getWindow().getDecorView(),
+                                        android.widget.TextView.class,
+                                        "Пропустить")
+                                .performClick();
+                        assertEquals(-1, a.guideStep());
+                        item(a.getWindow().getDecorView(), "Настройки").performClick();
+                        item(frontWindow(), "На главный экран").performClick();
+                        assertNotNull(item(a.getWindow().getDecorView(), "Настройки"));
+                    });
+            activity.recreate();
+            activity.onActivity(
+                    a ->
+                            assertNull(
+                                    find(
+                                            a.getWindow().getDecorView(),
+                                            android.widget.TextView.class,
+                                            "Начать обучение")));
+        } finally {
+            prefs.edit().remove("step").commit();
+        }
+    }
+
+    @Test
     public void journalRespectsSystemZoneAndUsesRemainingScreenForEvents() {
         var zone = java.time.ZoneId.of("America/New_York");
         var format =

@@ -117,6 +117,11 @@ internal static class PairingUiTest
                 null, null, false, false);
             catalog.SetValue(window, view);
             draw.Invoke(window, null);
+            if(!((Button)window.FindName("GuideSkip")).IsVisible)throw new Exception("Missing first-run invitation");
+            Click((Button)window.FindName("GuideNext"));
+            if(Vault.Read().GuideStep!=1)throw new Exception("Tutorial must start with navigation");
+            Click((Button)window.FindName("GuideSkip"));
+            if(Vault.Read().GuideStep!=-1 || ((FrameworkElement)window.FindName("GuideCard")).IsVisible)throw new Exception("Skip must be remembered");
             var choices = (StackPanel)window.FindName("WorkspaceOptions");
             var create = (Button)window.FindName("CreateDevice");
             if (choices.Children.Count != 1 || System.Windows.Automation.AutomationProperties.GetName(choices.Children[0]) != "Рабочий ПК" || create.IsVisible)
@@ -259,9 +264,12 @@ internal static class PairingUiTest
             }
             Click((Button)window.FindName("RouteDetails"));
             if (((TextBlock)window.FindName("DetailTitle")).Text != "Текущий маршрут" ||
-                ((System.Windows.Controls.Panel)window.FindName("DetailContent")).Children.Count!=5)
-                throw new Exception("Route details must show the route and four data rows");
-            Click((Button)window.FindName("BackDetail"));
+                !((StackPanel)window.FindName("DetailContent")).Children.OfType<Border>().Select(b=>b.Child).OfType<Grid>()
+                    .SelectMany(g=>g.Children.OfType<TextBlock>()).Any(t=>t.Text=="Получено / отправлено"))
+                throw new Exception("Route details must show live traffic totals");
+            Click((Button)window.FindName("BrandHome"));
+            if(!((OrbitDial)window.FindName("Orbit")).IsVisible || ((FrameworkElement)window.FindName("Settings")).IsVisible)
+                throw new Exception("Brand must return to the VPN page");
             Click((Button)window.FindName("Gear"));
             if(((TextBlock)window.FindName("DetailTitle")).Text!="Настройки" ||
                 !((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Выйти из аккаунта"))
@@ -269,7 +277,10 @@ internal static class PairingUiTest
             var sections=(StackPanel)window.FindName("DetailContent");
             Click((Button)sections.Children[5]);
             var launch=(CheckBox)sections.Children[0];
-            var autoVpn=(CheckBox)sections.Children[1];
+            var minimized=(CheckBox)sections.Children[1];
+            if(minimized.Content?.ToString()!="Запускать свёрнутым" || minimized.IsEnabled!=(launch.IsChecked==true) || minimized.IsChecked==true)
+                throw new Exception("Start minimized must be opt-in and depend on autostart");
+            var autoVpn=(CheckBox)sections.Children[2];
             if (launch.Content?.ToString()!="Запускать при входе в Windows" || autoVpn.Content?.ToString()!="Подключать последний VPN при запуске")
                 throw new Exception("Startup preferences missing");
             autoVpn.IsChecked=true;

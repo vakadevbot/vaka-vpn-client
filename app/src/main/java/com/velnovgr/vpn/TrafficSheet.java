@@ -353,6 +353,7 @@ final class TrafficSheet {
                                 try {
                                     Panel.get(host)
                                             .workspaceAction(binding, "traffic-template", copy);
+                                    syncCloudTemplates();
                                     host.runOnUiThread(
                                             () -> {
                                                 publishing = false;
@@ -380,6 +381,64 @@ final class TrafficSheet {
                     .start();
         } catch (JSONException invalid) {
             status.setText("Не удалось прочитать шаблон");
+        }
+    }
+
+    private void removeTemplate(
+            JSONObject item, boolean cloud, Dialog preview, Dialog library, TextView error) {
+        if (publishing) return;
+        publishing = true;
+        String id = item.optString("id");
+        error.setText("Удаляем…");
+        new Thread(
+                        () -> {
+                            try {
+                                if (cloud)
+                                    Panel.get(host)
+                                            .workspaceAction(
+                                                    binding,
+                                                    "traffic-template/" + id + "/remove",
+                                                    new JSONObject());
+                                if (cloud) syncCloudTemplates();
+                                host.runOnUiThread(
+                                        () -> {
+                                            publishing = false;
+                                            JSONArray items = cloud ? personal : local;
+                                            for (int i = items.length() - 1; i >= 0; i--) {
+                                                JSONObject row = items.optJSONObject(i);
+                                                if (row != null && id.equals(row.optString("id")))
+                                                    items.remove(i);
+                                            }
+                                            if (!cloud)
+                                                storage.edit()
+                                                        .putString(binding, local.toString())
+                                                        .apply();
+                                            if (preview.isShowing() && !host.isDestroyed()) {
+                                                preview.dismiss();
+                                                library.dismiss();
+                                                templates();
+                                            }
+                                        });
+                            } catch (Exception e) {
+                                host.runOnUiThread(
+                                        () -> {
+                                            publishing = false;
+                                            error.setText(
+                                                    "Не удалось удалить шаблон. Повторите"
+                                                            + " попытку.");
+                                        });
+                            }
+                        },
+                        "remove-template")
+                .start();
+    }
+
+    private void syncCloudTemplates() {
+        try {
+            var panel = Panel.get(host);
+            if (binding.equals(panel.state().optString("challenge"))) panel.refresh();
+        } catch (Exception ignored) {
+            /* The mutation was accepted. The next profile refresh retries synchronization. */
         }
     }
 
@@ -452,6 +511,26 @@ final class TrafficSheet {
                                     "Сохранить в моё облако",
                                     false,
                                     () -> publish(item, preview, menu, status));
+                        }
+                        if (items != presets) {
+                            boolean cloud = items == personal;
+                            TextView error = host.label(content, "", 13, MainActivity.MUTED, false);
+                            host.destructiveButton(
+                                    content,
+                                    "Удалить шаблон",
+                                    () ->
+                                            host.confirmAction(
+                                                    "Удалить «" + item.optString("name") + "»?",
+                                                    cloud
+                                                            ? "Шаблон исчезнет из личного облака на"
+                                                                    + " всех устройствах."
+                                                            : "Шаблон будет удалён с этого"
+                                                                    + " устройства.",
+                                                    "Удалить",
+                                                    () ->
+                                                            removeTemplate(
+                                                                    item, cloud, preview, menu,
+                                                                    error)));
                         }
                         host.showPage(preview, content, "Шаблоны");
                     });

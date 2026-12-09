@@ -7,6 +7,7 @@ internal sealed class ClientThroughput
     internal sealed record Sample(long Rx,long Tx,long At);
     private Sample? previous, reportBase;
     private long connection;
+    internal Sample? For(long id)=>connection==id?previous:null;
     internal void Reset(){previous=reportBase=null;}
     internal static Sample? Read(bool split)
     {

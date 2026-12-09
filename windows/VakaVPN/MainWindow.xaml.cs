@@ -70,7 +70,7 @@ public partial class MainWindow : Window
             await StartSavedTunnel();
             FeedbackTick();
             timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
-        Activated += (_, _) => { if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
+        Activated += (_, _) => { enteringServices=true; if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
         timer.Tick += async (_, _) => {
             if (resetting) return;
             FeedbackTick();
@@ -259,6 +259,9 @@ public partial class MainWindow : Window
         Draw();
     }
     private void OpenPage(int value) {
+        if(value==1 && state.GuideStep==1 && workspace?.Device!=null)SetGuide(2);
+        if(value==2 && state.GuideStep==7 && profile!=null)SetGuide(8);
+        if(value==2) enteringServices=true;
         catalogOpen=false;
         int next=Math.Clamp(value,0,2),direction=Math.Sign(next-page);
         page=next;choosingConnection=false;detail="";
@@ -268,6 +271,7 @@ public partial class MainWindow : Window
         CatalogBody.Visibility=Visibility.Collapsed; Draw();
         if(direction!=0){BodyScroll.ScrollToTop();AnimatePage(direction);}
     }
+    private void GoHome(object sender,RoutedEventArgs e) { OpenPage(0);BodyScroll.ScrollToTop(); }
     private void PreviousPage(object s, RoutedEventArgs e)=>OpenPage(page-1);
     private void NextPage(object s, RoutedEventArgs e)=>OpenPage(page+1);
     private void GoPage(object s,RoutedEventArgs e)=>OpenPage(int.Parse((string)((System.Windows.Controls.Button)s).Tag));
@@ -285,6 +289,7 @@ public partial class MainWindow : Window
             awaitingPresetConnection = null; targetPreset = null; targetRoute = null; CatalogStatus.Text = "";
             CatalogBody.Visibility = Visibility.Collapsed;
         }
+        DrawGuide();
         bool warning = health is "down" or "trust";
         if (!warning) Warning.IsExpanded = false;
         Warning.Visibility = Visible(warning);
@@ -392,6 +397,7 @@ public partial class MainWindow : Window
         if (d == null) return;
         workspace = await Panel.GetWorkspace(d, token);
         ObserveRelease(workspace?.ClientRelease);
+        if(workspace?.Decisions is { Length:>0 }) _=ReviewDecisions(d,workspace);
         if (workspace != null && workspace.Selected == null) return;
         if (workspace == null && d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
             Save(state with { Device = null, EntryNotice = null, ApplyEntry = false }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
@@ -478,6 +484,13 @@ public partial class MainWindow : Window
         WorkspaceOptions.Children.Clear();
         foreach (var device in view.Devices ?? [])
             Row(WorkspaceOptions,device.Name,"","desktop","›",()=>_ = ChangeWorkspace("device",new {device=device.Id}));
+        foreach(var request in view.Reviews ?? []) {
+            if(!request.Visible)continue;
+            var rejected=request.Status=="rejected";
+            var row=Row(WorkspaceOptions,request.Name,rejected?"Отклонено":request.Status=="issuing"?"Оформляется":"На рассмотрении","link",rejected?"›":"…",
+                ()=>new NoticeDialog(this,request.Title,request.Details,false).ShowDialog());
+            row.IsEnabled=rejected;
+        }
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
             string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : "AmneziaWG " + c.Protocol;
@@ -493,11 +506,11 @@ public partial class MainWindow : Window
         if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
             Text = view.Device == null ? "Пока нет устройств" : "Пока нет подключений" });
         if (view.CanDeleteConnection && view.Connections is { Length: > 0 })
-            Row(WorkspaceOptions, "Удалить подключение", "", "link", "›", () => ShowRemoveConnections(view));
+            DestructiveButton(WorkspaceOptions, "Удалить подключение", () => ShowRemoveConnections(view));
         CreateDevice.Visibility = Visible(view.CanCreateDevice);
         CreateProfile.Visibility = Visible(view.CanCreateConnection && view.Routes?.Length > 0);
 
-        LeaveWorkspace.Visibility = Visible(profile != null);
+
     }
 
     private bool CurrentUnavailable => health == "up" && workspace?.Connections?.Any(c => c.Id == profile?.Connection && !c.Selectable) == true;
@@ -556,9 +569,9 @@ public partial class MainWindow : Window
             if (state.Device is not {} device) return;
             await Panel.WorkspaceAction(device, path, values);
             workspace = await Panel.GetWorkspace(device, CancellationToken.None);
-            if (path == "connections") {Settings.Visibility=Visibility.Collapsed;detail="";page=1;}
+            if (path == "connections") {if(state.GuideStep==2)SetGuide(3);Settings.Visibility=Visibility.Collapsed;detail="";page=1;}
 
-        });
+        },wait:true);
     }
     private async void AddDevice(object sender, RoutedEventArgs args) => await ChangeWorkspace("device", new { });
     private readonly Dictionary<string,string> newAnswers = new();
@@ -579,20 +592,41 @@ public partial class MainWindow : Window
         ShowDetail("devices","Мои устройства");Row(DetailContent,workspace.Name??"Устройство","Выбрано","desktop","✓",()=>OpenPage(1),true);
         var change=new W.Button{Content="Сменить устройство"};change.Click+=Reset;DetailContent.Children.Add(change);
     }
+    private Action? renderNewRoutes;
+    private bool creating;
+    private Guid creationId;
+    private string? creationInput;
+    private void FilterNewRoutes(object sender,W.TextChangedEventArgs args)=>renderNewRoutes?.Invoke();
     private void NewConnection(object sender,RoutedEventArgs args){
         if(workspace is not { CanCreateConnection:true, Routes:{Length:>0} options })return;
-        ShowDetail("new","Новое подключение"); NewProfileName.Clear();
-        newRoute=options[0];
-        newAnswers.Clear();
+        ShowDetail("new","Новое подключение");
+        newRoute=options[0]; newAnswers.Clear();creationInput=null;
+        renderNewRoutes=null;RouteSearch.Clear();RouteSearch.Visibility=Visible(options.Length>1);
+        NewProfileName.Text=newRoute.Name;
         void Render(){
             AvailableRouteRows.Children.Clear();
-            foreach(var r in options)Row(AvailableRouteRows,r.Name,"","routes",newRoute.Id==r.Id?"✓":"○",()=>{if(newRoute.Id!=r.Id)newAnswers.Clear();newRoute=r;Render();},newRoute.Id==r.Id);
+            foreach(var r in options.Where(r=>r.Name.Contains(RouteSearch.Text.Trim(),StringComparison.CurrentCultureIgnoreCase))){
+                Row(AvailableRouteRows,r.Name,r.Validation=="request"?"По запросу":"", "routes",newRoute.Id==r.Id?"✓":"○",()=>{
+                    if(newRoute.Id!=r.Id)newAnswers.Clear();
+                    if(string.IsNullOrWhiteSpace(NewProfileName.Text)||NewProfileName.Text==newRoute.Name)NewProfileName.Text=r.Name;
+                    newRoute=r;Render();
+                },newRoute.Id==r.Id);
+            }
+            if(AvailableRouteRows.Children.Count==0)AvailableRouteRows.Children.Add(new W.TextBlock{Text="Маршруты не найдены"});
+            SubmitNew.Content=newRoute.Validation=="request"?"Отправить заявку":"Создать подключение";
             SubmitNew.IsEnabled=DrawParameters(AvailableRouteRows,newRoute.Parameters,newAnswers,Render);
         }
-        Render();
+        renderNewRoutes=Render;Render();
     }
     private async void AddConnection(object sender,RoutedEventArgs args){
-        if(newRoute!=null && SubmitNew.IsEnabled && workspace?.CanCreateConnection==true)await ChangeWorkspace("connections",new {request=Guid.NewGuid(),preset=newRoute.Id,parameters=newAnswers,name=NewProfileName.Text.Trim()});
+        if(creating || newRoute==null || !SubmitNew.IsEnabled || workspace?.CanCreateConnection!=true)return;
+        creating=true;NewProfileForm.IsEnabled=false;CreateProgress.Visibility=Visibility.Visible;
+        var name=NewProfileName.Text.Trim();
+        var key=JsonSerializer.Serialize(new{newRoute.Id,name,newAnswers});
+        if(key!=creationInput){creationId=Guid.NewGuid();creationInput=key;}
+        SubmitNew.Content=newRoute.Validation=="request"?"Отправляем заявку…":"Создаём подключение…";
+        try {await ChangeWorkspace("connections",new {request=creationId,preset=newRoute.Id,parameters=newAnswers,name});}
+        finally{creating=false;CreateProgress.Visibility=Visibility.Collapsed;NewProfileForm.IsEnabled=true;renderNewRoutes?.Invoke();}
     }
     private async void ShowWorkspace(object sender, RoutedEventArgs args) { choosingConnection = true; Draw(); await Refresh(); }
     private void HideWorkspace(object sender, RoutedEventArgs args) { OpenPage(0); }
@@ -606,6 +640,7 @@ public partial class MainWindow : Window
     private void Reopen(object s, RoutedEventArgs e) { if (state.Device != null) Browse(Panel.Pairing(state.Device)); }
     private async void Retry(object s, RoutedEventArgs e) => await Refresh();
     private void TrafficPage(bool kill){
+        if(!kill && state.GuideStep==3)SetGuide(4);
         ShowDetail(kill?"kill":"traffic",kill?"Kill Switch":"Правила трафика");
         string binding=state.Device?.Challenge??"local";
         var editor=new TrafficDialog(state.Traffic??new TrafficPolicy(),profile?.TrafficPresets??[],
@@ -621,6 +656,11 @@ public partial class MainWindow : Window
             finally{refreshRules.IsEnabled=true;}
         };
         DetailAction.Children.Add(refreshRules);
+        editor.CloudChanged+=items=>{
+            if(profile?.Challenge!=binding)return;
+            profile=profile with {PersonalTemplates=items};
+            _=ManualCatalog();
+        };
         editor.Navigated+=(title,back)=>{DetailTitle.Text=title;BackDetail.Content="‹  "+back;BodyScroll.ScrollToTop();AnimatePage(1);};
         editor.Saved+=async (_,_)=>{
             editor.IsEnabled=false;
@@ -665,14 +705,20 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(b,title);
         b.Click+=(_,_)=>action();panel.Children.Add(b);return b;
     }
-    internal static void DetailValue(W.Panel parent,string label,string value){
+    internal static W.Button DestructiveButton(W.Panel parent,string title,Action action) {
+        var b=new W.Button{Content="⌫   "+title,HorizontalContentAlignment=HorizontalAlignment.Left,
+            Style=(Style)parent.FindResource("Quiet"),Foreground=new SolidColorBrush(Color.FromRgb(255,179,172))};
+        System.Windows.Automation.AutomationProperties.SetName(b,title);
+        b.Click+=(_,_)=>action();parent.Children.Add(b);return b;
+    }
+    internal static W.TextBlock DetailValue(W.Panel parent,string label,string value){
         var row=new W.Grid();
         row.ColumnDefinitions.Add(new W.ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
         row.ColumnDefinitions.Add(new W.ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
         row.Children.Add(new W.TextBlock{Text=label,FontSize=12,Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center});
         var text=new W.TextBlock{Text=value,FontSize=12,FontFamily=new FontFamily("Consolas"),TextAlignment=TextAlignment.Right};
         W.Grid.SetColumn(text,1);row.Children.Add(text);
-        parent.Children.Add(new W.Border{Child=row,BorderThickness=new Thickness(0,0,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(53,49,63)),Padding=new Thickness(0,12,0,12)});
+        parent.Children.Add(new W.Border{Child=row,BorderThickness=new Thickness(0,0,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(53,49,63)),Padding=new Thickness(0,12,0,12)});return text;
     }
     private void ShowDetail(string key,string title){
         DetailAction.Children.Clear();detail=key;Settings.Visibility=Visibility.Visible;DetailTitle.Text=title;DetailContent.Children.Clear();
@@ -701,6 +747,7 @@ public partial class MainWindow : Window
     private void OpenBackend(){ShowDetail("backend","Панель управления");Address.Text=state.Address;}
     private void BackFromDetail(object s,RoutedEventArgs e){
         if(detail=="traffic" && DetailContent.Children.OfType<TrafficDialog>().FirstOrDefault()?.Back()==true)return;
+        if(detail=="complaint"){ShowRoute(s,e);return;}
         if(detail=="entries"){ShowRoute(s,e);return;}
         if(detail=="parameters")OpenRouteCatalog();
         else if(detail=="route")OpenPage(0);
@@ -789,8 +836,10 @@ public partial class MainWindow : Window
             await VakaVPN.Updates.Begin(available,new Progress<int>(p=>{if(installingUpdate)UpdateActivity($"Загрузка · {p}%",p);}), () => !IsVisible);
             Save(state with {ResumeAfterUpdate=targetOn || Amnezia.IsActive(Amnezia.Status()) ? typeof(MainWindow).Assembly.GetName().Version!.ToString(3) : null});
             ExitClient();
-        } catch (UnauthorizedAccessException) { Message.Text = "Запустите VakaVPN без повышения прав из доступной для записи папки."; }
-        catch { Message.Text = "Установка обновления не завершена. Повторите попытку."; }
+        } catch(Exception error) {
+            var reason=VakaVPN.Updates.RecordFailure(error,"Подготовка обновления",available?.Asset.Version??"?",typeof(MainWindow).Assembly.GetName().Version!.ToString(3),state);
+            Message.Text="Не удалось обновить VakaVPN. "+reason;
+        }
         finally { installingUpdate = false; EndUpdateActivity(); }
     }
     private async void Reset(object s, RoutedEventArgs e) => await ResetIdentity(false);
@@ -893,11 +942,13 @@ public partial class MainWindow : Window
         int index=Amnezia.IsActive(Amnezia.Status()) ? Amnezia.PreparedEntryIndex(profile)??0 : selectedEntryIndex;
         string config=Amnezia.ForEntry(profile.Config, index==0||index>(profile.Relays?.Length??0)?null:profile.Relays![index-1]);
         var endpoint=PanelEndpoint(config);
+        if(state.GuideStep==6)SetGuide(7);
         ShowDetail("route","Текущий маршрут");
         Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",OpenRouteCatalog);
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){
             DetailValue(DetailContent,label,string.IsNullOrEmpty(value)?"Нет данных":value);
         }
+        RouteSessionDetails(profile);
     }
 
     private void DisplayElapsed()

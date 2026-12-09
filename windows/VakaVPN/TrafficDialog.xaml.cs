@@ -29,6 +29,7 @@ public partial class TrafficDialog : W.UserControl
     internal void UpdateTemplates(TrafficPolicy[] builtin,TrafficPolicy[] cloud){profiles=builtin;personal=cloud;DrawTemplates();}
     internal void Restore(TrafficPolicy policy){Result=policy.Separate();Draw();}
     internal event Action<string,string>? Navigated;
+    internal event Action<TrafficPolicy[]>? CloudChanged;
     private void Section(W.StackPanel panel,string title,string back){
         Form.Visibility=panel==Form?Visibility.Visible:Visibility.Collapsed;
         Library.Visibility=panel==Library?Visibility.Visible:Visibility.Collapsed;
@@ -64,6 +65,21 @@ public partial class TrafficDialog : W.UserControl
             };
             Preview.Children.Add(publish);
         }
+        if(source!="Встроенные"){
+            bool removing=false;
+            MainWindow.DestructiveButton(Preview,"Удалить шаблон",async ()=>{
+                if(removing)return;
+                bool cloud=source=="Личные в облаке";
+                if(new BindingDialog(Window.GetWindow(this),"Удалить «"+item.Name+"»?",cloud?"Шаблон исчезнет из личного облака на всех устройствах.":"Шаблон будет удалён с этого устройства.","Удалить").ShowDialog()!=true)return;
+                removing=true;
+                try{
+                    if(cloud){await Panel.WorkspaceAction(identity!,"traffic-template/"+item.Id+"/remove",new {});personal=personal.Where(p=>p.Id!=item.Id).ToArray();CloudChanged?.Invoke(personal);}
+                    else{var rest=local.Where(p=>p.Id!=item.Id).ToArray();saveLocal(rest);local=rest;}
+                    DrawTemplates();Section(Library,"Шаблоны","Правила трафика");
+                }catch(Exception){Error.Text="Не удалось удалить шаблон. Повторите попытку.";}
+                finally{removing=false;}
+            });
+        }
     }
     private void DrawTemplates(){
         Profiles.Children.Clear();
@@ -93,7 +109,7 @@ public partial class TrafficDialog : W.UserControl
             await Panel.WorkspaceAction(identity!,"traffic-template",new {id=item.Id,name=item.Name,site_action="direct",app_action="direct",
                 sites=item.Sites??[],vpn_sites=item.VpnSites??[],windows_apps=item.WindowsApps??[],vpn_windows_apps=item.VpnWindowsApps??[],
                 android_apps=item.AndroidApps??[],vpn_android_apps=item.VpnAndroidApps??[]});
-            personal=updated;
+            personal=updated;CloudChanged?.Invoke(personal);
         }else{saveLocal(updated);local=updated;}
         DrawTemplates();
     }

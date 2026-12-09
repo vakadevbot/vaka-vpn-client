@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -125,6 +127,12 @@ func main() {
 	}
 	if len(os.Args) != 3 {
 		os.Exit(2)
+	}
+	path := filepath.Join(os.Args[2], "probe-path.sock")
+	_ = os.Remove(path)
+	if listener, err := net.Listen("unix", path); err == nil {
+		defer listener.Close()
+		go watchProbePaths(listener, func(net.Conn, netip.AddrPort) bool { return true })
 	}
 	fd, e := receiveTun()
 	if e != nil {

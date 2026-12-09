@@ -9,11 +9,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/metacubex/mihomo/component/process"
+	"github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows/registry"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -81,12 +85,40 @@ func (s *service) load() error {
 	return os.Rename(ack+".tmp", ack)
 }
 
+// Match the TCP owner's executable to the local named-pipe client before answering.
+func ownsProbe(c net.Conn, endpoint netip.AddrPort) bool {
+	handle, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		return false
+	}
+	var pid uint32
+	if windows.GetNamedPipeClientProcessId(windows.Handle(handle.Fd()), &pid) != nil {
+		return false
+	}
+	caller, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(caller)
+	image := make([]uint16, 32768)
+	length := uint32(len(image))
+	if windows.QueryFullProcessImageName(caller, 0, &image[0], &length) != nil {
+		return false
+	}
+	_, owner, err := process.FindProcessName(process.TCP, endpoint.Addr().Unmap(), int(endpoint.Port()))
+	return err == nil && strings.EqualFold(owner, windows.UTF16ToString(image[:length]))
+}
+
 func (s *service) Execute(_ []string, controls <-chan svc.ChangeRequest, report chan<- svc.Status) (bool, uint32) {
 	report <- svc.Status{State: svc.StartPending, WaitHint: 20000}
 	if s.load() != nil {
 		return true, 1
 	}
 	defer func() { s.guard.close(); executor.Shutdown() }()
+	if listener, err := winio.ListenPipe(`\\.\pipe\VakaProbe-`+os.Args[1], &winio.PipeConfig{SecurityDescriptor: "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GRGW;;;IU)"}); err == nil {
+		defer listener.Close()
+		go watchProbePaths(listener, ownsProbe)
+	}
 	done := make(chan struct{})
 	defer close(done)
 	go func() {

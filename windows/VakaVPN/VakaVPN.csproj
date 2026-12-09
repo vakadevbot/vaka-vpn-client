@@ -14,6 +14,7 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.0" />
     <Resource Include="brand.ico" />
+    <EmbeddedResource Include="../../app/src/main/assets/service-icons/*.png" LogicalName="VakaVPN.sites.%(Filename)%(Extension)" />
     <Resource Include="../../app/src/main/res/drawable-nodpi/orbit_field.png" Link="Artwork/orbit.png" />
     <EmbeddedResource Include="../../channel.json" LogicalName="VakaVPN.channel.json" />
     <EmbeddedResource Include="../engine.json" LogicalName="VakaVPN.engine.json" />
