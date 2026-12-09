@@ -53,6 +53,39 @@ public class DeviceTest {
     }
 
     @Test
+    public void verifiedUpgradeIsReusedOnRetryWithoutDownloading() throws Exception {
+        var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var fixture = new java.io.File(ctx.getFilesDir(), "fixture-upgrade.apk");
+        boolean required =
+                "true"
+                        .equals(
+                                InstrumentationRegistry.getArguments()
+                                        .getString("requireUpdateFixture"));
+        if (required) assertTrue("CI must install the signed upgrade fixture", fixture.isFile());
+        org.junit.Assume.assumeTrue(fixture.isFile());
+        var dir = new java.io.File(ctx.getFilesDir(), "updates");
+        dir.mkdirs();
+        var cached = new java.io.File(dir, "v0.1.999999.apk");
+        java.nio.file.Files.copy(
+                fixture.toPath(),
+                cached.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        var release =
+                new Updates.Release(
+                        "v0.1.999999",
+                        java.net.URI.create(
+                                "https://github.com/vakadevbot/vaka-vpn-client/releases/download/v0.1.999999/no-remote-fixture.apk"));
+        var progress = new java.util.ArrayList<Integer>();
+        try {
+            for (int i = 0; i < 2; i++)
+                assertEquals(cached, Updates.download(ctx, release, progress::add));
+            assertEquals(java.util.Arrays.asList(100, 100), progress);
+        } finally {
+            cached.delete();
+        }
+    }
+
+    @Test
     public void guideStartsOnlyOnRequestAndSkipSurvivesRelaunch() {
         var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         var prefs = ctx.getSharedPreferences("walkthrough", Context.MODE_PRIVATE);

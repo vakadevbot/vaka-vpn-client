@@ -92,6 +92,14 @@ public final class AppUpdate extends BroadcastReceiver {
     static synchronized void start(Context context, Updates.Release release) {
         Context c = context.getApplicationContext();
         if (downloading || pending(c) || !c.getPackageManager().canRequestPackageInstalls()) return;
+        try {
+            context.getSharedPreferences(STORE, 0)
+                    .edit()
+                    .putString("installerBinding", Panel.get(c).state().optString("challenge"))
+                    .apply();
+        } catch (Exception ignored) {
+            context.getSharedPreferences(STORE, 0).edit().putString("installerBinding", "").apply();
+        }
         downloading = true;
         progress = -1;
         status = "Загрузка…";
@@ -181,7 +189,11 @@ public final class AppUpdate extends BroadcastReceiver {
                         + (vpn ? "включён" : "выключен"));
         try {
             var identity = Panel.get(c).state();
-            if (identity.has("secret"))
+            if (identity.has("secret")
+                    && identity.optString("challenge")
+                            .equals(
+                                    c.getSharedPreferences(STORE, 0)
+                                            .getString("installerBinding", "")))
                 ClientFeedback.enqueue(
                         c,
                         identity.getString("challenge"),

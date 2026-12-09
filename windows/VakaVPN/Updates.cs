@@ -121,12 +121,37 @@ internal static class Updates
         } else {progress?.Report(100);ClientJournal.Record("Обновление · используем проверенный файл "+release.Asset.Version);}
         VerifyFile(exe,release.Asset);
         await File.WriteAllBytesAsync(Path.Combine(dir,"proof.json"),JsonSerializer.SerializeToUtf8Bytes(release.Proof,Vault.Json));
+        var context = new InstallContext(Installed.ToString(3),Vault.Read().Device?.Challenge);
+        await File.WriteAllBytesAsync(Path.Combine(dir,"install.json"),JsonSerializer.SerializeToUtf8Bytes(context,Vault.Json));
         var psi = new ProcessStartInfo(exe) { UseShellExecute=false };
         psi.ArgumentList.Add("--apply-update"); psi.ArgumentList.Add(target); psi.ArgumentList.Add(Environment.ProcessId.ToString());
         if (inBackground?.Invoke()==true) psi.ArgumentList.Add("--background");
         using var locked = File.Open(exe,FileMode.Open,FileAccess.Read,FileShare.Read);
         VerifyFile(exe,release.Asset);
         Process.Start(psi)?.Dispose();
+    }
+
+    private sealed record InstallContext(string Version,string? Binding);
+    internal static string RecordReplacementFailure(Exception failure)
+    {
+        string dir=Path.GetDirectoryName(Environment.ProcessPath!)!;
+        if(!string.Equals(Path.GetDirectoryName(dir),Cache,StringComparison.OrdinalIgnoreCase) || !Guid.TryParseExact(Path.GetFileName(dir),"N",out _))
+            return failure.GetType().Name;
+        var state=Vault.Read();
+        var context=JsonSerializer.Deserialize<InstallContext>(File.ReadAllBytes(Path.Combine(dir,"install.json")),Vault.Json);
+        if(context?.Binding!=state.Device?.Challenge)state=state with{Device=null};
+        return RecordFailure(failure,"Замена приложения",Installed.ToString(3),context?.Version??"?",state);
+    }
+
+    internal static string RecordFailure(Exception error, string stage, string target, string version, Saved state)
+    {
+        string reason=Regex.Replace(error.GetType().Name+" · "+error.Message,@"https?://\S+","[URL]").Replace("\r"," ").Replace("\n"," ");
+        if(reason.Length>450)reason=reason[..450];
+        bool vpn=Amnezia.IsActive(Amnezia.Status());
+        ClientJournal.Record($"{stage} · {version} → {target} · {reason} · VPN "+(vpn?"включён":"выключен"));
+        if(state.Device is {} identity)
+            ClientFeedback.Enqueue(identity,"update-errors",new { @event=Guid.NewGuid(),platform="windows",version,target,stage,reason,vpn,occurred=DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+        return reason;
     }
 
     internal static void Finish(string[] args)

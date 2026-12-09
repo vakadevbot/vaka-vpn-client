@@ -39,6 +39,8 @@ jobs:
           sudo apt-get -qq install wireguard-tools
           sudo chmod 666 /dev/kvm
           scripts/emulator-peer.sh
+          ./gradlew -I scripts/upgrade-fixture.gradle :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/fixture-upgrade.apk"
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -49,7 +51,9 @@ jobs:
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell appops set com.velnovgr.vpn.debug ACTIVATE_VPN allow
             adb shell pm grant com.velnovgr.vpn.debug android.permission.POST_NOTIFICATIONS || true
-            ./gradlew :app:connectedDebugAndroidTest
+            adb shell run-as com.velnovgr.vpn.debug mkdir -p files
+            adb exec-in run-as com.velnovgr.vpn.debug dd of=files/fixture-upgrade.apk < "$RUNNER_TEMP/fixture-upgrade.apk"
+            ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.requireUpdateFixture=true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

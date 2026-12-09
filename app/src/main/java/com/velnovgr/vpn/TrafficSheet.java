@@ -353,6 +353,7 @@ final class TrafficSheet {
                                 try {
                                     Panel.get(host)
                                             .workspaceAction(binding, "traffic-template", copy);
+                                    syncCloudTemplates();
                                     host.runOnUiThread(
                                             () -> {
                                                 publishing = false;
@@ -398,6 +399,7 @@ final class TrafficSheet {
                                                     binding,
                                                     "traffic-template/" + id + "/remove",
                                                     new JSONObject());
+                                if (cloud) syncCloudTemplates();
                                 host.runOnUiThread(
                                         () -> {
                                             publishing = false;
@@ -423,12 +425,21 @@ final class TrafficSheet {
                                             publishing = false;
                                             error.setText(
                                                     "Не удалось удалить шаблон. Повторите"
-                                                        + " попытку.");
+                                                            + " попытку.");
                                         });
                             }
                         },
                         "remove-template")
                 .start();
+    }
+
+    private void syncCloudTemplates() {
+        try {
+            var panel = Panel.get(host);
+            if (binding.equals(panel.state().optString("challenge"))) panel.refresh();
+        } catch (Exception ignored) {
+            /* The mutation was accepted. The next profile refresh retries synchronization. */
+        }
     }
 
     private boolean publishing;
@@ -512,9 +523,9 @@ final class TrafficSheet {
                                                     "Удалить «" + item.optString("name") + "»?",
                                                     cloud
                                                             ? "Шаблон исчезнет из личного облака на"
-                                                                  + " всех устройствах."
+                                                                    + " всех устройствах."
                                                             : "Шаблон будет удалён с этого"
-                                                                  + " устройства.",
+                                                                    + " устройства.",
                                                     "Удалить",
                                                     () ->
                                                             removeTemplate(

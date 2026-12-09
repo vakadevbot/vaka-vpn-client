@@ -656,6 +656,11 @@ public partial class MainWindow : Window
             finally{refreshRules.IsEnabled=true;}
         };
         DetailAction.Children.Add(refreshRules);
+        editor.CloudChanged+=items=>{
+            if(profile?.Challenge!=binding)return;
+            profile=profile with {PersonalTemplates=items};
+            _=ManualCatalog();
+        };
         editor.Navigated+=(title,back)=>{DetailTitle.Text=title;BackDetail.Content="‹  "+back;BodyScroll.ScrollToTop();AnimatePage(1);};
         editor.Saved+=async (_,_)=>{
             editor.IsEnabled=false;
@@ -832,13 +837,7 @@ public partial class MainWindow : Window
             Save(state with {ResumeAfterUpdate=targetOn || Amnezia.IsActive(Amnezia.Status()) ? typeof(MainWindow).Assembly.GetName().Version!.ToString(3) : null});
             ExitClient();
         } catch(Exception error) {
-            var reason=System.Text.RegularExpressions.Regex.Replace(error.Message,@"https?://\S+","[URL]");
-            if(reason.Length>450)reason=reason[..450];
-            var stage="Установка обновления";
-            var target=available?.Asset.Version??"?";
-            bool vpn=Amnezia.IsActive(Amnezia.Status());
-            ClientJournal.Record(stage+" "+target+" · "+reason+" · VPN "+(vpn?"включён":"выключен"));
-            if(state.Device is {} identity) ClientFeedback.Enqueue(identity,"update-errors",new { @event=Guid.NewGuid(),platform="windows",version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3),target,stage,reason,vpn,occurred=DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+            var reason=VakaVPN.Updates.RecordFailure(error,"Подготовка обновления",available?.Asset.Version??"?",typeof(MainWindow).Assembly.GetName().Version!.ToString(3),state);
             Message.Text="Не удалось обновить VakaVPN. "+reason;
         }
         finally { installingUpdate = false; EndUpdateActivity(); }

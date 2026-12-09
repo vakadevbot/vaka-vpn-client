@@ -10,7 +10,16 @@ public partial class App : Application
         base.OnStartup(e);
         if (e.Args.FirstOrDefault() == "--apply-update") {
             try { Updates.Finish(e.Args); Shutdown(0); }
-            catch { new NoticeDialog("Не удалось обновить приложение", "Откройте прежний VakaVPN или скачайте релиз с GitHub.").ShowDialog(); Shutdown(1); }
+            catch(Exception error) {
+                string reason=error.GetType().Name;
+                try {
+                    reason=Updates.RecordReplacementFailure(error);
+                } catch(Exception diagnostic) when(diagnostic is IOException or UnauthorizedAccessException or CryptographicException or JsonException){
+                    ClientJournal.Record("Обновление · "+reason);
+                }
+                new NoticeDialog("Не удалось обновить приложение","Повторите установку из прежней версии VakaVPN. "+reason).ShowDialog();
+                Shutdown(1);
+            }
             return;
         }
         bool background = e.Args is ["--background"];
