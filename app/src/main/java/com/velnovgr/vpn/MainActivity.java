@@ -156,6 +156,16 @@ public final class MainActivity extends Activity {
         return b;
     }
 
+    Button destructiveButton(LinearLayout parent, String title, Runnable action) {
+        Button b = button(parent, title, false, action);
+        b.setTextColor(0xffffb3ac);
+        b.setBackground(shape(Color.TRANSPARENT, 12));
+        b.setCompoundDrawablesWithIntrinsicBounds(R.drawable.orbita_trash, 0, 0, 0);
+        b.setCompoundDrawablePadding(dp(8));
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        return b;
+    }
+
     EditText field(LinearLayout parent, String hint, String value) {
         EditText edit = new EditText(this);
         edit.setSingleLine(true);
@@ -204,6 +214,20 @@ public final class MainActivity extends Activity {
     private float downX, downY;
     private static final String[] PAGES = {"VPN", "Подключения", "Сервисы"};
 
+    private void homeShortcut(ImageView mark, TextView label) {
+        View.OnClickListener home =
+                v -> {
+                    closeDetails();
+                    choosingConnection = false;
+                    if (page == 0 && !catalogOpen) draw();
+                    else openPage(0);
+                };
+        mark.setOnClickListener(home);
+        label.setContentDescription("VakaVPN · На главный экран");
+        label.setFocusable(true);
+        label.setOnClickListener(home);
+    }
+
     void openPage(int value) {
         if (value < 0 || value >= PAGES.length) return;
         if (page == value && !catalogOpen) return;
@@ -212,6 +236,7 @@ public final class MainActivity extends Activity {
         chosenRouteKey = null;
         routeQuery = "";
         page = value;
+        if (value == 2) serviceChecks.entered();
         choosingConnection = false;
         draw();
         enterPage(card, direction);
@@ -336,6 +361,7 @@ public final class MainActivity extends Activity {
         settings.setBackground(shape(CARD, 12));
         settings.setOnClickListener(w -> settings(false));
         header.addView(settings, dp(40), dp(40));
+        homeShortcut(v, title);
         card = column(22);
         card.setBackground(shape(CARD, 22));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -528,7 +554,10 @@ public final class MainActivity extends Activity {
                             });
             device.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(42)));
         }
-        if (items.length() == 0)
+        if (bound) RouteReviews.rows(this, card, view.optJSONArray("reviews"));
+        if (items.length() == 0
+                && (view.optJSONArray("reviews") == null
+                        || view.optJSONArray("reviews").length() == 0))
             label(card, bound ? "Пока нет подключений" : "Пока нет устройств", 16, MUTED, false);
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
@@ -563,7 +592,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (view.optBoolean("can_delete_connection") && items.length() > 0)
-            button(card, "Удалить подключение", false, () -> removeConnections(view, items))
+            destructiveButton(card, "Удалить подключение", () -> removeConnections(view, items))
                     .setEnabled(!workspaceBusy);
         if (view.optBoolean("can_create_device"))
             button(
@@ -590,10 +619,9 @@ public final class MainActivity extends Activity {
                                                                     new JSONObject()
                                                                             .put(
                                                                                     "request",
-                                                                                    java.util
-                                                                                            .UUID
-                                                                                            .randomUUID()
-                                                                                            .toString())
+                                                                                    picker
+                                                                                            .requestId(
+                                                                                                    route))
                                                                             .put(
                                                                                     "preset",
                                                                                     route.get(
@@ -615,7 +643,6 @@ public final class MainActivity extends Activity {
                                 })
                         .setEnabled(!workspaceBusy);
         }
-        if (displayedProfile != null) button(card, "Выбрать маршрут", true, this::openRouteCatalog);
     }
 
     void confirmConnection(String name, Runnable apply) {
@@ -644,7 +671,7 @@ public final class MainActivity extends Activity {
                             confirmAction(
                                     "Удалить «" + name + "»?",
                                     "Конфиг этого подключения перестанет работать на всех"
-                                        + " устройствах.",
+                                            + " устройствах.",
                                     "Удалить",
                                     () -> {
                                         sheet.dismiss();
@@ -657,7 +684,7 @@ public final class MainActivity extends Activity {
         showPage(sheet, box, "Подключения");
     }
 
-    private void confirmAction(String title, String description, String action, Runnable apply) {
+    void confirmAction(String title, String description, String action, Runnable apply) {
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout box = column(20);
@@ -677,6 +704,11 @@ public final class MainActivity extends Activity {
     }
 
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
+        applyWorkspace(view, action, args, false);
+    }
+
+    private void applyWorkspace(
+            JSONObject view, String action, JSONObject args, boolean connectAfter) {
         if (workspaceBusy) return;
         workspaceBusy = true;
         draw();
@@ -717,6 +749,8 @@ public final class MainActivity extends Activity {
                             () -> {
                                 workspaceBusy = false;
                                 if (isDestroyed()) return;
+                                if ("connections".equals(action) && picker != null)
+                                    picker.finished(problem == null);
                                 if (done) {
                                     if (TunnelService.running)
                                         startService(
@@ -726,6 +760,7 @@ public final class MainActivity extends Activity {
                                     choosingConnection = false;
                                 }
                                 draw();
+                                if (done && connectAfter && !TunnelService.running) connectTunnel();
                                 if (problem != null) message(problem);
                             });
                 });
@@ -817,7 +852,7 @@ public final class MainActivity extends Activity {
         return protocol;
     }
 
-    void detailValue(LinearLayout parent, String title, String value) {
+    TextView detailValue(LinearLayout parent, String title, String value) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(43));
@@ -832,6 +867,7 @@ public final class MainActivity extends Activity {
         View line = new View(this);
         line.setBackgroundColor(BORDER);
         parent.addView(line, -1, dp(1));
+        return text;
     }
 
     private void showRouteDetails(JSONObject profile) {
@@ -863,6 +899,7 @@ public final class MainActivity extends Activity {
                 body,
                 "Подключение",
                 profile.optString("connectionName", profile.optString("device")));
+        RouteSession.attach(this, dialog, body, profile);
         showPage(dialog, body, "VPN");
     }
 
@@ -1333,7 +1370,67 @@ public final class MainActivity extends Activity {
 
     private String visitId = java.util.UUID.randomUUID().toString();
     private long nextInbox;
-    private boolean pollingInbox;
+    private boolean pollingInbox, reviewOpen;
+    private final java.util.Set<String> shownReviews = new java.util.HashSet<>();
+
+    private boolean reviewNews() {
+        JSONObject view = workspace;
+        if (reviewOpen) return true;
+        if (view == null || !resumed || !hasWindowFocus() || workspaceBusy) return false;
+        var decisions = view.optJSONArray("decisions");
+        for (int i = 0; decisions != null && i < decisions.length(); i++) {
+            JSONObject row = decisions.optJSONObject(i);
+            if (row == null || row.optBoolean("seen") || !RouteReviews.visible(row)) continue;
+            String binding = view.optString("challenge"),
+                    path = "reviews/" + row.optLong("id") + "/seen";
+            if (!shownReviews.add(binding + path)) continue;
+            reviewOpen = true;
+            Runnable tryIt = null;
+            if ("approved".equals(row.optString("status")))
+                tryIt =
+                        () -> {
+                            openPage(1);
+                            org.json.JSONArray items = view.optJSONArray("connections");
+                            for (int j = 0; items != null && j < items.length(); j++) {
+                                JSONObject connection = items.optJSONObject(j);
+                                if (connection != null
+                                        && connection.optLong("id") == row.optLong("connection")
+                                        && selectable(connection)) {
+                                    if (TunnelService.running)
+                                        confirmConnection(
+                                                connection.optString("name"),
+                                                () -> applyReview(view, row));
+                                    else applyReview(view, row);
+                                    break;
+                                }
+                            }
+                        };
+            RouteReviews.show(this, row, tryIt, () -> reviewOpen = false);
+            worker.execute(
+                    () -> {
+                        try {
+                            panel.workspaceAction(binding, path, new JSONObject());
+                        } catch (Exception ignored) {
+                            /* Retried on next visit. */
+                        }
+                    });
+            return true;
+        }
+        return false;
+    }
+
+    private void applyReview(JSONObject view, JSONObject row) {
+        try {
+            applyWorkspace(
+                    view,
+                    "connection",
+                    new JSONObject().put("connection", row.getLong("connection")),
+                    true);
+        } catch (org.json.JSONException e) {
+            message("Обновите список подключений");
+        }
+    }
+
     private Dialog announcement;
 
     private void inbox() {
@@ -1993,6 +2090,7 @@ public final class MainActivity extends Activity {
         header.addView(mark, dp(24), dp(24));
         TextView brand = label(header, "VakaVPN", 17, Color.WHITE, true);
         brand.setPadding(dp(9), 0, 0, 0);
+        homeShortcut(mark, brand);
         brand.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         openDetails.removeIf(page -> !page.isShowing());
         openDetails.add(dialog);
@@ -2098,7 +2196,7 @@ public final class MainActivity extends Activity {
                                 confirmAction(
                                         "Выйти из аккаунта?",
                                         "VPN отключится. Устройства и подключения сохранятся в"
-                                            + " аккаунте.",
+                                                + " аккаунте.",
                                         "Выйти",
                                         () -> {
                                             try {
@@ -2397,7 +2495,7 @@ public final class MainActivity extends Activity {
                     if (!resumed) return;
                     showStatus();
                     updateControls();
-                    inbox();
+                    if (!reviewNews()) inbox();
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (now >= nextHealth) {
                         nextHealth = now + 60_000;
@@ -2417,6 +2515,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (page == 2) {
+            serviceChecks.entered();
+            if (card != null) draw();
+        }
         resumed = true;
         AppUpdate.foreground = this;
         boolean resuming = AppUpdate.resumeVpn(this);

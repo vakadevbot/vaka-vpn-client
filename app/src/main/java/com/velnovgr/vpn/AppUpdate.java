@@ -51,7 +51,11 @@ public final class AppUpdate extends BroadcastReceiver {
                         .getPackageInstaller()
                         .abandonSession(prefs.getInt("session", -1));
             } catch (RuntimeException error) {
-                ClientErrors.report(activity, "Не удалось повторить установку");
+                failed(
+                        activity,
+                        release.tag(),
+                        "Повтор установки",
+                        error.getClass().getSimpleName() + ": " + error.getMessage());
                 return;
             }
             prefs.edit().remove("session").remove("awaiting").commit();
@@ -93,11 +97,12 @@ public final class AppUpdate extends BroadcastReceiver {
         status = "Загрузка…";
         worker.execute(
                 () -> {
-                    File apk = null;
+                    String stage = "Загрузка и проверка APK";
                     int sessionId = -1;
                     var installer = c.getPackageManager().getPackageInstaller();
                     try {
-                        apk = Updates.download(c, release, percent -> progress = percent);
+                        File apk = Updates.download(c, release, percent -> progress = percent);
+                        stage = "Подготовка установки";
                         status = "Установка…";
                         var params =
                                 new PackageInstaller.SessionParams(
@@ -127,8 +132,10 @@ public final class AppUpdate extends BroadcastReceiver {
                             c.getSharedPreferences(STORE, 0)
                                     .edit()
                                     .remove("awaiting")
+                                    .putString("target", release.tag())
                                     .putInt("session", sessionId)
                                     .commit();
+                            stage = "Передача установщику";
                             session.commit(reply.getIntentSender());
                         }
                     } catch (Exception error) {
@@ -138,13 +145,60 @@ public final class AppUpdate extends BroadcastReceiver {
                             } catch (RuntimeException ignored) {
                             }
                         }
-                        status = "Не удалось установить обновление";
-                        ClientErrors.report(c, status);
+                        failed(
+                                c,
+                                release.tag(),
+                                stage,
+                                error.getClass().getSimpleName()
+                                        + ": "
+                                        + String.valueOf(error.getMessage()));
                     } finally {
-                        if (apk != null) apk.delete();
                         downloading = false;
                     }
                 });
+    }
+
+    private static void failed(Context c, String target, String stage, String reason) {
+        // A redirected HTTP exception can contain a signed URL. Keep diagnostics free of
+        // credentials.
+        String clean =
+                reason.replaceAll("(?i)https?://[^\\s]+", "[URL]").replaceAll("[\r\n]+", " ");
+        if (clean.length() > 480) clean = clean.substring(0, 480);
+        boolean vpn = TunnelService.running;
+        var cm = c.getSystemService(android.net.ConnectivityManager.class);
+        var net = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        vpn |= net != null && net.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN);
+        status = stage + " · " + clean;
+        ClientJournal.add(
+                c,
+                "Обновление "
+                        + BuildConfig.VERSION_NAME
+                        + " → "
+                        + target
+                        + " · "
+                        + status
+                        + " · VPN "
+                        + (vpn ? "включён" : "выключен"));
+        try {
+            var identity = Panel.get(c).state();
+            if (identity.has("secret"))
+                ClientFeedback.enqueue(
+                        c,
+                        identity.getString("challenge"),
+                        "update-errors",
+                        new org.json.JSONObject()
+                                .put("event", java.util.UUID.randomUUID().toString())
+                                .put("platform", "android")
+                                .put("version", BuildConfig.VERSION_NAME)
+                                .put("target", target)
+                                .put("stage", stage)
+                                .put("reason", clean)
+                                .put("vpn", vpn)
+                                .put("occurred", System.currentTimeMillis() / 1000));
+        } catch (Exception ignored) {
+            /* Unbound installations retain their local log. */
+        }
+        ClientErrors.report(c, "Не удалось обновить VakaVPN. " + status);
     }
 
     static void checkInBackground(Context c) {
@@ -170,6 +224,7 @@ public final class AppUpdate extends BroadcastReceiver {
                     .remove("awaiting")
                     .putBoolean("resume", prefs.getBoolean("vpnIntent", false))
                     .commit();
+            Updates.installed(c);
             resumeVpn(c);
             return;
         }
@@ -215,7 +270,16 @@ public final class AppUpdate extends BroadcastReceiver {
                     code == PackageInstaller.STATUS_SUCCESS
                             ? "Обновление установлено"
                             : "Установка не завершена";
-            if (code != PackageInstaller.STATUS_SUCCESS) ClientErrors.report(c, status);
+            if (code == PackageInstaller.STATUS_SUCCESS) Updates.installed(c);
+            else
+                failed(
+                        c,
+                        prefs.getString("target", "?"),
+                        "Установщик Android",
+                        "Код "
+                                + code
+                                + " · "
+                                + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         }
     }
 }

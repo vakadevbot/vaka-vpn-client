@@ -107,11 +107,19 @@ internal static class Updates
         string probe = Path.Combine(parent,Path.GetRandomFileName());
         using (new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) {}
         Directory.CreateDirectory(Cache);
-        string dir = Path.Combine(Cache, Guid.NewGuid().ToString("N"));
+        string dir = Path.Combine(Cache, release.Asset.Sha256[..32]);
         Directory.CreateDirectory(dir);
         string exe = Path.Combine(dir,AssetName);
         try {
-            await Download(release.Download,exe,release.Asset.Size,progress);
+            bool cached=false;
+            if(File.Exists(exe)){
+                try{VerifyFile(exe,release.Asset);cached=true;}catch(CryptographicException){File.Delete(exe);}
+            }
+            if(!cached){
+                string part=Path.Combine(dir,Path.GetRandomFileName());
+                try {await Download(release.Download,part,release.Asset.Size,progress);VerifyFile(part,release.Asset);File.Move(part,exe,true);}
+                finally{File.Delete(part);}
+            } else {progress?.Report(100);ClientJournal.Record("Обновление · используем проверенный файл "+release.Asset.Version);}
             VerifyFile(exe,release.Asset);
             await File.WriteAllBytesAsync(Path.Combine(dir,"proof.json"),JsonSerializer.SerializeToUtf8Bytes(release.Proof,Vault.Json));
             var psi = new ProcessStartInfo(exe) { UseShellExecute=false };
@@ -121,7 +129,7 @@ internal static class Updates
             VerifyFile(exe,release.Asset);
             Process.Start(psi)?.Dispose();
         }
-        catch { Directory.Delete(dir,true); throw; }
+        catch { throw; }
     }
 
     internal static void Finish(string[] args)
@@ -174,7 +182,11 @@ internal static class Updates
         foreach (var dir in new DirectoryInfo(Cache).EnumerateDirectories()) {
             if (!Guid.TryParseExact(dir.Name,"N",out _) || (dir.Attributes & FileAttributes.ReparsePoint) != 0 ||
                 dir.LastWriteTimeUtc >= DateTime.UtcNow.AddHours(-2)) continue;
-            try { dir.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try {
+                string staged=Path.Combine(dir.FullName,AssetName);
+                if(File.Exists(staged) && Version.TryParse(FileVersionInfo.GetVersionInfo(staged).FileVersion,out var version) && version>Installed)continue;
+                dir.Delete(true);
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 }

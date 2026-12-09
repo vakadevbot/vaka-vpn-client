@@ -15,33 +15,88 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import javax.net.ssl.HttpsURLConnection;
-
 final class ServiceChecks {
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private final Map<String, String> results = new HashMap<>();
+    private final Map<String, String> paths = new HashMap<>();
+    private final Map<String, TextView> pathLabels = new HashMap<>();
     private final Map<String, TextView> labels = new HashMap<>();
+    private final Map<String, android.graphics.Bitmap> icons = new HashMap<>();
+    private final Map<String, android.widget.ImageView> images = new HashMap<>();
+    private final Map<String, android.view.View> dots = new HashMap<>();
+    private final ExecutorService iconWorker = Executors.newFixedThreadPool(2);
+    private long checkedAt;
+    private boolean entering = true;
     private int pending;
     private android.widget.Button run;
+
+    void entered() {
+        entering = true;
+    }
 
     void show(MainActivity host, LinearLayout parent, JSONArray services) {
         host.label(parent, "Доступность сервисов", 25, Color.WHITE, true);
         labels.clear();
+        images.clear();
+        dots.clear();
+        pathLabels.clear();
         ArrayList<String> urls = new ArrayList<>();
         for (int i = 0; services != null && i < services.length(); i++) {
             JSONObject service = services.optJSONObject(i);
             if (service == null) continue;
-            String url = service.optString("url");
+            String url = service.optString("url"), name = service.optString("name");
             urls.add(url);
-            host.label(parent, service.optString("name"), 16, Color.WHITE, true);
-            labels.put(
-                    url,
-                    host.label(
-                            parent,
-                            results.getOrDefault(url, "Ещё не проверено"),
-                            14,
-                            MainActivity.MUTED,
-                            false));
+            LinearLayout row = new LinearLayout(host);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(host.dp(58));
+            parent.addView(row);
+            var logo = new android.widget.FrameLayout(host);
+            row.addView(logo, host.dp(28), host.dp(28));
+            TextView initial = new TextView(host);
+            initial.setText(
+                    name.isEmpty() ? "•" : name.substring(0, name.offsetByCodePoints(0, 1)));
+            initial.setGravity(android.view.Gravity.CENTER);
+            logo.addView(initial);
+            android.widget.ImageView image = new android.widget.ImageView(host);
+            logo.addView(image);
+            images.put(url, image);
+            if (!icons.containsKey(url)) {
+                icons.put(url, null);
+                iconWorker.execute(
+                        () -> {
+                            var icon = SiteIcon.load(host.getApplicationContext(), url);
+                            host.runOnUiThread(
+                                    () -> {
+                                        if (host.isDestroyed()) return;
+                                        icons.put(url, icon);
+                                        displayIcon(url, icon);
+                                    });
+                        });
+            } else displayIcon(url, icons.get(url));
+            LinearLayout identity = host.column(0);
+            identity.setPadding(host.dp(9), 0, host.dp(4), 0);
+            row.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+            host.label(identity, name, 16, Color.WHITE, true).setPadding(0, 0, 0, 0);
+            host.label(identity, URI.create(url).getHost(), 12, MainActivity.MUTED, false)
+                    .setPadding(0, 0, 0, 0);
+            var right = host.column(0);
+            right.setGravity(android.view.Gravity.END);
+            row.addView(right);
+            LinearLayout status = new LinearLayout(host);
+            status.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            right.addView(status);
+            android.view.View dot = new android.view.View(host);
+            status.addView(dot, host.dp(9), host.dp(9));
+            dots.put(url, dot);
+            TextView value = host.label(status, "", 13, MainActivity.MUTED, false);
+            value.setPadding(host.dp(6), 0, 0, 0);
+            labels.put(url, value);
+            var pathLabel =
+                    host.label(right, paths.getOrDefault(url, ""), 12, MainActivity.MUTED, false);
+            pathLabel.setMaxWidth(host.dp(145));
+            pathLabel.setPadding(0, 0, 0, 0);
+            pathLabels.put(url, pathLabel);
+            set(url, results.getOrDefault(url, "Ещё не проверено"));
         }
         if (urls.isEmpty()) {
             host.label(parent, "Список сервисов пока пуст", 15, MainActivity.MUTED, false);
@@ -52,61 +107,71 @@ final class ServiceChecks {
                         parent,
                         pending > 0 ? "Проверяем…" : "Проверить доступность",
                         true,
-                        () -> {
-                            if (pending > 0) return;
-                            run.setEnabled(false);
-                            run.setText("Проверяем…");
-                            pending = urls.size();
-                            for (String url : urls) {
-                                set(url, "Проверяем…");
-                                pool.execute(
-                                        () -> {
-                                            String result = check(url);
-                                            host.runOnUiThread(
-                                                    () -> {
-                                                        if (host.isDestroyed()) return;
-                                                        set(url, result);
-                                                        if (--pending == 0 && run != null) {
-                                                            run.setText("Проверить доступность");
-                                                            run.setEnabled(true);
-                                                        }
-                                                    });
-                                        });
-                            }
-                        });
+                        () -> start(host, urls));
         run.setEnabled(pending == 0);
+        if (entering || urls.stream().anyMatch(u -> "Ещё не проверено".equals(results.get(u)))) {
+            boolean fresh = checkedAt != 0 && SystemClock.elapsedRealtime() - checkedAt < 900000;
+            entering = false;
+            if (!fresh || urls.stream().anyMatch(u -> "Ещё не проверено".equals(results.get(u))))
+                start(host, urls);
+        }
+    }
+
+    private void displayIcon(String url, android.graphics.Bitmap icon) {
+        var image = images.get(url);
+        if (image != null && icon != null) {
+            ((android.widget.FrameLayout) image.getParent())
+                    .getChildAt(0)
+                    .setVisibility(android.view.View.INVISIBLE);
+            image.setImageBitmap(icon);
+        }
+    }
+
+    private void start(MainActivity host, ArrayList<String> urls) {
+        if (pending > 0) return;
+        checkedAt = SystemClock.elapsedRealtime();
+        pending = urls.size();
+        run.setEnabled(false);
+        run.setText("Проверяем…");
+        for (String url : urls) {
+            paths.remove(url);
+            set(url, "Проверяем…");
+            pool.execute(
+                    () -> {
+                        SiteProbe.Result value = SiteProbe.run(host.getApplicationContext(), url);
+                        host.runOnUiThread(
+                                () -> {
+                                    if (host.isDestroyed()) return;
+                                    paths.put(url, value.path());
+                                    set(url, value.status());
+                                    if (--pending == 0) {
+                                        run.setEnabled(true);
+                                        run.setText("Проверить доступность");
+                                    }
+                                });
+                    });
+        }
     }
 
     private void set(String url, String text) {
         results.put(url, text);
-        TextView label = labels.get(url);
-        if (label != null) label.setText(text);
-    }
-
-    private static String check(String url) {
-        HttpsURLConnection request = null;
-        try {
-            URI uri = URI.create(url);
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null)
-                return "Некорректный адрес";
-            long start = SystemClock.elapsedRealtime();
-            request = (HttpsURLConnection) uri.toURL().openConnection();
-            request.setInstanceFollowRedirects(false);
-            request.setConnectTimeout(5000);
-            request.setReadTimeout(5000);
-            request.setUseCaches(false);
-            int code = request.getResponseCode();
-            return code >= 200 && code < 400
-                    ? "Доступен · " + (SystemClock.elapsedRealtime() - start) + " мс"
-                    : "Ответ HTTP " + code;
-        } catch (Exception e) {
-            return "Недоступен";
-        } finally {
-            if (request != null) request.disconnect();
-        }
+        if (!labels.containsKey(url)) return;
+        labels.get(url).setText(text);
+        pathLabels.get(url).setText(paths.getOrDefault(url, ""));
+        int color =
+                text.startsWith("Доступен")
+                        ? 0xff61dca0
+                        : text.equals("Проверяем…") || text.startsWith("Ответ HTTP 4")
+                                ? 0xfff1c15e
+                                : text.equals("Ещё не проверено") ? 0xff9995a1 : 0xfff27c84;
+        var circle = new android.graphics.drawable.GradientDrawable();
+        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        circle.setColor(color);
+        dots.get(url).setBackground(circle);
     }
 
     void close() {
         pool.shutdownNow();
+        iconWorker.shutdownNow();
     }
 }

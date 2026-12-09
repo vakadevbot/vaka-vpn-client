@@ -64,6 +64,21 @@ public partial class TrafficDialog : W.UserControl
             };
             Preview.Children.Add(publish);
         }
+        if(source!="Встроенные"){
+            bool removing=false;
+            MainWindow.DestructiveButton(Preview,"Удалить шаблон",async ()=>{
+                if(removing)return;
+                bool cloud=source=="Личные в облаке";
+                if(new BindingDialog(Window.GetWindow(this),"Удалить «"+item.Name+"»?",cloud?"Шаблон исчезнет из личного облака на всех устройствах.":"Шаблон будет удалён с этого устройства.","Удалить").ShowDialog()!=true)return;
+                removing=true;
+                try{
+                    if(cloud){await Panel.WorkspaceAction(identity!,"traffic-template/"+item.Id+"/remove",new {});personal=personal.Where(p=>p.Id!=item.Id).ToArray();}
+                    else{var rest=local.Where(p=>p.Id!=item.Id).ToArray();saveLocal(rest);local=rest;}
+                    DrawTemplates();Section(Library,"Шаблоны","Правила трафика");
+                }catch(Exception){Error.Text="Не удалось удалить шаблон. Повторите попытку.";}
+                finally{removing=false;}
+            });
+        }
     }
     private void DrawTemplates(){
         Profiles.Children.Clear();

@@ -44,7 +44,7 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
 internal sealed record TunnelSession(string Binding, long Connection, DateTimeOffset Since);
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false)
 {
     internal string Address => Override ?? Channel.Origin;
 }
@@ -108,13 +108,20 @@ internal static class Panel
     {
         internal bool Selectable => Available != false && Status == "Active" && Amnezia.Versions.Contains(Protocol);
     }
-    internal sealed record RouteItem(string? Id, string Name, RouteParameter[]? Parameters=null);
+    internal sealed record ReviewItem(int Id,string Name,string Route,string Status,long Submitted,long? Decided,string? Comment,long? Connection,bool Seen=false,bool Notified=false) {
+        internal bool Approved=>Status=="approved";
+        internal bool Visible=>Status!="rejected" || Decided+72*3600>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        internal string Title=>Approved?"Подключение одобрено":"Заявка отклонена";
+        internal string Details=>Name+" · "+Route+"\nПодана "+Local(Submitted)+(Decided is long d?(Approved?"\nОдобрена ":"\nОтклонена ")+Local(d):"")+(string.IsNullOrEmpty(Comment)?"":"\n\n"+Comment);
+        private static string Local(long value)=>DateTimeOffset.FromUnixTimeSeconds(value).LocalDateTime.ToString("g");
+    }
+    internal sealed record RouteItem(string? Id, string Name, RouteParameter[]? Parameters=null,string Validation="auto");
     internal sealed record CheckService(string Name, string Url);
     internal sealed record Workspace(long? Device, string? Name, long? Selected, DeviceItem[]? Devices,
         ConnectionItem[]? Connections, RouteItem[]? Routes,
         [property: JsonPropertyName("can_create_device")] bool CanCreateDevice,
         [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection, [property:JsonPropertyName("client_release")] string? ClientRelease=null,
-        [property:JsonPropertyName("can_delete_connection")] bool CanDeleteConnection=false, CheckService[]? Services=null);
+        [property:JsonPropertyName("can_delete_connection")] bool CanDeleteConnection=false, CheckService[]? Services=null, ReviewItem[]? Reviews=null, ReviewItem[]? Decisions=null);
 
     internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
     {

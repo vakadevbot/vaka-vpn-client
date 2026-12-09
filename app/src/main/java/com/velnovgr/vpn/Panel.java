@@ -389,8 +389,11 @@ final class Panel {
                         262144);
         if (r.status() == 401 || r.status() == 404) return null;
         if (r.status() != 200) throw new IOException("Не удалось загрузить устройства");
-        return new JSONObject(new String(r.body(), StandardCharsets.UTF_8))
-                .put("challenge", data.getString("challenge"));
+        JSONObject view =
+                new JSONObject(new String(r.body(), StandardCharsets.UTF_8))
+                        .put("challenge", data.getString("challenge"));
+        RouteReviews.notifyDevice(context, this, view);
+        return view;
     }
 
     void workspaceAction(String binding, String action, JSONObject arguments) throws Exception {

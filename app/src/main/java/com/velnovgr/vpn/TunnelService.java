@@ -22,10 +22,14 @@ import java.util.concurrent.TimeUnit;
 
 public final class TunnelService extends VpnService {
     private static final String CHANNEL = "tunnel";
-    static volatile boolean running;
+    static volatile boolean running, splitEngine;
     static volatile String activeEndpoint = "", verifiedRoute = "";
     private long nextCheck, episodeStarted;
     static volatile String speed = "";
+
+    record Counters(long connection, long since, long received, long sent) {}
+
+    static volatile Counters counters;
     private long[] lastSample;
     private long lastConnection, nextSample;
     private long[] reportBase;
@@ -34,13 +38,19 @@ public final class TunnelService extends VpnService {
         try {
             if (connectedSince == 0 || verifiedConnection == 0) {
                 speed = "";
+                counters = null;
                 lastSample = reportBase = null;
                 return;
             }
             if (now < nextSample) return;
             nextSample = now + 2000;
             long[] bytes = traffic != null ? traffic.sample : engine.transferBytes();
-            if (bytes == null) return;
+            if (bytes == null) {
+                counters = null;
+                speed = "";
+                return;
+            }
+            counters = new Counters(verifiedConnection, connectedSince, bytes[0], bytes[1]);
             long[] current = {bytes[0], bytes[1], bytes.length == 3 ? bytes[2] : now};
             if (lastSample != null && current[2] == lastSample[2]) return;
             if (lastConnection != verifiedConnection
@@ -78,6 +88,7 @@ public final class TunnelService extends VpnService {
             }
         } catch (Exception ignored) {
             speed = "";
+            counters = null;
             lastSample = reportBase = null;
         }
     }
@@ -311,12 +322,14 @@ public final class TunnelService extends VpnService {
                 if (TrafficTunnel.enabled(policy)) {
                     if (traffic == null) traffic = new TrafficTunnel(this);
                     traffic.apply(configs.get(index), profile.getString("protocol"), policy);
+                    splitEngine = true;
                     if (engine.active()) engine.disconnect();
                 } else {
                     engine.connect(configs.get(index));
                     if (traffic != null) {
                         traffic.close();
                         traffic = null;
+                        splitEngine = false;
                     }
                 }
                 appliedPolicy = policyKey;
@@ -417,6 +430,7 @@ public final class TunnelService extends VpnService {
                         if (traffic != null) {
                             traffic.close();
                             traffic = null;
+                            splitEngine = false;
                         }
                         engine.disconnect();
                     } catch (Exception ignored) {
