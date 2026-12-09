@@ -74,6 +74,11 @@ internal static class PairingUiTest
                 Click(button);
                 if (!shown) throw new Exception("Reset did not present a dialog");
             }
+            var warning=new BindingDialog(window,"Русский VPN");
+            if(warning.ShowDialog()==true || !((TextBlock)warning.FindName("Explanation")).Text.Contains("ненадолго"))
+                throw new Exception("Cancelling a connection switch must return without confirmation");
+            confirm=true;
+            if(new BindingDialog(window,"Русский VPN").ShowDialog()!=true)throw new Exception("Switch action did not confirm");
             Respond(false);
             if (Vault.Read().Device?.Challenge != device.Challenge) throw new Exception("Cancellation cleared the device");
             Respond(true);
@@ -153,6 +158,7 @@ internal static class PairingUiTest
                 throw new Exception("Settings must open the five-section menu");
             var sections=(StackPanel)window.FindName("DetailContent");
             Click((Button)sections.Children[0]);
+            window.UpdateLayout();
             var editor=(TrafficDialog)sections.Children[0];
             if(!((TextBox)editor.FindName("Entries")).IsVisible || !((TextBox)editor.FindName("VpnEntries")).IsVisible)
                 throw new Exception("Both traffic directions must be visible while editing a draft");
