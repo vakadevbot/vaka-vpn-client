@@ -170,6 +170,7 @@ public class DeviceTest {
         field.setAccessible(true);
         var draw = MainActivity.class.getDeclaredMethod("draw");
         draw.setAccessible(true);
+        var openSheet = new java.util.concurrent.atomic.AtomicReference<PresetPicker>();
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
             screen.onActivity(
                     a -> {
@@ -213,12 +214,22 @@ public class DeviceTest {
                             View dialog = sheet.getWindow().getDecorView();
                             assertTrue(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
-                            sheet.dismiss();
-                            assertTrue(find(root, Button.class, "Создать подключение").isShown());
+                            openSheet.set(sheet);
 
                         } catch (Exception ex) {
                             throw new AssertionError(ex);
                         }
+                    });
+            saveScreen("create-connection");
+            screen.onActivity(
+                    a -> {
+                        openSheet.get().cancel();
+                        assertTrue(
+                                find(
+                                                a.getWindow().getDecorView(),
+                                                Button.class,
+                                                "Создать подключение")
+                                        .isShown());
                     });
         } finally {
             panel.vault.clear();
