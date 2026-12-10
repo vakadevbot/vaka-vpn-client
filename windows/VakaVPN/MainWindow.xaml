@@ -48,10 +48,17 @@
     </StackPanel></Border>
     <StackPanel x:Name="WorkspaceCard" Visibility="Collapsed">
       <TextBlock x:Name="WorkspaceTitle" Style="{StaticResource Heading}"/>
-      <Button x:Name="WorkspaceContext" HorizontalAlignment="Left" Padding="9,4" Click="DeviceContext"/>
-      <StackPanel x:Name="WorkspaceOptions"/>
-      <Button x:Name="CreateDevice" Content="Создать устройство" Click="AddDevice"/>
-      <Button x:Name="CreateProfile" Content="＋ Новое подключение" Click="NewConnection"/>
+      <StackPanel x:Name="DeviceLoading" Visibility="Collapsed">
+        <ProgressBar x:Name="DeviceSpinner" Height="3" Margin="0,10" Foreground="#D7B4FF" Background="#35313F"/>
+        <TextBlock x:Name="DeviceStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <Button x:Name="RetryDevice" Content="Повторить загрузку" Click="RetryDeviceLoad"/>
+      </StackPanel>
+      <StackPanel x:Name="WorkspaceActions">
+        <Button x:Name="WorkspaceContext" HorizontalAlignment="Left" Padding="9,4" Click="DeviceContext"/>
+        <StackPanel x:Name="WorkspaceOptions"/>
+        <Button x:Name="CreateDevice" Content="Создать устройство" Click="AddDevice"/>
+        <Button x:Name="CreateProfile" Content="＋ Новое подключение" Click="NewConnection"/>
+      </StackPanel>
     </StackPanel>
     <Button x:Name="ManageConnections" Content="Мои подключения" Click="ShowWorkspace" Visibility="Collapsed"/>
     <StackPanel x:Name="Connection" Visibility="Collapsed" Margin="0,16,0,0">
