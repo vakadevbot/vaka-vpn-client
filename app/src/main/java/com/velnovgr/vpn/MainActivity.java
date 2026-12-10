@@ -37,8 +37,12 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Panel panel;
     DeviceBindingApi deviceApi;
-    private String deviceBinding, deviceStatus;
-    private boolean deviceAccepted;
+    interface ProfileLoader { JSONObject load(String binding, long id) throws Exception; }
+    ProfileLoader selectedProfile;
+    private record ConnectionChoice(long id, String name, boolean connectAfter) {}
+    private ConnectionChoice connectionChoice;
+    private String selectionBinding, selectionStatus;
+    private boolean selectionAccepted;
     private LinearLayout root, card;
     private TextView status, code;
     private Button connect;
@@ -85,6 +89,7 @@ public final class MainActivity extends Activity {
         launchPending = saved == null;
         panel = Panel.get(this);
         deviceApi = panel;
+        selectedProfile = panel::selectedProfile;
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         BackendHealth.schedule(this);
@@ -442,8 +447,8 @@ public final class MainActivity extends Activity {
             if (workspace != null
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
-            if (deviceBinding != null && !deviceBinding.equals(data.optString("challenge")))
-                clearDeviceSelection();
+            if (selectionBinding != null && !selectionBinding.equals(data.optString("challenge")))
+                clearSelection();
             if (picker != null && picker.isShowing()) picker.update(workspace);
             boolean unavailable =
                     displayedHealth.equals("down")
@@ -466,14 +471,17 @@ public final class MainActivity extends Activity {
                 root.addView(
                         info, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, dp(44)));
             }
-            if (deviceBinding != null) {
-                label(card, "Выбор устройства", 26, Color.WHITE, true);
+            if (selectionBinding != null) {
+                if (connectionChoice != null) {
+                    label(card, "Выбор подключения", 14, ACCENT, true);
+                    label(card, connectionChoice.name(), 26, Color.WHITE, true);
+                } else label(card, "Выбор устройства", 26, Color.WHITE, true);
                 if (workspaceBusy) {
                     ProgressBar spinner = new ProgressBar(this);
                     spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
                     card.addView(spinner, dp(30), dp(30));
                 }
-                label(card, deviceStatus, 16, MUTED, false)
+                label(card, selectionStatus, 16, MUTED, false)
                         .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 if (!workspaceBusy)
                     button(card, "Повторить загрузку", false, () -> refreshScreen(true));
@@ -669,13 +677,18 @@ public final class MainActivity extends Activity {
                             selected && available,
                             bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
-                                if (!available || selected || workspaceBusy) return;
+                                if (!available || workspaceBusy) return;
                                 if (!bound) {
                                     chooseDevice(view, args, "Выбираем «" + item.optString("name") + "»…");
                                     return;
                                 }
-                                Runnable apply = () -> applyWorkspace(view, key, args);
-                                if (bound && TunnelService.running)
+                                if (selected && displayedProfile != null
+                                        && displayedProfile.optLong("connection") == item.optLong("id")) {
+                                    openPage(0);
+                                    return;
+                                }
+                                Runnable apply = () -> chooseConnection(view, args, item.optString("name"), false);
+                                if (TunnelService.running)
                                     confirmConnection(item.optString("name"), apply);
                                 else apply.run();
                             });
@@ -785,44 +798,71 @@ public final class MainActivity extends Activity {
         picker.open();
     }
 
-    private void clearDeviceSelection() {
-        deviceBinding = null;
-        deviceStatus = null;
-        deviceAccepted = false;
+    private void clearSelection() {
+        selectionBinding = null;
+        connectionChoice = null;
+        selectionStatus = null;
+        selectionAccepted = false;
         workspaceBusy = false;
     }
 
     private void chooseDevice(JSONObject view, JSONObject args, String status) {
-        if (workspaceBusy || deviceBinding != null) return;
-        deviceBinding = view.optString("challenge");
-        deviceStatus = status;
-        loadDevice(args);
+        if (workspaceBusy || selectionBinding != null) return;
+        selectionBinding = view.optString("challenge");
+        selectionStatus = status;
+        loadSelection(args);
     }
 
-    // After confirmation, every retry only reads the bound device and its connections.
-    private void loadDevice(JSONObject selection) {
-        String binding = deviceBinding;
+    private void chooseConnection(JSONObject view, JSONObject args, String name, boolean connectAfter) {
+        if (workspaceBusy || selectionBinding != null) return;
+        selectionBinding = view.optString("challenge");
+        connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter);
+        selectionAccepted = connectionChoice.id() == view.optLong("selected");
+        selectionStatus = "Сохраняем выбор…";
+        loadSelection(selectionAccepted ? null : args);
+    }
+
+    // After acknowledgement, retry only the read for this binding and selected connection.
+    private void loadSelection(JSONObject selection) {
+        String binding = selectionBinding;
         workspaceBusy = true;
-        if (selection == null) deviceStatus = "Загружаем подключения…";
+        ConnectionChoice choice = connectionChoice;
+        String loading = choice == null ? "Загружаем подключения…" : "Получаем и проверяем профиль VPN…";
+        if (selection == null) selectionStatus = loading;
         draw();
         worker.execute(() -> {
             try {
                 if (selection != null) {
-                    deviceApi.workspaceAction(binding, "device", selection);
+                    deviceApi.workspaceAction(binding, choice == null ? "device" : "connection", selection);
                     runOnUiThread(() -> {
-                        if (isDestroyed() || !binding.equals(deviceBinding)) return;
-                        deviceAccepted = true;
-                        deviceStatus = "Устройство выбрано. Загружаем подключения…";
+                        if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                        selectionAccepted = true;
+                        selectionStatus = choice == null ? "Устройство выбрано. Загружаем подключения…" : loading;
                         draw();
                     });
+                }
+                if (choice != null) {
+                    selectedProfile.load(binding, choice.id());
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                        clearSelection();
+                        choosingConnection = false;
+                        page = 0;
+                        nextPoll = 0;
+                        if (TunnelService.running)
+                            startService(new Intent(this, TunnelService.class).setAction("reload"));
+                        draw();
+                        if (choice.connectAfter() && !TunnelService.running) connectTunnel();
+                    });
+                    return;
                 }
                 JSONObject fresh = deviceApi.workspace();
                 if (fresh == null || !binding.equals(fresh.optString("challenge"))
                         || !fresh.has("device") || fresh.optJSONArray("connections") == null)
                     throw new java.io.IOException("Список подключений пока недоступен");
                 runOnUiThread(() -> {
-                    if (isDestroyed() || !binding.equals(deviceBinding)) return;
-                    clearDeviceSelection();
+                    if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                    clearSelection();
                     workspace = fresh;
                     nextPoll = SystemClock.elapsedRealtime() + 15_000;
                     page = 1;
@@ -830,55 +870,46 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    if (isDestroyed() || !binding.equals(deviceBinding)) return;
+                    if (isDestroyed() || !binding.equals(selectionBinding)) return;
                     workspaceBusy = false;
-                    if (deviceAccepted) {
-                        deviceStatus = "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически.";
+                    if (selectionAccepted) {
+                        selectionStatus = choice == null
+                                ? "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически."
+                                : "Профиль пока недоступен. Повторим загрузку автоматически.";
                         nextPoll = SystemClock.elapsedRealtime() + 5_000;
                     } else {
-                        clearDeviceSelection();
+                        clearSelection();
                         nextPoll = 0;
                     }
                     draw();
-                    if (!deviceAccepted) message(e.getMessage() == null
-                            ? "Не удалось выбрать устройство. Попробуйте ещё раз." : e.getMessage());
+                    if (!selectionAccepted) message(e.getMessage() == null
+                            ? "Не удалось сохранить выбор. Попробуйте ещё раз." : e.getMessage());
                 });
             }
         });
     }
 
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
-        applyWorkspace(view, action, args, false);
-    }
-
-    private void applyWorkspace(
-            JSONObject view, String action, JSONObject args, boolean connectAfter) {
         if (workspaceBusy) return;
         workspaceBusy = true;
         draw();
         worker.execute(
                 () -> {
                     String error = null;
-                    boolean selected = false;
                     try {
-                        if ("connection".equals(action)) {
-                            panel.selectConnection(view.getString("challenge"), args);
-                            selected = true;
-                        } else {
-                            String binding = view.getString("challenge");
-                            panel.workspaceAction(binding, action, args);
-                            if (action.endsWith("/remove")
-                                    && displayedProfile != null
-                                    && action.equals(
-                                            "connections/"
-                                                    + displayedProfile.optLong("connection")
-                                                    + "/remove")
-                                    && panel.forgetProfile(
-                                            binding, displayedProfile.optLong("connection"))) {
-                                AppUpdate.enableVpn(this, false);
-                                startService(
-                                        new Intent(this, TunnelService.class).setAction("stop"));
-                            }
+                        String binding = view.getString("challenge");
+                        panel.workspaceAction(binding, action, args);
+                        if (action.endsWith("/remove")
+                                && displayedProfile != null
+                                && action.equals(
+                                        "connections/"
+                                                + displayedProfile.optLong("connection")
+                                                + "/remove")
+                                && panel.forgetProfile(
+                                        binding, displayedProfile.optLong("connection"))) {
+                            AppUpdate.enableVpn(this, false);
+                            startService(
+                                    new Intent(this, TunnelService.class).setAction("stop"));
                         }
                         workspace = panel.workspace();
                     } catch (Exception e) {
@@ -888,7 +919,6 @@ public final class MainActivity extends Activity {
                                         : e.getMessage();
                     }
                     String problem = error;
-                    boolean done = selected;
                     runOnUiThread(
                             () -> {
                                 workspaceBusy = false;
@@ -897,16 +927,7 @@ public final class MainActivity extends Activity {
                                     guideProgress(2, 3);
                                 if ("connections".equals(action) && picker != null)
                                     picker.finished(problem == null);
-                                if (done) {
-                                    if (TunnelService.running)
-                                        startService(
-                                                new Intent(this, TunnelService.class)
-                                                        .setAction("reload"));
-                                    page = 0;
-                                    choosingConnection = false;
-                                }
                                 draw();
-                                if (done && connectAfter && !TunnelService.running) connectTunnel();
                                 if (problem != null) message(problem);
                             });
                 });
@@ -1332,9 +1353,9 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshScreen(boolean manual) {
-        if (deviceBinding != null) {
+        if (selectionBinding != null) {
             if (manual) swipe.setRefreshing(false);
-            if (!workspaceBusy && deviceAccepted) loadDevice(null);
+            if (!workspaceBusy && selectionAccepted) loadSelection(null);
             return;
         }
         if (manual) {
@@ -1573,11 +1594,8 @@ public final class MainActivity extends Activity {
 
     private void applyReview(JSONObject view, JSONObject row) {
         try {
-            applyWorkspace(
-                    view,
-                    "connection",
-                    new JSONObject().put("connection", row.getLong("connection")),
-                    true);
+            chooseConnection(view, new JSONObject().put("connection", row.getLong("connection")),
+                    row.optString("name", "Подключение"), true);
         } catch (org.json.JSONException e) {
             message("Обновите список подключений");
         }
@@ -2121,7 +2139,7 @@ public final class MainActivity extends Activity {
         if (TunnelService.running || startRequestedUntil > SystemClock.elapsedRealtime())
             startService(new Intent(this, TunnelService.class).setAction("stop"));
         workspace = null;
-        if (deviceBinding != null) clearDeviceSelection();
+        if (selectionBinding != null) clearSelection();
         choosingConnection = false;
         page = 0;
         ++switchSequence;
@@ -2666,7 +2684,7 @@ public final class MainActivity extends Activity {
                     if (!checking
                             && !switching
                             && !workspaceBusy
-                            && (workspace != null || deviceBinding != null || code != null || connect != null)
+                            && (workspace != null || selectionBinding != null || code != null || connect != null)
                             && now >= nextPoll) refreshScreen(false);
                     ui.postDelayed(this, 1000);
                 }
