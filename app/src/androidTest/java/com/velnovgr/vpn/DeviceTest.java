@@ -315,6 +315,75 @@ public class DeviceTest {
         }
     }
 
+    private static void awaitScreen(ActivityScenario<MainActivity> screen,
+            java.util.function.Predicate<View> visible) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + 15_000;
+        var found = new java.util.concurrent.atomic.AtomicBoolean();
+        do {
+            screen.onActivity(a -> found.set(visible.test(a.getWindow().getDecorView())));
+            if (found.get()) return;
+            Thread.sleep(50);
+        } while (android.os.SystemClock.elapsedRealtime() < until);
+        fail("Device selection screen did not advance");
+    }
+
+    @Test
+    public void returningFromBrowserSelectsDeviceAndRetriesOnlyConnections() throws Exception {
+        var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var panel = Panel.get(ctx);
+        panel.vault.clear();
+        ctx.getSharedPreferences("health", Context.MODE_PRIVATE).edit().clear().commit();
+        var posts = new java.util.concurrent.atomic.AtomicInteger();
+        var readsAfterSelection = new java.util.concurrent.atomic.AtomicInteger();
+        var acknowledge = new java.util.concurrent.CountDownLatch(1);
+        var draw = MainActivity.class.getDeclaredMethod("draw");
+        draw.setAccessible(true);
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.moveToState(androidx.lifecycle.Lifecycle.State.STARTED);
+            panel.pair("VakaVPN");
+            String binding = panel.state().getString("challenge");
+            var list = new JSONObject().put("challenge", binding).put("devices", new JSONArray()
+                    .put(new JSONObject().put("id", 7).put("name", "Телефон")));
+            var bound = new JSONObject().put("challenge", binding).put("device", 7)
+                    .put("name", "Телефон").put("connections", new JSONArray());
+            screen.onActivity(a -> {
+                a.deviceApi = new DeviceBindingApi() {
+                    public void workspaceAction(String session, String action, JSONObject args) throws Exception {
+                        assertEquals(binding, session);
+                        assertEquals("device", action);
+                        assertEquals(7, args.getLong("device"));
+                        posts.incrementAndGet();
+                        assertTrue(acknowledge.await(15, java.util.concurrent.TimeUnit.SECONDS));
+                    }
+                    public JSONObject workspace() throws Exception {
+                        if (posts.get() == 0) return list;
+                        if (readsAfterSelection.incrementAndGet() == 1)
+                            throw new java.io.IOException("Временная ошибка");
+                        return bound;
+                    }
+                };
+                try { draw.invoke(a); } catch (Exception e) { throw new AssertionError(e); }
+            });
+            screen.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+            awaitScreen(screen, root -> item(root, "Телефон") != null);
+            screen.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                item(root, "Телефон").performClick();
+                assertNotNull(find(root, android.widget.ProgressBar.class, null));
+                assertNotNull(find(root, android.widget.TextView.class, "Выбираем «Телефон»"));
+                assertNull(item(root, "Телефон"));
+            });
+            acknowledge.countDown();
+            awaitScreen(screen, root -> find(root, Button.class, "Повторить загрузку") != null);
+            awaitScreen(screen, root -> find(root, android.widget.TextView.class, "Пока нет подключений") != null);
+            assertEquals(1, posts.get());
+            assertEquals(2, readsAfterSelection.get());
+        } finally {
+            acknowledge.countDown();
+            panel.vault.clear();
+        }
+    }
+
     @Test
     public void devicePickerUsesServerCapabilities() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();

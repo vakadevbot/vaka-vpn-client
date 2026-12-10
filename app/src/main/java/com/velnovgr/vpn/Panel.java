@@ -29,7 +29,13 @@ import java.util.Locale;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
 
-final class Panel {
+interface DeviceBindingApi {
+    void workspaceAction(String binding, String action, JSONObject arguments) throws Exception;
+
+    JSONObject workspace() throws Exception;
+}
+
+final class Panel implements DeviceBindingApi {
     static final class Denied extends IOException {}
 
     static final class Pending extends IOException {}
@@ -379,7 +385,8 @@ final class Panel {
         }
     }
 
-    JSONObject workspace() throws Exception {
+    @Override
+    public JSONObject workspace() throws Exception {
         JSONObject data = state();
         if (!data.has("secret") || !vault.origin().equals(data.optString("origin"))) return null;
         Reply r =
@@ -396,7 +403,8 @@ final class Panel {
         return view;
     }
 
-    void workspaceAction(String binding, String action, JSONObject arguments) throws Exception {
+    @Override
+    public void workspaceAction(String binding, String action, JSONObject arguments) throws Exception {
         Reply r = feedback(binding, action, arguments);
         if (r.status() == 200) return;
         String reason = "Действие не выполнено (HTTP " + r.status() + ")";

@@ -16,6 +16,10 @@ public partial class MainWindow : Window
     private Panel.Workspace? workspace;
     private bool choosingConnection;
     private string? workspaceVersion;
+    private string? deviceBinding;
+    private bool deviceAccepted, loadingDevice;
+    internal Func<Identity, object, Task> BindDevice = (identity, values) => Panel.WorkspaceAction(identity, "device", values);
+    internal Func<Identity, CancellationToken, Task<Panel.Workspace?>> ReadDevice = Panel.GetWorkspace;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
     private readonly SemaphoreSlim operation = new(1, 1);
@@ -296,7 +300,8 @@ public partial class MainWindow : Window
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
         Setup.Visibility = Visible(!warning && state.Device == null);
-        bool choosing = !warning && workspace != null && (page==1 || choosingConnection || profile == null);
+        if (deviceBinding != state.Device?.Challenge) deviceBinding = null;
+        bool choosing = deviceBinding != null || workspace != null && (profile == null || !warning && (page==1 || choosingConnection));
         DrawWorkspace(choosing);
         Pending.Visibility = Visible(!warning && !choosing && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
@@ -359,13 +364,20 @@ public partial class MainWindow : Window
         finally { busy = false; operation.Release(); Draw(); }
     }
 
-    private async Task Refresh() => await Run(async () => {
-        using var source = new CancellationTokenSource();
-        polling = source;
-        try { await Refresh(source.Token); }
-        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
-        finally { polling = null; }
-    });
+    private async Task Refresh()
+    {
+        if (deviceBinding != null) {
+            if (deviceAccepted && !loadingDevice) await LoadDevice(null);
+            return;
+        }
+        await Run(async () => {
+            using var source = new CancellationTokenSource();
+            polling = source;
+            try { await Refresh(source.Token); }
+            catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+            finally { polling = null; }
+        });
+    }
 
     private async Task Refresh(CancellationToken token) {
         var before = health;
@@ -474,8 +486,19 @@ public partial class MainWindow : Window
     {
         WorkspaceCard.Visibility = Visible(open);
         ManageConnections.Visibility = Visible(workspace != null && profile != null && !open);
+        DeviceLoading.Visibility = Visible(deviceBinding != null);
+        DeviceSpinner.Visibility = Visible(loadingDevice);
+        DeviceSpinner.IsIndeterminate = loadingDevice;
+        RetryDevice.Visibility = Visible(deviceAccepted && !loadingDevice);
+        WorkspaceActions.Visibility = Visible(deviceBinding == null);
+        if (deviceBinding != null) {
+            WorkspaceCard.IsEnabled = true;
+            WorkspaceTitle.Text = "Выбор устройства";
+            workspaceVersion = null;
+            return;
+        }
         if (!open || workspace is not {} view) { workspaceVersion = null; return; }
-        WorkspaceCard.IsEnabled = !busy;
+        WorkspaceCard.IsEnabled = !busy || view.Device == null && polling != null;
         var snapshot = JsonSerializer.Serialize(view);
         if (workspaceVersion == snapshot) return;
         workspaceVersion = snapshot;
@@ -483,7 +506,7 @@ public partial class MainWindow : Window
         WorkspaceContext.Content=view.Name+"  ⌄";WorkspaceContext.Visibility=Visible(view.Device!=null);
         WorkspaceOptions.Children.Clear();
         foreach (var device in view.Devices ?? [])
-            Row(WorkspaceOptions,device.Name,"","desktop","›",()=>_ = ChangeWorkspace("device",new {device=device.Id}));
+            Row(WorkspaceOptions,device.Name,"","desktop","›",()=>_ = ChooseDevice(new {device=device.Id}, $"Выбираем «{device.Name}»…"));
         foreach(var request in view.Reviews ?? []) {
             if(!request.Visible)continue;
             var rejected=request.Status=="rejected";
@@ -573,7 +596,52 @@ public partial class MainWindow : Window
 
         },wait:true);
     }
-    private async void AddDevice(object sender, RoutedEventArgs args) => await ChangeWorkspace("device", new { });
+    private async Task ChooseDevice(object values, string status)
+    {
+        if (deviceBinding != null || state.Device is not {} device || installingUpdate) return;
+        deviceBinding = device.Challenge;
+        deviceAccepted = false;
+        DeviceStatus.Text = status;
+        polling?.Cancel();
+        await LoadDevice(values);
+    }
+
+    private async Task LoadDevice(object? selection)
+    {
+        if (loadingDevice || installingUpdate || state.Device is not {} device || deviceBinding != device.Challenge) return;
+        loadingDevice = true;
+        if (selection == null) DeviceStatus.Text = "Загружаем подключения…";
+        Draw();
+        try {
+            await Run(async () => {
+                if (state.Device?.Challenge != device.Challenge) return;
+                if (selection != null) {
+                    await BindDevice(device, selection);
+                    deviceAccepted = true;
+                    DeviceStatus.Text = "Устройство выбрано. Загружаем подключения…";
+                }
+                var fresh = await ReadDevice(device, CancellationToken.None);
+                if (fresh?.Device == null || fresh.Connections == null)
+                    throw new InvalidDataException("Список подключений пока недоступен");
+                workspace = fresh;
+                page = 1;
+                deviceBinding = null;
+            }, wait:true);
+        } finally {
+            loadingDevice = false;
+            if (deviceBinding == device.Challenge && deviceAccepted) {
+                DeviceStatus.Text = "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически.";
+                nextCheck = DateTime.UtcNow.AddSeconds(5);
+            } else {
+                deviceBinding = null;
+                nextCheck = DateTime.MinValue;
+            }
+            Draw();
+        }
+    }
+
+    private async void RetryDeviceLoad(object sender, RoutedEventArgs args) => await LoadDevice(null);
+    private async void AddDevice(object sender, RoutedEventArgs args) => await ChooseDevice(new { }, "Создаём устройство…");
     private readonly Dictionary<string,string> newAnswers = new();
     private static bool DrawParameters(W.Panel panel, RouteParameter[]? fields, Dictionary<string,string> answers, Action render) {
         bool complete=true;

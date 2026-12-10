@@ -102,6 +102,7 @@ internal static class PairingUiTest
         app.Resources = new ResourceDictionary { Source = new Uri("/VakaVPN;component/Theme.xaml", UriKind.Relative) };
         Vault.Save(original with { Device = device });
         try {
+            CheckDeviceSelection();
             var window = new MainWindow();
             var menu=OpenTrayMenu(window);
             if(menu.Items.OfType<Forms.ToolStripMenuItem>().Single(i=>i.Text=="Подключить VPN").Enabled)
@@ -199,6 +200,38 @@ internal static class PairingUiTest
         finally { Vault.Save(original); app.Shutdown(); }
     }
     private static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static void CheckDeviceSelection()
+    {
+        var window = new MainWindow();
+        try {
+            var members = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var view = new VakaVPN.Panel.Workspace(null, null, null, [new(7, "Телефон")], null, null, true, false);
+            typeof(MainWindow).GetField("workspace", members)!.SetValue(window, view);
+            typeof(MainWindow).GetMethod("Draw", members)!.Invoke(window, null);
+            var acknowledge = new TaskCompletionSource();
+            int posts = 0, reads = 0;
+            window.BindDevice = (_, _) => { posts++; return acknowledge.Task; };
+            window.ReadDevice = (_, _) => ++reads == 1
+                ? Task.FromException<VakaVPN.Panel.Workspace?>(new System.IO.IOException("Read timed out"))
+                : Task.FromResult<VakaVPN.Panel.Workspace?>(view with {Device=7, Name="Телефон", Devices=null, Connections=[]});
+            var rows = (StackPanel)window.FindName("WorkspaceOptions");
+            Click((Button)rows.Children[0]);
+            var spinner = (ProgressBar)window.FindName("DeviceSpinner");
+            var status = (TextBlock)window.FindName("DeviceStatus");
+            if (!spinner.IsIndeterminate || !status.Text.Contains("Телефон") || posts!=1)
+                throw new Exception("Device selection needs immediate progress");
+            acknowledge.SetResult();
+            window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
+            var retry = (Button)window.FindName("RetryDevice");
+            if (retry.Visibility != Visibility.Visible || !status.Text.Contains("Устройство выбрано"))
+                throw new Exception("Confirmed selection must expose read-only retry");
+            Click(retry);
+            if (((TextBlock)window.FindName("WorkspaceTitle")).Text != "Подключения" || reads!=2 || posts!=1)
+                throw new Exception("Retry must open connections without another device mutation");
+        }
+        finally { window.ExitClient(); }
+    }
 
     private static void CheckDialLayout()
     {
