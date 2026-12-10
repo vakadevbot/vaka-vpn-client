@@ -16,9 +16,11 @@ public partial class MainWindow : Window
     private Panel.Workspace? workspace;
     private bool choosingConnection;
     private string? workspaceVersion;
-    private string? deviceBinding;
-    private bool deviceAccepted, loadingDevice;
-    internal Func<Identity, object, Task> BindDevice = (identity, values) => Panel.WorkspaceAction(identity, "device", values);
+    private string? selectionBinding;
+    private bool selectionAccepted, loadingSelection;
+    internal Func<Identity, string, object, Task> WriteSelection = Panel.WorkspaceAction;
+    private Panel.ConnectionItem? connectionChoice;
+    private bool keepSelectedTunnel;
     internal Func<Identity, CancellationToken, Task<Panel.Workspace?>> ReadDevice = Panel.GetWorkspace;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
@@ -300,8 +302,8 @@ public partial class MainWindow : Window
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
         Setup.Visibility = Visible(!warning && state.Device == null);
-        if (deviceBinding != state.Device?.Challenge) deviceBinding = null;
-        bool choosing = deviceBinding != null || workspace != null && (profile == null || !warning && (page==1 || choosingConnection));
+        if (selectionBinding != state.Device?.Challenge) { selectionBinding = null; connectionChoice = null; }
+        bool choosing = selectionBinding != null || workspace != null && (profile == null || !warning && (page==1 || choosingConnection));
         DrawWorkspace(choosing);
         Pending.Visibility = Visible(!warning && !choosing && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
@@ -366,8 +368,8 @@ public partial class MainWindow : Window
 
     private async Task Refresh()
     {
-        if (deviceBinding != null) {
-            if (deviceAccepted && !loadingDevice) await LoadDevice(null);
+        if (selectionBinding != null) {
+            if (selectionAccepted && !loadingSelection) await LoadSelection(null);
             return;
         }
         await Run(async () => {
@@ -486,19 +488,19 @@ public partial class MainWindow : Window
     {
         WorkspaceCard.Visibility = Visible(open);
         ManageConnections.Visibility = Visible(workspace != null && profile != null && !open);
-        DeviceLoading.Visibility = Visible(deviceBinding != null);
-        DeviceSpinner.Visibility = Visible(loadingDevice);
-        DeviceSpinner.IsIndeterminate = loadingDevice;
-        RetryDevice.Visibility = Visible(deviceAccepted && !loadingDevice);
-        WorkspaceActions.Visibility = Visible(deviceBinding == null);
-        if (deviceBinding != null) {
+        DeviceLoading.Visibility = Visible(selectionBinding != null);
+        DeviceSpinner.Visibility = Visible(loadingSelection);
+        DeviceSpinner.IsIndeterminate = loadingSelection;
+        RetryDevice.Visibility = Visible(selectionAccepted && !loadingSelection);
+        WorkspaceActions.Visibility = Visible(selectionBinding == null);
+        if (selectionBinding != null) {
             WorkspaceCard.IsEnabled = true;
-            WorkspaceTitle.Text = "Выбор устройства";
+            WorkspaceTitle.Text = connectionChoice?.Name ?? "Выбор устройства";
             workspaceVersion = null;
             return;
         }
         if (!open || workspace is not {} view) { workspaceVersion = null; return; }
-        WorkspaceCard.IsEnabled = !busy || view.Device == null && polling != null;
+        WorkspaceCard.IsEnabled = !busy || polling != null;
         var snapshot = JsonSerializer.Serialize(view);
         if (workspaceVersion == snapshot) return;
         workspaceVersion = snapshot;
@@ -518,7 +520,7 @@ public partial class MainWindow : Window
             bool selected=view.Selected==c.Id;
             string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : "AmneziaWG " + c.Protocol;
             var row = Row(WorkspaceOptions, c.Name, c.Selectable ? path : "Недоступно · " + path,
-                "link", selected ? "✓" : "○", () => { if (!selected && c.Selectable) _ = ChooseConnection(view, c); }, selected && c.Selectable);
+                "link", selected ? "✓" : "○", () => { if (c.Selectable) _ = ChooseConnection(view, c); }, selected && c.Selectable);
             if (!c.Selectable) {
                 row.IsEnabled = false;
                 row.Opacity = 0.72;
@@ -568,22 +570,19 @@ public partial class MainWindow : Window
     }
 
     private async Task ChooseConnection(Panel.Workspace selectedWorkspace, Panel.ConnectionItem next){
-        if(!next.Selectable || state.Device is not {} device || workspace?.Device!=selectedWorkspace.Device)return;
-        bool keepVpnOn=Amnezia.IsActive(Amnezia.Status());
-        if(keepVpnOn && new BindingDialog(this,next.Name).ShowDialog()!=true)return;
+        if (selectionBinding != null || installingUpdate || !next.Selectable || state.Device is not {} device
+                || workspace?.Device != selectedWorkspace.Device) return;
+        bool accepted = selectedWorkspace.Selected == next.Id;
+        if (accepted && profile?.Connection == next.Id) { OpenPage(0); return; }
+        bool active = Amnezia.IsActive(Amnezia.Status());
+        if (active && new BindingDialog(this, next.Name).ShowDialog() != true) return;
+        selectionBinding = device.Challenge;
+        selectionAccepted = accepted;
+        connectionChoice = next;
+        keepSelectedTunnel = active;
+        DeviceStatus.Text = "Сохраняем выбор…";
         polling?.Cancel();
-        await Run(async()=>{
-            if(state.Device?.Challenge!=device.Challenge || workspace?.Device!=selectedWorkspace.Device)return;
-            var identity=state.Device;
-            Message.Text="Переключаем на «"+next.Name+"»…";
-            await Panel.WorkspaceAction(identity!,"connection",new {connection=next.Id});
-            entryApplyPaused=false;
-            await SyncDevice(identity!,CancellationToken.None,expectedConnection:next.Id,keepVpnOn:keepVpnOn);
-            if(profile?.Connection!=next.Id)throw new InvalidDataException("Выбранное подключение недоступно");
-            selectedEntryIndex=0;
-            Message.Text="";OpenPage(0);
-            workspace=await Panel.GetWorkspace(identity!,CancellationToken.None);
-        },wait:true);
+        await LoadSelection(accepted ? null : new {connection=next.Id});
     }
 
     private async Task ChangeWorkspace(string path, object values)
@@ -598,49 +597,65 @@ public partial class MainWindow : Window
     }
     private async Task ChooseDevice(object values, string status)
     {
-        if (deviceBinding != null || state.Device is not {} device || installingUpdate) return;
-        deviceBinding = device.Challenge;
-        deviceAccepted = false;
+        if (selectionBinding != null || state.Device is not {} device || installingUpdate) return;
+        selectionBinding = device.Challenge;
+        selectionAccepted = false;
         DeviceStatus.Text = status;
         polling?.Cancel();
-        await LoadDevice(values);
+        await LoadSelection(values);
     }
 
-    private async Task LoadDevice(object? selection)
+    private async Task LoadSelection(object? selection)
     {
-        if (loadingDevice || installingUpdate || state.Device is not {} device || deviceBinding != device.Challenge) return;
-        loadingDevice = true;
-        if (selection == null) DeviceStatus.Text = "Загружаем подключения…";
+        if (loadingSelection || installingUpdate || state.Device is not {} device || selectionBinding != device.Challenge) return;
+        loadingSelection = true;
+        var choice = connectionChoice;
+        string reading = choice == null ? "Загружаем подключения…" : "Получаем и проверяем профиль VPN…";
+        if (selection == null) DeviceStatus.Text = reading;
         Draw();
         try {
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
                 if (selection != null) {
-                    await BindDevice(device, selection);
-                    deviceAccepted = true;
-                    DeviceStatus.Text = "Устройство выбрано. Загружаем подключения…";
+                    await WriteSelection(device, choice == null ? "device" : "connection", selection);
+                    selectionAccepted = true;
+                    DeviceStatus.Text = choice == null ? "Устройство выбрано. Загружаем подключения…" : reading;
+                }
+                if (choice != null) {
+                    entryApplyPaused = false;
+                    await SyncDevice(device, CancellationToken.None, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
+                    if (profile?.Connection != choice.Id)
+                        throw new InvalidDataException("Панель ещё не подтвердила профиль");
+                    if (workspace != null) workspace = workspace with { Selected = choice.Id };
+                    selectedEntryIndex = 0;
+                    selectionBinding = null;
+                    connectionChoice = null;
+                    OpenPage(0);
+                    return;
                 }
                 var fresh = await ReadDevice(device, CancellationToken.None);
                 if (fresh?.Device == null || fresh.Connections == null)
                     throw new InvalidDataException("Список подключений пока недоступен");
                 workspace = fresh;
                 page = 1;
-                deviceBinding = null;
+                selectionBinding = null;
             }, wait:true);
         } finally {
-            loadingDevice = false;
-            if (deviceBinding == device.Challenge && deviceAccepted) {
-                DeviceStatus.Text = "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически.";
+            loadingSelection = false;
+            if (selectionBinding == device.Challenge && selectionAccepted) {
+                DeviceStatus.Text = choice == null ? "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически."
+                    : "Не удалось применить профиль. Повторим автоматически.";
                 nextCheck = DateTime.UtcNow.AddSeconds(5);
             } else {
-                deviceBinding = null;
+                selectionBinding = null;
+                connectionChoice = null;
                 nextCheck = DateTime.MinValue;
             }
             Draw();
         }
     }
 
-    private async void RetryDeviceLoad(object sender, RoutedEventArgs args) => await LoadDevice(null);
+    private async void RetryDeviceLoad(object sender, RoutedEventArgs args) => await LoadSelection(null);
     private async void AddDevice(object sender, RoutedEventArgs args) => await ChooseDevice(new { }, "Создаём устройство…");
     private readonly Dictionary<string,string> newAnswers = new();
     private static bool DrawParameters(W.Panel panel, RouteParameter[]? fields, Dictionary<string,string> answers, Action render) {

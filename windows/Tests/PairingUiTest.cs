@@ -211,7 +211,7 @@ internal static class PairingUiTest
             typeof(MainWindow).GetMethod("Draw", members)!.Invoke(window, null);
             var acknowledge = new TaskCompletionSource();
             int posts = 0, reads = 0;
-            window.BindDevice = (_, _) => { posts++; return acknowledge.Task; };
+            window.WriteSelection = (_, _, _) => { posts++; return acknowledge.Task; };
             window.ReadDevice = (_, _) => ++reads == 1
                 ? Task.FromException<VakaVPN.Panel.Workspace?>(new System.IO.IOException("Read timed out"))
                 : Task.FromResult<VakaVPN.Panel.Workspace?>(view with {Device=7, Name="Телефон", Devices=null, Connections=[]});
@@ -229,6 +229,18 @@ internal static class PairingUiTest
             Click(retry);
             if (((TextBlock)window.FindName("WorkspaceTitle")).Text != "Подключения" || reads!=2 || posts!=1)
                 throw new Exception("Retry must open connections without another device mutation");
+            var ready = view with { Device=7, Devices=null, Connections=[new(9,"Личное","Active","1")] };
+            typeof(MainWindow).GetField("workspace", members)!.SetValue(window, ready);
+            typeof(MainWindow).GetMethod("Draw", members)!.Invoke(window, null);
+            var saving = new TaskCompletionSource();
+            window.WriteSelection = (_, path, _) => path == "connection" ? saving.Task : throw new Exception(path);
+            Click((Button)rows.Children[0]);
+            if (!spinner.IsIndeterminate || ((TextBlock)window.FindName("WorkspaceTitle")).Text != "Личное")
+                throw new Exception("Connection picker must immediately show the pending connection");
+            saving.SetException(new System.IO.IOException("Выбор отклонён"));
+            window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
+            if (((TextBlock)window.FindName("Message")).Text != "Выбор отклонён" || spinner.IsIndeterminate)
+                throw new Exception("A rejected selection must restore the picker and explain the error");
         }
         finally { window.ExitClient(); }
     }

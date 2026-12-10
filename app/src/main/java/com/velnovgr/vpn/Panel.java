@@ -452,10 +452,11 @@ final class Panel implements DeviceBindingApi {
         }
     }
 
-    JSONObject selectConnection(String challenge, JSONObject args) throws Exception {
+    JSONObject selectedProfile(String challenge, long connection) throws Exception {
         synchronized (profileRequests) {
-            workspaceAction(challenge, "connection", args);
-            return fetchProfile(args.getLong("connection"));
+            if (!challenge.equals(state().optString("challenge")))
+                throw new IOException("Привязка изменилась");
+            return fetchProfile(connection);
         }
     }
 

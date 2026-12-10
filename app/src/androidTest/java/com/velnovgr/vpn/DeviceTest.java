@@ -345,8 +345,19 @@ public class DeviceTest {
             var list = new JSONObject().put("challenge", binding).put("devices", new JSONArray()
                     .put(new JSONObject().put("id", 7).put("name", "Телефон")));
             var bound = new JSONObject().put("challenge", binding).put("device", 7)
-                    .put("name", "Телефон").put("connections", new JSONArray());
+                    .put("name", "Телефон").put("selected", 9).put("connections", new JSONArray().put(new JSONObject()
+                            .put("id",9).put("name","Личное").put("status","Active").put("protocol","1")));
+            var profiles = new java.util.concurrent.atomic.AtomicInteger();
             screen.onActivity(a -> {
+                a.selectedProfile = (session, id) -> {
+                    assertEquals(binding, session);
+                    assertEquals(9, id);
+                    if (profiles.incrementAndGet() == 1) throw new java.io.IOException("Повтор");
+                    var profile = new JSONObject().put("challenge", binding).put("connection", id)
+                            .put("device", "Телефон").put("protocol", "1").put("route", new JSONArray().put("RU"));
+                    panel.vault.save(panel.state().put("profile", profile));
+                    return profile;
+                };
                 a.deviceApi = new DeviceBindingApi() {
                     public void workspaceAction(String session, String action, JSONObject args) throws Exception {
                         assertEquals(binding, session);
@@ -375,9 +386,18 @@ public class DeviceTest {
             });
             acknowledge.countDown();
             awaitScreen(screen, root -> find(root, Button.class, "Повторить загрузку") != null);
-            awaitScreen(screen, root -> find(root, android.widget.TextView.class, "Пока нет подключений") != null);
+            awaitScreen(screen, root -> item(root, "Личное") != null);
+            screen.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                item(root, "Личное").performClick();
+                assertNotNull(find(root, android.widget.TextView.class, "Получаем и проверяем профиль VPN"));
+            });
+            awaitScreen(screen, root -> find(root, Button.class, "Повторить загрузку") != null);
+            screen.onActivity(a -> find(a.getWindow().getDecorView(), Button.class, "Повторить загрузку").performClick());
+            awaitScreen(screen, root -> root.findViewById(R.id.orbit_dial) != null);
+            assertEquals(2, profiles.get());
             assertEquals(1, posts.get());
-            assertEquals(2, readsAfterSelection.get());
+            assertTrue(readsAfterSelection.get() >= 2);
         } finally {
             acknowledge.countDown();
             panel.vault.clear();
