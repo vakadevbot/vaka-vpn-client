@@ -673,7 +673,7 @@ public final class MainActivity extends Activity {
                     choiceRow(
                             card,
                             item.getString("name"),
-                            available ? subtitle : "Недоступно · " + subtitle,
+                            available ? subtitle : ("Revoked".equals(item.optString("status")) ? "Доступ отозван · " : "Недоступно · ") + subtitle,
                             selected && available,
                             bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
@@ -742,9 +742,8 @@ public final class MainActivity extends Activity {
                     () ->
                             confirmAction(
                                     "Удалить «" + name + "»?",
-                                    "Конфиг этого подключения перестанет работать на всех"
-                                            + " устройствах.",
-                                    "Удалить",
+                                    "Устройство «" + view.optString("name") + "». Подключение и его ключи будут удалены навсегда. Остальные подключения сохранятся.",
+                                    "Удалить навсегда",
                                     () -> {
                                         sheet.dismiss();
                                         applyWorkspace(
@@ -763,14 +762,9 @@ public final class MainActivity extends Activity {
         box.setBackground(shape(CARD, 18));
         label(box, title, 22, Color.WHITE, true);
         label(box, description, 15, MUTED, false);
-        button(
-                box,
-                action,
-                true,
-                () -> {
-                    dialog.dismiss();
-                    apply.run();
-                });
+        Runnable confirmed = () -> { dialog.dismiss(); apply.run(); };
+        if ("Удалить навсегда".equals(action)) destructiveButton(box, action, confirmed);
+        else button(box, action, true, confirmed);
         button(box, "Отмена", false, dialog::dismiss);
         showDialog(dialog, box);
     }
