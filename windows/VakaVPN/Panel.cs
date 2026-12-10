@@ -29,9 +29,9 @@ internal sealed record TrafficPolicy(
 }
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null,string? ConnectionName=null,string? ExitAddress=null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null,string? ConnectionName=null,string? ExitAddress=null, [property:JsonPropertyName("default_traffic_preset")] string? DefaultTrafficPreset=null);
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null, [property:JsonPropertyName("default_traffic_preset")] string? DefaultTrafficPreset=null);
 internal sealed class CatalogOnly(Catalog catalog) : Exception
 {
     internal Catalog Value { get; } = catalog;
@@ -44,9 +44,26 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
 internal sealed record TunnelSession(string Binding, long Connection, DateTimeOffset Since);
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null)
 {
     internal string Address => Override ?? Channel.Origin;
+    internal bool OwnsTraffic => CustomTraffic ?? (Traffic is { } p &&
+        (p.Split || p.Id != null || p.Name != "Свои правила" || !p.KillSwitch ||
+         new[] {p.Sites, p.VpnSites, p.WindowsApps, p.VpnWindowsApps, p.AndroidApps, p.VpnAndroidApps}
+             .Any(rules => rules is { Length: > 0 })));
+
+    internal Saved WithTrafficDefault(Profile? profile)
+    {
+        if (OwnsTraffic) return this;
+        TrafficPolicy? preset = profile?.DefaultTrafficPreset is string id
+            ? profile.TrafficPresets?.FirstOrDefault(item => item.Id == id) : null;
+        bool kill = Traffic?.KillSwitch == true;
+        var effective = preset != null ? preset with { Split = true, KillSwitch = kill } :
+            kill ? new TrafficPolicy(KillSwitch: true) : null;
+        if (JsonSerializer.Serialize(effective, Vault.Json) == JsonSerializer.Serialize(Traffic, Vault.Json))
+            return this;
+        return this with { Traffic = effective, CustomTraffic = false };
+    }
 }
 
 internal static class Vault

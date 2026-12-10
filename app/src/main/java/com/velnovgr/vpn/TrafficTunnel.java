@@ -1,6 +1,7 @@
 package com.velnovgr.vpn;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
@@ -10,6 +11,7 @@ import android.os.ParcelFileDescriptor;
 import android.system.Os;
 import android.system.OsConstants;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.*;
@@ -34,8 +36,35 @@ final class TrafficTunnel implements AutoCloseable {
     }
 
     static JSONObject settings(Context c) throws Exception {
-        return new JSONObject(
-                c.getSharedPreferences("traffic", Context.MODE_PRIVATE).getString("rules", "{}"));
+        return settings(c, Panel.get(c).state().optJSONObject("profile"));
+    }
+
+    static JSONObject settings(Context c, JSONObject profile) throws Exception {
+        SharedPreferences store = c.getSharedPreferences("traffic", Context.MODE_PRIVATE);
+        JSONObject local = new JSONObject(store.getString("rules", "{}"));
+        boolean custom = store.getBoolean("custom_rules", hasLocalRules(local));
+        boolean kill = store.getBoolean("kill_switch", local.optBoolean("kill_switch"));
+        if (!custom && profile != null && !profile.isNull("default_traffic_preset")) {
+            String id = profile.getString("default_traffic_preset");
+            JSONArray presets = profile.optJSONArray("traffic_presets");
+            for (int i = 0; presets != null && i < presets.length(); i++) {
+                JSONObject preset = presets.getJSONObject(i);
+                if (id.equals(preset.optString("id"))) {
+                    return new JSONObject(preset.toString()).put("split", true).put("kill_switch", kill);
+                }
+            }
+        }
+        return local.put("kill_switch", kill);
+    }
+
+    private static boolean hasLocalRules(JSONObject policy) {
+        // Older versions saved the Kill Switch in the same object as the split rules.
+        if (policy.has("id") || policy.has("split")) return true;
+        for (String key : new String[] {"sites", "vpn_sites", "android_apps", "vpn_android_apps",
+                "windows_apps", "vpn_windows_apps"}) {
+            if (policy.has(key)) return true;
+        }
+        return false;
     }
 
     static boolean enabled(JSONObject settings) {

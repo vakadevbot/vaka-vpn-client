@@ -33,6 +33,10 @@ public partial class BindingDialog : Window
         Title = Heading.Text = title;
         Explanation.Text = explanation;
         ConfirmAction.Content = confirm;
+        if (confirm == "Удалить навсегда") {
+            ConfirmAction.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(229,160,170));
+            ConfirmAction.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(48,23,29));
+        }
     }
 
     private void Confirm(object sender, RoutedEventArgs e) => DialogResult = true;

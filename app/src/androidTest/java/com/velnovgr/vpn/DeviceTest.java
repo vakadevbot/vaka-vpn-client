@@ -53,6 +53,33 @@ public class DeviceTest {
     }
 
     @Test
+    public void inheritedTrafficPreservesKillSwitchAndLocalRules() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var store = ctx.getSharedPreferences("traffic", Context.MODE_PRIVATE);
+        var original = store.getAll();
+        try {
+            store.edit().clear().putString("rules", "{\"kill_switch\":true}").commit();
+            JSONObject profile = new JSONObject().put("default_traffic_preset", "work")
+                    .put("traffic_presets", new JSONArray().put(new JSONObject()
+                            .put("id", "work").put("sites", new JSONArray().put("*.ru"))));
+            var inherited = TrafficTunnel.settings(ctx, profile);
+            assertTrue(inherited.getBoolean("split"));
+            assertTrue(inherited.getBoolean("kill_switch"));
+            assertEquals("*.ru", inherited.getJSONArray("sites").getString(0));
+            assertFalse(TrafficTunnel.settings(ctx, null).optBoolean("split"));
+            store.edit().putString("rules", "{\"split\":false}").commit();
+            assertFalse(TrafficTunnel.settings(ctx, profile).getBoolean("split"));
+            store.edit().putBoolean("custom_rules", true).putString("rules", "{}").commit();
+            assertFalse(TrafficTunnel.settings(ctx, profile).optBoolean("split"));
+        } finally {
+            var restore = store.edit().clear();
+            original.forEach((k,v) -> { if (v instanceof Boolean flag) restore.putBoolean(k,flag);
+                else if (v instanceof String text) restore.putString(k,text); });
+            restore.commit();
+        }
+    }
+
+    @Test
     public void verifiedUpgradeIsReusedOnRetryWithoutDownloading() throws Exception {
         var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         var fixture = new java.io.File(ctx.getFilesDir(), "fixture-upgrade.apk");

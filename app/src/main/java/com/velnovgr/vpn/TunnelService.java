@@ -312,7 +312,7 @@ public final class TunnelService extends VpnService {
             int retained = configs.indexOf(applied);
             if (retained >= 0) index = retained;
             else if (index >= configs.size()) index = 0;
-            JSONObject policy = TrafficTunnel.settings(this);
+            JSONObject policy = TrafficTunnel.settings(this, profile);
             String policyKey = policy.toString();
             if (!configs.get(index).equals(applied) || !appliedPolicy.equals(policyKey)) {
                 connectedSince = 0;

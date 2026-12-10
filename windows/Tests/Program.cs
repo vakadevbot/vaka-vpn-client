@@ -21,6 +21,15 @@ Require(d.Challenge.Length == 64 && !Panel.Pairing(d).AbsoluteUri.Contains(d.Sec
 string conf = $"[Interface]\nPrivateKey = {Key()}\nAddress = 192.0.2.200/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs = 192.0.2.201/32\nEndpoint = 127.0.0.1:51892";
 using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 var p = new Profile(1,"amneziawg-conf","3.1",d.Challenge,1234,"Ada","Office",conf,["127.0.0.1:51893"]);
+var template = new TrafficPolicy("Работа", "work", Sites: ["*.ru"]);
+var defaults = p with { DefaultTrafficPreset = "work", TrafficPresets = [template] };
+var onlyKill = new Saved(new Channel(1, d.Origin), Traffic: new TrafficPolicy(KillSwitch: true));
+var inherited = onlyKill.WithTrafficDefault(defaults);
+Require(inherited.Traffic is { Split:true, KillSwitch:true, Id:"work" }, "Apply default while keeping Kill Switch");
+Require(inherited.WithTrafficDefault(p).Traffic is { Split:false, KillSwitch:true }, "Clear retired default");
+Require(ReferenceEquals(inherited,inherited.WithTrafficDefault(defaults)), "Unchanged default does not reconnect");
+var manual = inherited with { Traffic = new TrafficPolicy(), CustomTraffic = true };
+Require(ReferenceEquals(manual,manual.WithTrafficDefault(defaults)), "Respect explicitly empty rules");
 var content = JsonSerializer.SerializeToUtf8Bytes(p,Vault.Json);
 var env = new Envelope(B64(signer.ExportSubjectPublicKeyInfo()),B64(content),B64(signer.SignData(content, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
 Require(Panel.Verify(d,env).Device == "Office","Signed profile");

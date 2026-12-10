@@ -583,10 +583,11 @@ final class TrafficSheet {
                             try {
                                 if (TrafficTunnel.enabled(draft))
                                     TrafficTunnel.validate(host, policy);
-                                if (!host.getSharedPreferences("traffic", Context.MODE_PRIVATE)
-                                        .edit()
-                                        .putString("rules", policy)
-                                        .commit()) throw new java.io.IOException();
+                                SharedPreferences.Editor change =
+                                        host.getSharedPreferences("traffic", Context.MODE_PRIVATE).edit();
+                                if (killOnly) change.putBoolean("kill_switch", draft.optBoolean("kill_switch"));
+                                else change.putString("rules", policy).putBoolean("custom_rules", true);
+                                if (!change.commit()) throw new java.io.IOException();
                                 host.runOnUiThread(
                                         () -> {
                                             if (dialog.isShowing()) {

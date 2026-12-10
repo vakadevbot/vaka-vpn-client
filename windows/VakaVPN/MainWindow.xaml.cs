@@ -105,7 +105,26 @@ public partial class MainWindow : Window
     }
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
-    private void Save(Saved next) { Vault.Save(next); state = next; }
+    private void Save(Saved next) {
+        if (state.Device?.Challenge != next.Device?.Challenge ||
+            (state.Device?.Envelope != null && next.Device?.Envelope == null))
+            next = next.WithTrafficDefault(null);
+        Vault.Save(next); state = next;
+    }
+
+    private async Task ApplyTrafficDefault(Profile current) {
+        var next = state.WithTrafficDefault(current);
+        if (ReferenceEquals(next, state)) return;
+        var previous = state.Traffic;
+        Save(next);
+        try {
+            if (Amnezia.IsActive(Amnezia.Status()) && !state.ApplyEntry)
+                await Task.Run(() => ApplyConfirmedRoute(current, false));
+        } catch {
+            Save(state with { Traffic = previous, CustomTraffic = false });
+            throw;
+        }
+    }
     private bool entryApplyPaused, refreshingCatalog;
     private string? targetPreset;
     private Guid? switchOperation, sentOperation;
@@ -428,8 +447,9 @@ public partial class MainWindow : Window
         } catch (CatalogOnly metadata) when (profile != null) {
             token.ThrowIfCancellationRequested();
             catalogOnly = true;
-            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets, PersonalTemplates=metadata.Value.PersonalTemplates??profile.PersonalTemplates, ClientRelease=metadata.Value.ClientRelease };
+            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets, DefaultTrafficPreset=metadata.Value.TrafficPresets==null?profile.DefaultTrafficPreset:metadata.Value.DefaultTrafficPreset, PersonalTemplates=metadata.Value.PersonalTemplates??profile.PersonalTemplates, ClientRelease=metadata.Value.ClientRelease };
             ObserveRelease(profile.ClientRelease);
+            await ApplyTrafficDefault(profile);
             return;
         }
         token.ThrowIfCancellationRequested();
@@ -447,6 +467,7 @@ public partial class MainWindow : Window
                 ApplyEntry = updated?.Envelope != null && (state.ApplyEntry || (changed || previous != null && previous.Config != profile?.Config) && Amnezia.IsActive(Amnezia.Status())) });
             if (updated?.Envelope == null) Message.Text = updated == null ? "Кабинет подтвердил отзыв доступа." : "Подключение отозвано. Выберите другое подключение.";
         }
+        if (profile != null) await ApplyTrafficDefault(profile);
         bool selected = awaitingPresetConnection != null && awaitingPresetConnection == profile?.Connection &&
             updated?.Envelope != null && !catalogOnly && (undoing ||
                 (targetRoute != null && profile!.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true));
@@ -519,7 +540,7 @@ public partial class MainWindow : Window
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
             string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : "AmneziaWG " + c.Protocol;
-            var row = Row(WorkspaceOptions, c.Name, c.Selectable ? path : "Недоступно · " + path,
+            var row = Row(WorkspaceOptions, c.Name, c.Selectable ? path : (c.Status == "Revoked" ? "Доступ отозван · " : "Недоступно · ") + path,
                 "link", selected ? "✓" : "○", () => { if (c.Selectable) _ = ChooseConnection(view, c); }, selected && c.Selectable);
             if (!c.Selectable) {
                 row.IsEnabled = false;
@@ -552,7 +573,7 @@ public partial class MainWindow : Window
     {
         if (state.Device is not {} identity || workspace?.Device != view.Device || workspace?.CanDeleteConnection != true) return;
         if (new BindingDialog(this, $"Удалить «{connection.Name}»?",
-            "Конфиг этого подключения перестанет работать на всех устройствах.", "Удалить").ShowDialog() != true) return;
+            $"Устройство «{view.Name}». Подключение и его ключи будут удалены навсегда. Остальные подключения сохранятся.", "Удалить навсегда").ShowDialog() != true) return;
         polling?.Cancel();
         await Run(async () => {
             if (state.Device?.Challenge != identity.Challenge || workspace?.Device != view.Device) return;
@@ -750,9 +771,12 @@ public partial class MainWindow : Window
             await Run(async()=>{
                 int index=profile==null?0:Amnezia.PreparedEntryIndex(profile)??0;
                 bool active=Amnezia.IsActive(Amnezia.Status());
-                var old=state.Traffic;Vault.Save(state=state with{Traffic=editor.Result});
+                var old=state.Traffic;
+                var custom=state.CustomTraffic;
+                var policy=kill ? (old ?? new TrafficPolicy()) with { KillSwitch=editor.Result.KillSwitch } : editor.Result;
+                Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic});
                 try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
-                catch{Vault.Save(state=state with{Traffic=old});editor.Restore(old??new TrafficPolicy());throw;}
+                catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom});editor.Restore(old??new TrafficPolicy());throw;}
                 if(!kill)Message.Text="Правила применены";
             },true);
             editor.IsEnabled=true;
