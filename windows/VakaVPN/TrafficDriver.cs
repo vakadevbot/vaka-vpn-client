@@ -43,7 +43,9 @@ internal static partial class Amnezia
         return Path.Combine(TrafficFolder,"vaka-traffic.exe");
     }
 
-    internal static async Task<string> ProbeConnection(string protocol, string config)
+    internal sealed record DeviceProbeResult(string Message, bool HttpsVerified = false);
+
+    internal static async Task<DeviceProbeResult> ProbeConnection(string protocol, string config, CancellationToken cancellation = default)
     {
         var folder = Directory.CreateTempSubdirectory("VakaProbe-");
         try {
@@ -58,7 +60,8 @@ internal static partial class Amnezia
                 StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8
             };
             using var process = Process.Start(options) ?? throw new IOException("Не удалось запустить проверку");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(25));
             var token = timeout.Token;
             try {
                 var report = ReadProbeReport(process.StandardOutput, token);
@@ -67,9 +70,9 @@ internal static partial class Amnezia
                 await process.StandardInput.WriteAsync(input.AsMemory(), token).WaitAsync(token);
                 process.StandardInput.Close();
                 await Task.WhenAll(process.WaitForExitAsync(token), report, errors).WaitAsync(token);
-                return process.ExitCode == 0 ? FormatProbeReport(await report) : "Не удалось запустить проверочный туннель";
-            } catch (OperationCanceledException) {
-                return "Истекло время проверки туннеля";
+                return process.ExitCode == 0 ? FormatProbeReport(await report) : new("Не удалось запустить проверочный туннель");
+            } catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) {
+                return new("Истекло время проверки туннеля");
             } finally {
                 if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); }
             }
@@ -90,9 +93,9 @@ internal static partial class Amnezia
     private sealed record ProbeReport(ProbeTarget[] Targets);
     private sealed record ProbeTarget(string Name, string Tcp, string Tls, string Https, int Status);
 
-    internal static string FormatProbeReport(string? json)
+    internal static DeviceProbeResult FormatProbeReport(string? json)
     {
-        const string invalid = "Не удалось получить результат проверки туннеля";
+        var invalid = new DeviceProbeResult("Не удалось получить результат проверки туннеля");
         if (json == null) return invalid;
         ProbeReport? report;
         try { report = JsonSerializer.Deserialize<ProbeReport>(json, Vault.Json); }
@@ -101,17 +104,18 @@ internal static partial class Amnezia
 
         static string? Mark(string stage) => stage switch { "ok" => "✓", "failed" => "×", "skipped" => "—", _ => null };
         var rows = new StringBuilder();
-        bool tunnelPassedData = false;
+        bool tunnelPassedData = false, httpsVerified = false;
         foreach (var target in targets) {
             if (target == null || string.IsNullOrWhiteSpace(target.Name) || Mark(target.Tcp) is not string tcp ||
                 Mark(target.Tls) is not string tls || Mark(target.Https) is not string https) return invalid;
             tunnelPassedData |= target.Tcp == "ok";
+            httpsVerified |= target.Tcp == "ok" && target.Tls == "ok" && target.Https == "ok" && target.Status == 200;
             rows.Append($"\n\n{target.Name}\nTCP {tcp} · TLS {tls} · HTTPS {https}");
             if (target.Status > 0) rows.Append($" ({target.Status})");
         }
         string summary = tunnelPassedData ? "Туннель передал данные"
             : "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен";
-        return summary + rows.ToString();
+        return new(summary + rows.ToString(), httpsVerified);
     }
 
     private static void ServiceCommand(params string[] args){

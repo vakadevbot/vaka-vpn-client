@@ -52,6 +52,10 @@ public final class MainActivity extends Activity {
     private boolean choosingConnection, workspaceBusy;
     private volatile boolean resumed;
     private boolean checking, checkingHealth, probingConnection;
+    private final ExecutorService probeWorker = Executors.newSingleThreadExecutor();
+    private java.util.concurrent.Future<?> backgroundProbe;
+    private volatile long probeSequence;
+    private long observedNetwork;
     private String displayedHealth = "";
     private long nextHealth;
     private Updates.Release update;
@@ -599,8 +603,11 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static boolean selectable(JSONObject item) {
-        return item.optBoolean("available", true)
+    private boolean selectable(String binding, JSONObject item) {
+        boolean current = TunnelService.running && displayedProfile != null
+                && displayedProfile.optLong("connection") == item.optLong("id")
+                && binding.equals(displayedProfile.optString("challenge"));
+        return item.optBoolean("available", true) && (current || panel.canUseGrant(binding, item))
                 && "Active".equals(item.optString("status"))
                 && Engines.vpn.versions().contains(item.optString("protocol"));
     }
@@ -612,7 +619,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row != null && row.optLong("id") == displayedProfile.optLong("connection"))
-                return !selectable(row);
+                return !selectable(workspace.optString("challenge"), row);
         }
         return false;
     }
@@ -668,7 +675,11 @@ public final class MainActivity extends Activity {
                     bound
                             ? (path.isEmpty() ? "AmneziaWG " + item.optString("protocol") : path)
                             : "";
-            boolean available = !bound || selectable(item);
+            boolean available = !bound || selectable(view.optString("challenge"), item);
+            if (available && item.has("probe_expires_at")) {
+                java.util.Date expiry = new java.util.Date(item.optLong("probe_expires_at") * 1000);
+                subtitle += " · Проверено до " + android.text.format.DateFormat.getTimeFormat(this).format(expiry);
+            }
             View row =
                     choiceRow(
                             card,
@@ -678,6 +689,10 @@ public final class MainActivity extends Activity {
                             bound ? R.drawable.orbita_link : R.drawable.orbita_phone,
                             () -> {
                                 if (!available || workspaceBusy) return;
+                                if (bound && !selectable(view.optString("challenge"), item)) {
+                                    draw();
+                                    return;
+                                }
                                 if (!bound) {
                                     chooseDevice(view, args, "Выбираем «" + item.optString("name") + "»…");
                                     return;
@@ -697,11 +712,11 @@ public final class MainActivity extends Activity {
                 row.setClickable(false);
                 row.setBackground(shape(0xff28282c, 14));
                 row.setAlpha(0.72f);
-                if (item.optBoolean("probe_available"))
-                    button(card, "Проверить с этого устройства", false,
-                            () -> probeConnection(view.optString("challenge"), item))
-                            .setEnabled(!workspaceBusy && !probingConnection);
             }
+            if (item.optBoolean("probe_available") && "Active".equals(item.optString("status")))
+                button(card, "Проверить с этого устройства", false,
+                        () -> probeConnection(view.optString("challenge"), item))
+                        .setEnabled(!workspaceBusy && !probingConnection);
         }
         if (view.optBoolean("can_delete_connection") && items.length() > 0)
             destructiveButton(card, "Удалить подключение", () -> removeConnections(view, items))
@@ -813,6 +828,7 @@ public final class MainActivity extends Activity {
 
     private void chooseConnection(JSONObject view, JSONObject args, String name, boolean connectAfter) {
         if (workspaceBusy || selectionBinding != null) return;
+        cancelBackgroundProbe();
         selectionBinding = view.optString("challenge");
         connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter);
         selectionAccepted = connectionChoice.id() == view.optLong("selected");
@@ -1371,10 +1387,11 @@ public final class MainActivity extends Activity {
         worker.execute(
                 () -> {
                     String result;
-                    boolean failed = false;
+                    boolean failed = false, loadedWorkspace = false;
                     try {
                         if (bound) {
                             workspace = deviceApi.workspace();
+                            loadedWorkspace = workspace != null;
                             JSONObject fresh =
                                     workspace != null && workspace.isNull("selected")
                                             ? workspace
@@ -1418,7 +1435,7 @@ public final class MainActivity extends Activity {
                         result = "Не удалось прочитать профиль VPN";
                     }
                     String outcome = result;
-                    boolean error = failed;
+                    boolean error = failed, freshWorkspace = loadedWorkspace;
                     runOnUiThread(
                             () -> {
                                 checking = false;
@@ -1451,6 +1468,7 @@ public final class MainActivity extends Activity {
                                     draw();
                                 }
                                 swipe.setRefreshing(false);
+                                if (freshWorkspace) scheduleBackgroundProbe();
                                 if (show && error) message(outcome);
                                 else if (show) refreshNotice(outcome, false);
                             });
@@ -1566,7 +1584,7 @@ public final class MainActivity extends Activity {
                                 JSONObject connection = items.optJSONObject(j);
                                 if (connection != null
                                         && connection.optLong("id") == row.optLong("connection")
-                                        && selectable(connection)) {
+                                        && selectable(binding, connection)) {
                                     if (TunnelService.running)
                                         confirmConnection(
                                                 connection.optString("name"),
@@ -1749,7 +1767,15 @@ public final class MainActivity extends Activity {
     private long consentSequence;
     private long startRequestedUntil;
 
+    private boolean grantChanged() {
+        if (displayedProfile == null) return false;
+        JSONObject row = connectionIn(workspace, displayedProfile.optLong("connection"));
+        return row != null && row.has("probe_expires_at")
+                && !panel.canUseGrant(displayedProfile.optString("challenge"), row);
+    }
+
     private void startTunnel() {
+        if (grantChanged()) { message("Сеть или доступ изменились. Повторите проверку."); return; }
         startRequestedUntil = android.os.SystemClock.elapsedRealtime() + 10_000;
         try {
             startForegroundService(new Intent(this, TunnelService.class));
@@ -1986,8 +2012,74 @@ public final class MainActivity extends Activity {
         if (!currentUnavailable()) connectTunnel();
     }
 
+    private static JSONObject connectionIn(JSONObject view, long id) {
+        JSONArray rows = view == null ? null : view.optJSONArray("connections");
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && row.optLong("id") == id) return row;
+        }
+        return null;
+    }
+
+    private void cancelBackgroundProbe() {
+        probeSequence++;
+        if (backgroundProbe != null) {
+            backgroundProbe.cancel(true);
+            backgroundProbe = null;
+        }
+    }
+
+    private void scheduleBackgroundProbe() {
+        JSONObject view = workspace;
+        if (!resumed || TunnelService.running || probingConnection || workspaceBusy || selectionBinding != null
+                || awaitingConsent || SystemClock.elapsedRealtime() < startRequestedUntil
+                || backgroundProbe != null || view == null) return;
+        long network = panel.physicalNetwork();
+        String binding = view.optString("challenge");
+        JSONArray rows = view.optJSONArray("connections");
+        if (network == 0 || binding.isEmpty() || rows == null) return;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !row.optBoolean("probe_confirmable") || !row.optBoolean("probe_available")
+                    || !"Active".equals(row.optString("status")) || selectable(binding, row)) continue;
+            var path = new Panel.ProbePath(binding, row.optLong("id"), network);
+            if (!panel.probeHistory.start(path, SystemClock.elapsedRealtime(), false)) continue;
+            long sequence = ++probeSequence;
+            backgroundProbe = probeWorker.submit(() -> {
+                Panel.ProbeResult result = null;
+                try {
+                    result = panel.probeConnection(path, () -> resumed && sequence == probeSequence);
+                    if (resumed && sequence == probeSequence) logProbe(path.connection(), result.text());
+                } catch (Exception ignored) {
+                    // Automatic checks never interrupt the current screen.
+                }
+                Panel.ProbeResult finished = result;
+                runOnUiThread(() -> {
+                    if (sequence != probeSequence || isDestroyed()) return;
+                    backgroundProbe = null;
+                    if (resumed && !TunnelService.running && network == panel.physicalNetwork()
+                            && finished != null && finished.workspace() != null
+                            && workspace != null && binding.equals(workspace.optString("challenge"))) {
+                        workspace = finished.workspace();
+                        draw();
+                    }
+                    scheduleBackgroundProbe();
+                });
+            });
+            return;
+        }
+    }
+
+    private void logProbe(long id, String text) {
+        ClientJournal.add(this, "Проверка подключения " + id + " · " + text.replace("\n\n", " | ").replace('\n', ' '));
+    }
+
     private void probeConnection(String binding, JSONObject item) {
         if (probingConnection) return;
+        cancelBackgroundProbe();
+        long sequence = probeSequence;
+        long id = item.optLong("id");
+        var path = new Panel.ProbePath(binding, id, panel.physicalNetwork());
         Dialog dialog = new Dialog(this);
         LinearLayout body = column(20);
         body.setBackground(shape(CARD, 20));
@@ -1995,24 +2087,50 @@ public final class MainActivity extends Activity {
         boolean active = TunnelService.running;
         TextView message = label(body, active ? "Проверка с текущей сети доступна при выключенном VPN."
                 : "Проверяем TCP, TLS и HTTPS через выбранное подключение…", 16, MUTED, false);
+        Button use = button(body, "Подключиться", true, () -> {
+            JSONObject view = workspace;
+            JSONObject row = connectionIn(view, id);
+            if (TunnelService.running || view == null || !binding.equals(view.optString("challenge"))
+                    || panel.physicalNetwork() != path.network() || row == null || !selectable(binding, row)) {
+                message.append("\n\nСеть или доступ изменились. Повторите проверку.");
+                return;
+            }
+            try {
+                JSONObject args = new JSONObject().put("connection", id);
+                dialog.dismiss();
+                chooseConnection(view, args, row.optString("name"), true);
+            } catch (org.json.JSONException e) { message("Подключение недоступно"); }
+        });
+        use.setVisibility(View.GONE);
         button(body, "Закрыть", false, dialog::dismiss);
         showDialog(dialog, body);
         if (active) return;
         probingConnection = true;
+        panel.probeHistory.start(path, SystemClock.elapsedRealtime(), true);
         worker.execute(() -> {
-            String result;
+            Panel.ProbeResult outcome;
             try {
-                result = panel.probeConnection(binding, item.getLong("id"));
+                outcome = panel.probeConnection(path, () -> resumed && sequence == probeSequence);
             } catch (Exception e) {
-                result = "Проверка не завершена: " + (e instanceof java.io.IOException ? e.getMessage() : "ошибка профиля");
+                outcome = new Panel.ProbeResult("Проверка не завершена: " +
+                        (e instanceof java.io.IOException ? e.getMessage() : "ошибка профиля"), null);
             }
-            String text = result;
-            ClientJournal.add(this, "Проверка подключения " + item.optLong("id") + " · " + text.replace("\n\n", " | ").replace('\n', ' '));
+            Panel.ProbeResult finished = outcome;
+            logProbe(id, finished.text());
             runOnUiThread(() -> {
                 probingConnection = false;
-                if (!isDestroyed()) {
-                    draw();
-                    if (dialog.isShowing()) message.setText(text);
+                if (isDestroyed()) return;
+                JSONObject fresh = finished.workspace();
+                if (fresh != null && sequence == probeSequence && workspace != null
+                        && binding.equals(workspace.optString("challenge"))
+                        && !TunnelService.running && path.network() == panel.physicalNetwork())
+                    workspace = fresh;
+                draw();
+                if (dialog.isShowing()) {
+                    message.setText(finished.text());
+                    JSONObject row = connectionIn(workspace, id);
+                    if (fresh != null && fresh == workspace && row != null && selectable(binding, row))
+                        use.setVisibility(View.VISIBLE);
                 }
             });
         });
@@ -2020,6 +2138,8 @@ public final class MainActivity extends Activity {
 
     private void connectTunnel() {
         if (probingConnection) return;
+        cancelBackgroundProbe();
+        if (grantChanged()) { draw(); return; }
         consentSequence = switchSequence;
         if (awaitingConsent || startRequestedUntil > SystemClock.elapsedRealtime()) return;
         ClientJournal.add(this, "Запрошено подключение VPN");
@@ -2705,6 +2825,13 @@ public final class MainActivity extends Activity {
                     updateControls();
                     if (!reviewNews()) inbox();
                     long now = android.os.SystemClock.elapsedRealtime();
+                    long network = panel.physicalNetwork();
+                    if (observedNetwork != network) {
+                        observedNetwork = network;
+                        cancelBackgroundProbe();
+                        nextPoll = 0;
+                        if (workspace != null) draw();
+                    }
                     if (now >= nextHealth) {
                         nextHealth = now + 60_000;
                         checkHealth(false);
@@ -2729,6 +2856,7 @@ public final class MainActivity extends Activity {
             if (card != null) draw();
         }
         resumed = true;
+        observedNetwork = panel.physicalNetwork();
         AppUpdate.foreground = this;
         boolean resuming = AppUpdate.resumeVpn(this);
         if (launchPending) {
@@ -2753,6 +2881,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        cancelBackgroundProbe();
         if (AppUpdate.foreground == this) AppUpdate.foreground = null;
         ClientErrors.pause(this);
         if (errorDialog != null && errorDialog.isShowing()) {
@@ -2768,6 +2897,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closeDetails();
+        probeWorker.shutdownNow();
         routeWorker.shutdownNow();
         worker.shutdownNow();
         updateWorker.shutdownNow();

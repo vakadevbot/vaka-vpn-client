@@ -13,6 +13,15 @@ public partial class NoticeDialog : Window
         Confirm.Content=failure?(alternatives?"Выбрать маршрут":"Понятно"):"Прочитано";
         Later.Visibility=alternatives?Visibility.Visible:Visibility.Collapsed;
     }
+    internal static NoticeDialog ForProbe(Window owner, string title, string result, bool connect)
+    {
+        var dialog = new NoticeDialog(owner, title, result, false);
+        dialog.SourceLabel.Text = "Проверка подключения";
+        dialog.Confirm.Content = connect ? "Подключиться" : "Закрыть";
+        dialog.Later.Visibility = connect ? Visibility.Visible : Visibility.Collapsed;
+        return dialog;
+    }
+
     internal NoticeDialog(string title,string text)
     {
         InitializeComponent();

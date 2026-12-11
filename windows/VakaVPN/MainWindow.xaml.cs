@@ -69,7 +69,11 @@ public partial class MainWindow : Window
         using (var icon = new System.Drawing.Icon(resource, 32, 32)) tray.Icon = (System.Drawing.Icon)icon.Clone();
         ConfigureTray(background);
         RestoreSession();
-        Closed += (_, _) => { timer.Stop(); seconds.Stop(); tray.Dispose(); };
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += NetworkChanged;
+        Closed += (_, _) => {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= NetworkChanged;
+            activeProbe?.Cancel(); timer.Stop(); seconds.Stop(); tray.Dispose();
+        };
         Loaded += async (_, _) => {
             if (started) return;
             started = true;
@@ -430,6 +434,7 @@ public partial class MainWindow : Window
         }
         if (d == null) return;
         workspace = await Panel.GetWorkspace(d, token);
+        StartAutomaticProbe(d, workspace);
         ObserveRelease(workspace?.ClientRelease);
         if(workspace?.Decisions is { Length:>0 }) _=ReviewDecisions(d,workspace);
         if (workspace != null && workspace.Selected == null) return;
@@ -456,6 +461,14 @@ public partial class MainWindow : Window
         token.ThrowIfCancellationRequested();
         if(expectedConnection.HasValue && updated?.Envelope is {} candidate && Panel.Verify(updated,candidate).Connection!=expectedConnection)
             throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
+        if (expectedConnection.HasValue && connectionChoice is { ProbeExpiresAt: not null } chosen) {
+            ObserveNetwork();
+            if (!SelectableHere(chosen)) {
+                selectionBinding = null;
+                connectionChoice = null;
+                throw new InvalidDataException("Проверка подключения устарела. Повторите её в текущей сети.");
+            }
+        }
         if (updated != d) {
             if (updated?.Envelope == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
@@ -523,7 +536,8 @@ public partial class MainWindow : Window
         }
         if (!open || workspace is not {} view) { workspaceVersion = null; return; }
         WorkspaceCard.IsEnabled = !busy || polling != null;
-        var snapshot = JsonSerializer.Serialize(view) + "|" + probingConnection;
+        var snapshot = JsonSerializer.Serialize(view) + "|" + probingConnection + "|" +
+            string.Join(",", (view.Connections ?? []).Where(SelectableHere).Select(c => c.Id));
         if (workspaceVersion == snapshot) return;
         workspaceVersion = snapshot;
         WorkspaceTitle.Text = view.Device == null ? "Мои устройства" : "Подключения";
@@ -541,16 +555,20 @@ public partial class MainWindow : Window
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
             string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : "AmneziaWG " + c.Protocol;
-            var row = Row(WorkspaceOptions, c.Name, c.Selectable ? path : (c.Status == "Revoked" ? "Доступ отозван · " : "Недоступно · ") + path,
-                "link", selected ? "✓" : "○", () => { if (c.Selectable) _ = ChooseConnection(view, c); }, selected && c.Selectable);
-            if (!c.Selectable) {
+            bool selectable = SelectableHere(c);
+            if (selectable && state.Device is {} identity && probeSchedule.Checked(identity.Challenge, c, DateTimeOffset.UtcNow) is {} checkedAt)
+                path += $" · Проверено {checkedAt.LocalDateTime:HH:mm}";
+            var row = Row(WorkspaceOptions, c.Name, selectable ? path : (c.Status == "Revoked" ? "Доступ отозван · " : "Недоступно · ") + path,
+                "link", selected ? "✓" : "○", () => { if (SelectableHere(c)) _ = ChooseConnection(view, c); }, selected && selectable);
+            if (!selectable) {
                 row.IsEnabled = false;
                 row.Opacity = 0.72;
                 row.Background = Brushes.DimGray;
                 System.Windows.Automation.AutomationProperties.SetHelpText(row, "Недоступно");
-                if (c.ProbeAvailable)
-                    Row(WorkspaceOptions, probingConnection == c.Id ? "Проверяем подключение…" : "Проверить с этого устройства", c.Name, "link", "›",
-                        () => _ = ProbeConnection(c)).IsEnabled = !probingConnection.HasValue;
+            }
+            if (c.ProbeAvailable && (!selectable || c.ProbeConfirmable)) {
+                Row(WorkspaceOptions, probingConnection == c.Id ? "Проверяем подключение…" : "Проверить с этого устройства", c.Name, "link", "›",
+                        () => _ = ProbeConnection(c)).IsEnabled = automaticProbe || !probingConnection.HasValue;
             }
         }
         if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
@@ -563,33 +581,7 @@ public partial class MainWindow : Window
 
     }
 
-    private async Task ProbeConnection(Panel.ConnectionItem connection)
-    {
-        if (probingConnection.HasValue || state.Device is not {} device) return;
-        if (targetOn || changingTunnel || Amnezia.IsActive(Amnezia.Status())) {
-            new NoticeDialog(this, connection.Name, "Проверка с текущей сети доступна при выключенном VPN.", false).ShowDialog();
-            return;
-        }
-        probingConnection = connection.Id;
-        Draw();
-        Message.Text = "Проверяем TCP, TLS и HTTPS через выбранное подключение…";
-        string result;
-        try {
-            var profile = await Panel.ProbeProfile(device, connection.Id);
-            if (state.Device?.Challenge != device.Challenge || Amnezia.IsActive(Amnezia.Status()))
-                throw new InvalidOperationException("Состояние клиента изменилось");
-            result = await Amnezia.ProbeConnection(profile.Protocol, profile.Config);
-        } catch (Exception e) {
-            result = "Проверка не завершена: " + e.Message;
-        } finally { probingConnection = null; Draw(); }
-        string journalResult = result.Replace("\n\n", " | ").Replace('\n', ' ');
-        ClientJournal.Record($"Проверка подключения {connection.Id} · {journalResult}");
-        Message.Text = result;
-        if (IsVisible && state.Device?.Challenge == device.Challenge)
-            new NoticeDialog(this, connection.Name, result, false).ShowDialog();
-    }
-
-    private bool CurrentUnavailable => health == "up" && workspace?.Connections?.Any(c => c.Id == profile?.Connection && !c.Selectable) == true;
+    private bool CurrentUnavailable => health == "up" && workspace?.Connections?.Any(c => c.Id == profile?.Connection && !SelectableHere(c)) == true;
 
     private void ShowRemoveConnections(Panel.Workspace view)
     {
@@ -620,17 +612,19 @@ public partial class MainWindow : Window
         }, wait: true);
     }
 
-    private async Task ChooseConnection(Panel.Workspace selectedWorkspace, Panel.ConnectionItem next){
-        if (selectionBinding != null || installingUpdate || !next.Selectable || state.Device is not {} device
+    private async Task ChooseConnection(Panel.Workspace selectedWorkspace, Panel.ConnectionItem next,bool connect=false){
+        ObserveNetwork();
+        if (selectionBinding != null || installingUpdate || !SelectableHere(next) || state.Device is not {} device
                 || workspace?.Device != selectedWorkspace.Device) return;
+        activeProbe?.Cancel();
         bool accepted = selectedWorkspace.Selected == next.Id;
-        if (accepted && profile?.Connection == next.Id) { OpenPage(0); return; }
+        if (!connect && accepted && profile?.Connection == next.Id) { OpenPage(0); return; }
         bool active = Amnezia.IsActive(Amnezia.Status());
         if (active && new BindingDialog(this, next.Name).ShowDialog() != true) return;
         selectionBinding = device.Challenge;
         selectionAccepted = accepted;
         connectionChoice = next;
-        keepSelectedTunnel = active;
+        keepSelectedTunnel = active || connect;
         DeviceStatus.Text = "Сохраняем выбор…";
         polling?.Cancel();
         await LoadSelection(accepted ? null : new {connection=next.Id});
@@ -1105,7 +1099,8 @@ public partial class MainWindow : Window
     private async Task SetTunnelEnabled(bool enabled)
     {
         bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
-        if (probingConnection.HasValue || changingTunnel || enabled == up || enabled && CurrentUnavailable) return;
+        if (changingTunnel || enabled == up || enabled && CurrentUnavailable) return;
+        activeProbe?.Cancel();
         polling?.Cancel();
         changingTunnel = true;
         stopping=up;

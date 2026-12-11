@@ -121,7 +121,9 @@ internal static class Panel
     internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&flow=devices");
 
     internal sealed record DeviceItem(long Id, string Name);
-    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null, bool? Available=null, [property:JsonPropertyName("probe_available")] bool ProbeAvailable=false)
+    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null, bool? Available=null, [property:JsonPropertyName("probe_available")] bool ProbeAvailable=false,
+        [property:JsonPropertyName("probe_confirmable")] bool ProbeConfirmable=false,
+        [property:JsonPropertyName("probe_expires_at")] long? ProbeExpiresAt=null)
     {
         internal bool Selectable => Available != false && Status == "Active" && Amnezia.Versions.Contains(Protocol);
     }
@@ -150,14 +152,14 @@ internal static class Panel
         return JsonSerializer.Deserialize<Workspace>(await response.Content.ReadAsByteArrayAsync(token), Vault.Json);
     }
 
-    internal static async Task<(string Protocol, string Config)> ProbeProfile(Identity device, long id)
+    internal static async Task<(string Protocol, string Config, string? Receipt)> ProbeProfile(Identity device, long id, CancellationToken token)
     {
         string nonce = Nonce(16);
         using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + $"/api/portal/mobile/connections/{id}/probe");
         request.Headers.Authorization = new("Bearer", device.Secret);
         request.Headers.Add("Origin", device.Origin);
         request.Content = new StringContent(JsonSerializer.Serialize(new { nonce }), Encoding.UTF8, "application/json");
-        using var response = await Commands.SendAsync(request);
+        using var response = await Commands.SendAsync(request, token);
         response.EnsureSuccessStatusCode();
         var envelope = JsonSerializer.Deserialize<Envelope>(await response.Content.ReadAsByteArrayAsync(), Vault.Json)
             ?? throw new InvalidDataException("Пустой ответ панели");
@@ -169,7 +171,23 @@ internal static class Panel
         if (data.GetProperty("kind").GetString() != "device-path-probe" || data.GetProperty("nonce").GetString() != nonce
             || data.GetProperty("challenge").GetString() != device.Challenge || data.GetProperty("connection").GetInt64() != id)
             throw new InvalidDataException("Ответ панели устарел");
-        return (data.GetProperty("protocol").GetString()!, data.GetProperty("config").GetString()!);
+        return (data.GetProperty("protocol").GetString()!, data.GetProperty("config").GetString()!,
+            data.TryGetProperty("receipt", out var receipt) && receipt.ValueKind == JsonValueKind.String ? receipt.GetString() : null);
+    }
+
+    internal static async Task<long> ConfirmProbe(Identity device, long id, string receipt, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + $"/api/portal/mobile/connections/{id}/probe/confirm");
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        request.Headers.Add("Origin", device.Origin);
+        request.Content = new StringContent(JsonSerializer.Serialize(new { receipt }), Encoding.UTF8, "application/json");
+        using var response = await Commands.SendAsync(request, token);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+        var data = doc.RootElement;
+        if (!data.GetProperty("available").GetBoolean() || !data.GetProperty("expires_at").TryGetInt64(out long end))
+            throw new InvalidDataException("Панель не подтвердила доступность подключения");
+        return end;
     }
 
     internal static async Task WorkspaceAction(Identity device, string path, object values)
