@@ -1989,11 +1989,12 @@ public final class MainActivity extends Activity {
     private void probeConnection(String binding, JSONObject item) {
         if (probingConnection) return;
         Dialog dialog = new Dialog(this);
-        LinearLayout body = column(0);
+        LinearLayout body = column(20);
+        body.setBackground(shape(CARD, 20));
         label(body, item.optString("name"), 22, Color.WHITE, true);
         boolean active = TunnelService.running;
         TextView message = label(body, active ? "Проверка с текущей сети доступна при выключенном VPN."
-                : "Проверяем HTTPS через выбранное подключение…", 16, MUTED, false);
+                : "Проверяем TCP, TLS и HTTPS через выбранное подключение…", 16, MUTED, false);
         button(body, "Закрыть", false, dialog::dismiss);
         showDialog(dialog, body);
         if (active) return;
@@ -2006,7 +2007,7 @@ public final class MainActivity extends Activity {
                 result = "Проверка не завершена: " + (e instanceof java.io.IOException ? e.getMessage() : "ошибка профиля");
             }
             String text = result;
-            ClientJournal.add(this, "Проверка подключения " + item.optLong("id") + " · " + text);
+            ClientJournal.add(this, "Проверка подключения " + item.optLong("id") + " · " + text.replace("\n\n", " | ").replace('\n', ' '));
             runOnUiThread(() -> {
                 probingConnection = false;
                 if (!isDestroyed()) {

@@ -549,7 +549,7 @@ public partial class MainWindow : Window
                 row.Background = Brushes.DimGray;
                 System.Windows.Automation.AutomationProperties.SetHelpText(row, "Недоступно");
                 if (c.ProbeAvailable)
-                    Row(WorkspaceOptions, probingConnection == c.Id ? "Проверяем HTTPS…" : "Проверить с этого устройства", c.Name, "link", "›",
+                    Row(WorkspaceOptions, probingConnection == c.Id ? "Проверяем подключение…" : "Проверить с этого устройства", c.Name, "link", "›",
                         () => _ = ProbeConnection(c)).IsEnabled = !probingConnection.HasValue;
             }
         }
@@ -572,7 +572,7 @@ public partial class MainWindow : Window
         }
         probingConnection = connection.Id;
         Draw();
-        Message.Text = "Проверяем HTTPS через выбранное подключение…";
+        Message.Text = "Проверяем TCP, TLS и HTTPS через выбранное подключение…";
         string result;
         try {
             var profile = await Panel.ProbeProfile(device, connection.Id);
@@ -582,7 +582,8 @@ public partial class MainWindow : Window
         } catch (Exception e) {
             result = "Проверка не завершена: " + e.Message;
         } finally { probingConnection = null; Draw(); }
-        ClientJournal.Record($"Проверка подключения {connection.Id} · {result}");
+        string journalResult = result.Replace("\n\n", " | ").Replace('\n', ' ');
+        ClientJournal.Record($"Проверка подключения {connection.Id} · {journalResult}");
         Message.Text = result;
         if (IsVisible && state.Device?.Challenge == device.Challenge)
             new NoticeDialog(this, connection.Name, result, false).ShowDialog();

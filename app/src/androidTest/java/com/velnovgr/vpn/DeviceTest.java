@@ -26,6 +26,23 @@ import java.nio.charset.StandardCharsets;
 
 @RunWith(AndroidJUnit4.class)
 public class DeviceTest {
+    @Test
+    public void probeReportSeparatesOperatorsAndStages() throws Exception {
+        JSONObject tlsFailure = new JSONObject().put("name", "Google").put("tcp", "ok")
+                .put("tls", "failed").put("https", "skipped").put("status", 0);
+        JSONObject success = new JSONObject().put("name", "Quad9").put("tcp", "ok")
+                .put("tls", "ok").put("https", "ok").put("status", 200);
+        JSONObject failed = new JSONObject().put("name", "Cloudflare").put("tcp", "failed")
+                .put("tls", "skipped").put("https", "skipped").put("status", 0);
+        JSONObject report = new JSONObject().put("targets", new JSONArray().put(failed).put(tlsFailure).put(success));
+        String text = TrafficTunnel.formatProbeReport(report.toString());
+        assertTrue(text.startsWith("Туннель передал данные"));
+        assertTrue(text.contains("Google\nTCP ✓ · TLS × · HTTPS —"));
+        assertTrue(text.contains("Quad9\nTCP ✓ · TLS ✓ · HTTPS ✓ (200)"));
+        report.put("targets", new JSONArray().put(failed).put(failed).put(failed));
+        assertTrue(TrafficTunnel.formatProbeReport(report.toString()).contains("Handshake отдельно не измерен"));
+    }
+
     private static View find(View view, Class<?> type, String prefix) {
         if (type.isInstance(view)
                 && (prefix == null
