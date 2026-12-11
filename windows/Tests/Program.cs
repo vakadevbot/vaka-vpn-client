@@ -29,6 +29,7 @@ Require(Amnezia.FormatProbeReport(mixedProbe).HttpsVerified &&
     !Amnezia.FormatProbeReport(mixedProbe.Replace("200", "505")).HttpsVerified &&
     !Amnezia.FormatProbeReport(mixedProbe.Replace("\"tls\":\"ok\"", "\"tls\":\"failed\"")).HttpsVerified,
     "Only a verified TLS and successful HTTP response can confirm access");
+Require(DeviceProbeSchedule.CurrentNetwork() != null, "Network identification tolerates unavailable Windows network services");
 var schedule = new DeviceProbeSchedule();
 var probeNow = DateTimeOffset.UtcNow;
 var conditional = new Panel.ConnectionItem(7,"UPC","Active","3.1", Available:true,

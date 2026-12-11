@@ -613,7 +613,7 @@ public partial class MainWindow : Window
     }
 
     private async Task ChooseConnection(Panel.Workspace selectedWorkspace, Panel.ConnectionItem next,bool connect=false){
-        ObserveNetwork();
+        if (next.ProbeExpiresAt.HasValue) ObserveNetwork();
         if (selectionBinding != null || installingUpdate || !SelectableHere(next) || state.Device is not {} device
                 || workspace?.Device != selectedWorkspace.Device) return;
         activeProbe?.Cancel();

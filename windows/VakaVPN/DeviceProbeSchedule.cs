@@ -1,6 +1,5 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 
 namespace VakaVPN;
 
@@ -41,23 +40,16 @@ internal sealed class DeviceProbeSchedule
     // gateway and host address. Network IDs stay local to the scheduler.
     private static string ConnectedProfileIds()
     {
-        object? manager = null, connected = null;
         try {
             var type = Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"))!;
-            manager = Activator.CreateInstance(type);
-            connected = ((dynamic)manager!).GetNetworks(1);
+            dynamic manager = Activator.CreateInstance(type)!;
             var ids = new List<string>();
-            foreach (object network in (System.Collections.IEnumerable)connected!) {
-                try { ids.Add(((Guid)((dynamic)network).GetNetworkId()).ToString("N")); }
-                finally { Marshal.ReleaseComObject(network); }
-            }
+            foreach (dynamic network in manager.GetNetworks(1))
+                ids.Add(((Guid)network.GetNetworkId()).ToString("N"));
             return string.Join(",", ids.Order());
-        } catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException
-            or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) {
+        } catch (Exception ex) when (ex is not OutOfMemoryException) {
+            // NLM automation is optional on Server/Core builds and for restricted accounts.
             return "";
-        } finally {
-            if (connected != null && Marshal.IsComObject(connected)) Marshal.ReleaseComObject(connected);
-            if (manager != null && Marshal.IsComObject(manager)) Marshal.ReleaseComObject(manager);
         }
     }
 
@@ -72,6 +64,8 @@ internal sealed class DeviceProbeSchedule
                         .Select(a => a.Address.ToString()).Order()))).Order();
             var routes = string.Join("|", networks);
             return routes.Length == 0 ? "" : routes + "|" + ConnectedProfileIds();
-        } catch (NetworkInformationException) { return ""; }
+        } catch (Exception ex) when (ex is not OutOfMemoryException) {
+            return "";
+        }
     }
 }
