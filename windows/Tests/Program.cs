@@ -87,7 +87,7 @@ if (args.Contains("--driver")) {
     Require(offlineProbe == "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен" +
         "\n\nCloudflare\nTCP × · TLS — · HTTPS —" +
         "\n\nGoogle\nTCP × · TLS — · HTTPS —" +
-        "\n\nQuad9\nTCP × · TLS — · HTTPS —", "Embedded engine reports each destination through the offline peer");
+        "\n\nQuad9\nTCP × · TLS — · HTTPS —", "Embedded engine reports each destination through the offline peer: " + offlineProbe);
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
     try {
         Panel.Check(d.Origin, env.Key, timeout.Token).GetAwaiter().GetResult();

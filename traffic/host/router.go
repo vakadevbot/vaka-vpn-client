@@ -127,10 +127,10 @@ func deviceProbe() int {
 	var group sync.WaitGroup
 	for i, target := range targets {
 		group.Add(1)
-		go func() {
+		go func(i int, target probeTarget) {
 			defer group.Done()
 			report[i] = testTarget(ctx, target, dial, nil)
-		}()
+		}(i, target)
 	}
 	group.Wait()
 	body, err := json.Marshal(map[string]any{"targets": report})
