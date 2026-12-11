@@ -2009,7 +2009,10 @@ public final class MainActivity extends Activity {
             ClientJournal.add(this, "Проверка подключения " + item.optLong("id") + " · " + text);
             runOnUiThread(() -> {
                 probingConnection = false;
-                if (!isDestroyed() && dialog.isShowing()) message.setText(text);
+                if (!isDestroyed()) {
+                    draw();
+                    if (dialog.isShowing()) message.setText(text);
+                }
             });
         });
     }

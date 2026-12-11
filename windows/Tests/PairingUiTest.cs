@@ -137,7 +137,10 @@ internal static class PairingUiTest
                 throw new Exception("Assigned connection missing from device");
             if (((Button)choices.Children[1]).IsEnabled || System.Windows.Automation.AutomationProperties.GetHelpText(choices.Children[1]) != "Недоступно")
                 throw new Exception("Unavailable connection was selectable");
-            if (!choices.Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Проверить с этого устройства").IsEnabled)
+            // The parent is deliberately disabled by blocker in this reset test.
+            var probe = choices.Children.OfType<Button>().Single(b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "Проверить с этого устройства");
+            if (!Equals(probe.ReadLocalValue(UIElement.IsEnabledProperty), true))
                 throw new Exception("Unavailable network path cannot be tested");
             Click(choices.Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Удалить подключение"));
             if (!((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Запасной"))
