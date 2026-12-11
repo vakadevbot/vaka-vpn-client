@@ -158,6 +158,9 @@ func (s *service) Execute(_ []string, controls <-chan svc.ChangeRequest, report 
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--probe" {
+		os.Exit(deviceProbe())
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--validate" {
 		validate("windows")
 		return

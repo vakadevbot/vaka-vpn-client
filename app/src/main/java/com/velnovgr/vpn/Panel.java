@@ -321,6 +321,26 @@ final class Panel implements DeviceBindingApi {
                 origin);
     }
 
+    String probeConnection(String binding, long id) throws Exception {
+        String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
+        Reply reply = feedback(binding, "connections/" + id + "/probe", new JSONObject().put("nonce", nonce));
+        if (reply.status() != 200)
+            throw new IOException("Панель не выдала профиль проверки (HTTP " + reply.status() + ")");
+        JSONObject envelope = new JSONObject(new String(reply.body(), StandardCharsets.UTF_8));
+        String key = envelope.getString("key");
+        JSONObject current = state();
+        byte[] bytes = Base64.decode(envelope.getString("payload"), Base64.DEFAULT);
+        if (!binding.equals(current.optString("challenge")) || !vault.origin().equals(current.optString("origin"))
+                || !key.equals(current.optString("key", key)) || !signed(key, bytes, envelope.getString("signature")))
+            throw new IOException("Не удалось подтвердить подпись панели");
+        JSONObject data = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        if (!"device-path-probe".equals(data.getString("kind")) || !nonce.equals(data.getString("nonce"))
+                || !binding.equals(data.getString("challenge")) || data.getLong("connection") != id)
+            throw new IOException("Ответ панели устарел");
+        if (TunnelService.running) throw new IOException("Дождитесь отключения действующего VPN");
+        return TrafficTunnel.probe(context, data.getString("protocol"), data.getString("config"));
+    }
+
     JSONObject switchPreset(
             String expectedChallenge, long expected, JSONObject preset, String operation)
             throws Exception {

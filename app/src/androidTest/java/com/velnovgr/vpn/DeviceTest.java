@@ -494,6 +494,10 @@ public class DeviceTest {
                                             .getContentDescription()
                                             .toString()
                                             .contains("Недоступно"));
+                            assertNull(find(root, Button.class, "Проверить с этого устройства"));
+                            view.getJSONArray("connections").getJSONObject(1).put("probe_available", true);
+                            draw.invoke(a);
+                            assertTrue(find(root, Button.class, "Проверить с этого устройства").isEnabled());
                             find(root, Button.class, "Удалить подключение").performClick();
                             item(frontWindow(), "Запасной").performClick();
                             find(frontWindow(), Button.class, "Отмена").performClick();

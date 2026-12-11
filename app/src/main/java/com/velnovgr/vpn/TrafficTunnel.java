@@ -80,6 +80,26 @@ final class TrafficTunnel implements AutoCloseable {
                 .getPath();
     }
 
+    static String probe(Context context, String protocol, String config) throws Exception {
+        File engine = new File(context.getApplicationInfo().nativeLibraryDir, "libvaka_traffic.so");
+        Process process = new ProcessBuilder(engine.toString(), "--probe").start();
+        try {
+            try (OutputStream out = process.getOutputStream()) {
+                out.write(new JSONObject().put("protocol", protocol).put("config", config)
+                        .toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (!process.waitFor(24, TimeUnit.SECONDS))
+                return "Истекло время проверки туннеля";
+            return switch (process.exitValue()) {
+                case 0 -> "Интернет через это подключение доступен · HTTPS";
+                case 1 -> "Не получен ответ HTTPS через это подключение";
+                default -> "Не удалось запустить проверочный туннель";
+            };
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
     static void validate(Context context, String policy) throws Exception {
         Process process =
                 new ProcessBuilder(
