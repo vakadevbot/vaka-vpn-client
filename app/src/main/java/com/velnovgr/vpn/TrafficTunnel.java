@@ -82,22 +82,71 @@ final class TrafficTunnel implements AutoCloseable {
 
     static String probe(Context context, String protocol, String config) throws Exception {
         File engine = new File(context.getApplicationInfo().nativeLibraryDir, "libvaka_traffic.so");
-        Process process = new ProcessBuilder(engine.toString(), "--probe").start();
+        Process process = new ProcessBuilder(engine.toString(), "--probe")
+                .redirectError(new File("/dev/null")).start();
+        FutureTask<String> report = new FutureTask<>(() -> {
+            String result = null;
+            try (BufferedReader lines = new BufferedReader(new InputStreamReader(
+                    process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = lines.readLine()) != null) {
+                    if (line.startsWith(PROBE_PREFIX) && line.length() <= 4096)
+                        result = line.substring(PROBE_PREFIX.length());
+                }
+            }
+            return result;
+        });
+        new Thread(report, "vpn-probe-output").start();
         try {
             try (OutputStream out = process.getOutputStream()) {
                 out.write(new JSONObject().put("protocol", protocol).put("config", config)
                         .toString().getBytes(StandardCharsets.UTF_8));
             }
-            if (!process.waitFor(24, TimeUnit.SECONDS))
+            if (!process.waitFor(25, TimeUnit.SECONDS))
                 return "Истекло время проверки туннеля";
-            return switch (process.exitValue()) {
-                case 0 -> "Интернет через это подключение доступен · HTTPS";
-                case 1 -> "Не получен ответ HTTPS через это подключение";
-                default -> "Не удалось запустить проверочный туннель";
-            };
+            if (process.exitValue() != 0)
+                return "Не удалось запустить проверочный туннель";
+            try {
+                return formatProbeReport(report.get(1, TimeUnit.SECONDS));
+            } catch (org.json.JSONException | IOException | ExecutionException | TimeoutException invalid) {
+                return "Не удалось получить результат проверки туннеля";
+            }
         } finally {
             process.destroyForcibly();
         }
+    }
+
+    private static final String PROBE_PREFIX = "VAKA_PROBE/1 ";
+
+    private static String probeMark(String stage) throws IOException {
+        return switch (stage) {
+            case "ok" -> "✓";
+            case "failed" -> "×";
+            case "skipped" -> "—";
+            default -> throw new IOException("Некорректный результат проверки");
+        };
+    }
+
+    static String formatProbeReport(String json) throws org.json.JSONException, IOException {
+        if (json == null) throw new IOException("Нет отчёта о проверке");
+        JSONArray targets = new JSONObject(json).getJSONArray("targets");
+        if (targets.length() != 3) throw new IOException("Неполный отчёт о проверке");
+        boolean tunnelPassedData = false;
+        StringBuilder rows = new StringBuilder();
+        for (int i = 0; i < targets.length(); i++) {
+            JSONObject target = targets.getJSONObject(i);
+            String tcp = target.getString("tcp");
+            tunnelPassedData |= "ok".equals(tcp);
+            rows.append("\n\n").append(target.getString("name"))
+                    .append("\nTCP ").append(probeMark(tcp))
+                    .append(" · TLS ").append(probeMark(target.getString("tls")))
+                    .append(" · HTTPS ").append(probeMark(target.getString("https")));
+            int status = target.optInt("status", 0);
+            if (status > 0) rows.append(" (").append(status).append(")");
+        }
+        String summary = tunnelPassedData ? "Туннель передал данные"
+                : "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен";
+        return summary + rows;
     }
 
     static void validate(Context context, String policy) throws Exception {

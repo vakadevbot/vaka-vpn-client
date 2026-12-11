@@ -1,6 +1,5 @@
 using System.ServiceProcess;
 using System.Security.Principal;
-using System.ComponentModel;
 
 namespace VakaVPN;
 
@@ -54,26 +53,65 @@ internal static partial class Amnezia
                 await embedded.CopyToAsync(target);
             }
             var options = new ProcessStartInfo(Path.Combine(folder.FullName, "vaka-traffic.exe"), "--probe") {
-                WorkingDirectory = folder.FullName, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true,
-                StandardInputEncoding = new UTF8Encoding(false)
+                WorkingDirectory = folder.FullName, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8
             };
             using var process = Process.Start(options) ?? throw new IOException("Не удалось запустить проверку");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            var token = timeout.Token;
             try {
-                await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { protocol, config }));
+                var report = ReadProbeReport(process.StandardOutput, token);
+                var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
+                var input = JsonSerializer.Serialize(new { protocol, config });
+                await process.StandardInput.WriteAsync(input.AsMemory(), token).WaitAsync(token);
                 process.StandardInput.Close();
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(24));
-                await process.WaitForExitAsync(timeout.Token);
-                return process.ExitCode switch {
-                    0 => "Интернет через это подключение доступен · HTTPS",
-                    1 => "Не получен ответ HTTPS через это подключение",
-                    _ => "Не удалось запустить проверочный туннель"
-                };
+                await Task.WhenAll(process.WaitForExitAsync(token), report, errors).WaitAsync(token);
+                return process.ExitCode == 0 ? FormatProbeReport(await report) : "Не удалось запустить проверочный туннель";
             } catch (OperationCanceledException) {
                 return "Истекло время проверки туннеля";
             } finally {
                 if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); }
             }
         } finally { folder.Delete(true); }
+    }
+
+    private static async Task<string?> ReadProbeReport(StreamReader output, CancellationToken token)
+    {
+        const string prefix = "VAKA_PROBE/1 ";
+        string? report = null;
+        while (await output.ReadLineAsync(token).ConfigureAwait(false) is string line) {
+            if (line.Length <= 4096 && line.StartsWith(prefix, StringComparison.Ordinal))
+                report = line[prefix.Length..];
+        }
+        return report;
+    }
+
+    private sealed record ProbeReport(ProbeTarget[] Targets);
+    private sealed record ProbeTarget(string Name, string Tcp, string Tls, string Https, int Status);
+
+    internal static string FormatProbeReport(string? json)
+    {
+        const string invalid = "Не удалось получить результат проверки туннеля";
+        if (json == null) return invalid;
+        ProbeReport? report;
+        try { report = JsonSerializer.Deserialize<ProbeReport>(json, Vault.Json); }
+        catch (JsonException) { return invalid; }
+        if (report?.Targets is not { Length: 3 } targets) return invalid;
+
+        static string? Mark(string stage) => stage switch { "ok" => "✓", "failed" => "×", "skipped" => "—", _ => null };
+        var rows = new StringBuilder();
+        bool tunnelPassedData = false;
+        foreach (var target in targets) {
+            if (target == null || string.IsNullOrWhiteSpace(target.Name) || Mark(target.Tcp) is not string tcp ||
+                Mark(target.Tls) is not string tls || Mark(target.Https) is not string https) return invalid;
+            tunnelPassedData |= target.Tcp == "ok";
+            rows.Append($"\n\n{target.Name}\nTCP {tcp} · TLS {tls} · HTTPS {https}");
+            if (target.Status > 0) rows.Append($" ({target.Status})");
+        }
+        string summary = tunnelPassedData ? "Туннель передал данные"
+            : "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен";
+        return summary + rows.ToString();
     }
 
     private static void ServiceCommand(params string[] args){

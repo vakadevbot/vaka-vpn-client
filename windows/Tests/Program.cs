@@ -12,6 +12,19 @@ static void Reject(Action action) {
 }
 static string B64(byte[] data) => Convert.ToBase64String(data);
 static string Key() => B64(RandomNumberGenerator.GetBytes(32));
+const string mixedProbe = """
+    {"targets":[
+      {"name":"Cloudflare","tcp":"ok","tls":"ok","https":"ok","status":200},
+      {"name":"Google","tcp":"ok","tls":"ok","https":"failed","status":503},
+      {"name":"Quad9","tcp":"failed","tls":"skipped","https":"skipped","status":0}
+    ]}
+    """;
+Require(Amnezia.FormatProbeReport(mixedProbe) == "Туннель передал данные" +
+    "\n\nCloudflare\nTCP ✓ · TLS ✓ · HTTPS ✓ (200)" +
+    "\n\nGoogle\nTCP ✓ · TLS ✓ · HTTPS × (503)" +
+    "\n\nQuad9\nTCP × · TLS — · HTTPS —", "Independent destinations retain their TCP, TLS and HTTPS results");
+Require(Amnezia.FormatProbeReport("""{"targets":[]}""") == "Не удалось получить результат проверки туннеля",
+    "An incomplete report is a diagnostic error");
 var eastern = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
 Require(ClientJournal.LocalTime("2026-03-08T06:59:00Z", eastern)?.ToString("HH:mm zzz") == "01:59 -05:00" &&
     ClientJournal.LocalTime("2026-03-08T07:01:00Z", eastern)?.ToString("HH:mm zzz") == "03:01 -04:00",
@@ -69,6 +82,12 @@ try { File.WriteAllBytes(sample,new byte[12]); Reject(() => Updates.VerifyFile(s
 finally { File.Delete(sample); }
 if (args.Contains("--pairing-ui")) PairingUiTest.Run(d with { Envelope = signedFull });
 if (args.Contains("--driver")) {
+    string offlineProfile = conf.Replace("[Peer]", "DNS = 192.0.2.201\n[Peer]");
+    string offlineProbe = await Amnezia.ProbeConnection("1", offlineProfile);
+    Require(offlineProbe == "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен" +
+        "\n\nCloudflare\nTCP × · TLS — · HTTPS —" +
+        "\n\nGoogle\nTCP × · TLS — · HTTPS —" +
+        "\n\nQuad9\nTCP × · TLS — · HTTPS —", "Embedded engine reports each destination through the offline peer");
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
     try {
         Panel.Check(d.Origin, env.Key, timeout.Token).GetAwaiter().GetResult();

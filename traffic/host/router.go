@@ -7,9 +7,10 @@ package main
 
 import (
 	"context"
-	"github.com/metacubex/mihomo/adapter"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
@@ -19,8 +20,10 @@ import (
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"github.com/metacubex/mihomo/vakatraffic/route"
 	"io"
+	"net"
 	"net/netip"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -110,14 +113,30 @@ func deviceProbe() int {
 	if err != nil {
 		return 2
 	}
-	expected, _ := utils.NewUnsignedRanges[uint16]("200")
-	for _, url := range []string{"https://1.1.1.1/cdn-cgi/trace", "https://1.0.0.1/cdn-cgi/trace"} {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		_, err := proxy.URLTest(ctx, url, expected)
-		cancel()
-		if err == nil && proxy.AliveForTestUrl(url) {
-			return 0
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	targets := []probeTarget{
+		{"Cloudflare", "1.1.1.1", "cloudflare-dns.com"},
+		{"Google", "8.8.8.8", "dns.google"},
+		{"Quad9", "9.9.9.9", "dns.quad9.net"},
 	}
-	return 1
+	dial := func(ctx context.Context, address string) (net.Conn, error) {
+		return proxy.DialContext(ctx, &C.Metadata{NetWork: C.TCP, DstIP: netip.MustParseAddr(address), DstPort: 443})
+	}
+	report := make([]probeFinding, len(targets))
+	var group sync.WaitGroup
+	for i, target := range targets {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			report[i] = testTarget(ctx, target, dial, nil)
+		}()
+	}
+	group.Wait()
+	body, err := json.Marshal(map[string]any{"targets": report})
+	if err != nil {
+		return 2
+	}
+	fmt.Printf("VAKA_PROBE/1 %s\n", body)
+	return 0
 }
