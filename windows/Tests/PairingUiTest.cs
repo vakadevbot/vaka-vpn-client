@@ -123,6 +123,14 @@ internal static class PairingUiTest
             if(Vault.Read().GuideStep!=1)throw new Exception("Tutorial must start with navigation");
             Click((Button)window.FindName("GuideSkip"));
             if(Vault.Read().GuideStep!=-1 || ((FrameworkElement)window.FindName("GuideCard")).IsVisible)throw new Exception("Skip must be remembered");
+            var confirmedProbe = NoticeDialog.ForProbe(window, "UPC", "Частичная доступность", true);
+            var unconfirmedProbe = NoticeDialog.ForProbe(window, "UPC", "Проверка не подтверждена", false);
+            if (!Equals(((Button)confirmedProbe.FindName("Confirm")).Content, "Подключиться") ||
+                ((Button)confirmedProbe.FindName("Later")).Visibility != Visibility.Visible ||
+                !Equals(((Button)unconfirmedProbe.FindName("Confirm")).Content, "Закрыть"))
+                throw new Exception("Only a confirmed successful probe may offer to connect");
+            confirmedProbe.Close();
+            unconfirmedProbe.Close();
             var choices = (StackPanel)window.FindName("WorkspaceOptions");
             var create = (Button)window.FindName("CreateDevice");
             if (choices.Children.Count != 1 || System.Windows.Automation.AutomationProperties.GetName(choices.Children[0]) != "Рабочий ПК" || create.IsVisible)

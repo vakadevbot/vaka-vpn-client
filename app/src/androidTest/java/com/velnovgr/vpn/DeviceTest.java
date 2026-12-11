@@ -35,12 +35,36 @@ public class DeviceTest {
         JSONObject failed = new JSONObject().put("name", "Cloudflare").put("tcp", "failed")
                 .put("tls", "skipped").put("https", "skipped").put("status", 0);
         JSONObject report = new JSONObject().put("targets", new JSONArray().put(failed).put(tlsFailure).put(success));
-        String text = TrafficTunnel.formatProbeReport(report.toString());
+        var parsed = TrafficTunnel.parseProbeReport(report.toString());
+        assertTrue(parsed.verifiedHttps());
+        String text = parsed.text();
         assertTrue(text.startsWith("Туннель передал данные"));
         assertTrue(text.contains("Google\nTCP ✓ · TLS × · HTTPS —"));
         assertTrue(text.contains("Quad9\nTCP ✓ · TLS ✓ · HTTPS ✓ (200)"));
         report.put("targets", new JSONArray().put(failed).put(failed).put(failed));
-        assertTrue(TrafficTunnel.formatProbeReport(report.toString()).contains("Handshake отдельно не измерен"));
+        assertTrue(TrafficTunnel.parseProbeReport(report.toString()).text().contains("Handshake отдельно не измерен"));
+        report.put("targets", new JSONArray().put(failed).put(tlsFailure).put(success.put("status", 505)));
+        assertFalse(TrafficTunnel.parseProbeReport(report.toString()).verifiedHttps());
+        success.put("status", 200).put("tls", "failed");
+        assertFalse(TrafficTunnel.parseProbeReport(report.toString()).verifiedHttps());
+    }
+
+    @Test
+    public void probeCooldownAndGrantAreScopedToNetworkConnectionAndSession() {
+        Panel.ProbeHistory history = new Panel.ProbeHistory();
+        var wifi = new Panel.ProbePath("session", 36, 71);
+        var cell = new Panel.ProbePath("session", 36, 83);
+        assertTrue(history.start(wifi, 1000, false));
+        assertFalse(history.start(wifi, 1100, false));
+        assertTrue(history.start(cell, 1200, false));
+        assertTrue(history.start(wifi, 1300, true));
+        assertTrue(history.start(wifi, 901300, false));
+        history.allow(wifi, 2000, 1000);
+        assertTrue(history.granted(wifi, 2000, 1999));
+        assertFalse(history.granted(cell, 2000, 1999));
+        assertFalse(history.granted(new Panel.ProbePath("other", 36, 71), 2000, 1999));
+        assertFalse(history.granted(new Panel.ProbePath("session", 15, 71), 2000, 1999));
+        assertFalse(history.granted(wifi, 2000, 2000));
     }
 
     private static View find(View view, Class<?> type, String prefix) {

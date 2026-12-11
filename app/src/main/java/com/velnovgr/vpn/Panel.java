@@ -321,7 +321,47 @@ final class Panel implements DeviceBindingApi {
                 origin);
     }
 
-    String probeConnection(String binding, long id) throws Exception {
+    record ProbePath(String binding, long connection, long network) {}
+    record ProbeResult(String text, JSONObject workspace) {}
+
+    static final class ProbeHistory {
+        private final java.util.Map<ProbePath, Long> attempts = new java.util.HashMap<>();
+        private final java.util.Map<ProbePath, Long> grants = new java.util.HashMap<>();
+
+        synchronized boolean start(ProbePath path, long elapsed, boolean manual) {
+            attempts.entrySet().removeIf(entry -> elapsed - entry.getValue() >= 900_000);
+            if (!manual && attempts.containsKey(path)) return false;
+            attempts.put(path, elapsed);
+            return true;
+        }
+
+        synchronized void allow(ProbePath path, long expiry, long now) {
+            grants.entrySet().removeIf(entry -> entry.getValue() <= now);
+            if (expiry > now) grants.put(path, expiry);
+        }
+
+        synchronized boolean granted(ProbePath path, long serverExpiry, long now) {
+            return serverExpiry > now && grants.getOrDefault(path, 0L) >= serverExpiry;
+        }
+    }
+
+    final ProbeHistory probeHistory = new ProbeHistory();
+
+    long physicalNetwork() {
+        Network active = networks.getActiveNetwork();
+        return matches(active, false) ? active.getNetworkHandle() : 0;
+    }
+
+    boolean canUseGrant(String binding, JSONObject row) {
+        if (!row.has("probe_expires_at")) return true;
+        long network = physicalNetwork();
+        return network != 0 && probeHistory.granted(new ProbePath(binding, row.optLong("id"), network),
+                row.optLong("probe_expires_at"), System.currentTimeMillis() / 1000);
+    }
+
+    ProbeResult probeConnection(ProbePath path, java.util.function.BooleanSupplier wanted) throws Exception {
+        String binding = path.binding();
+        long id = path.connection();
         String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
         Reply reply = feedback(binding, "connections/" + id + "/probe", new JSONObject().put("nonce", nonce));
         if (reply.status() != 200)
@@ -337,8 +377,33 @@ final class Panel implements DeviceBindingApi {
         if (!"device-path-probe".equals(data.getString("kind")) || !nonce.equals(data.getString("nonce"))
                 || !binding.equals(data.getString("challenge")) || data.getLong("connection") != id)
             throw new IOException("Ответ панели устарел");
-        if (TunnelService.running) throw new IOException("Дождитесь отключения действующего VPN");
-        return TrafficTunnel.probe(context, data.getString("protocol"), data.getString("config"));
+        if (!currentProbe(path, wanted)) throw new IOException("Сеть или состояние VPN изменились");
+        var report = TrafficTunnel.probe(context, data.getString("protocol"), data.getString("config"));
+        String receipt = data.optString("receipt", "");
+        if (!report.verifiedHttps() || receipt.isEmpty() || !currentProbe(path, wanted))
+            return new ProbeResult(report.text(), null);
+        try {
+            Reply confirm = feedback(binding, "connections/" + id + "/probe/confirm",
+                    new JSONObject().put("receipt", receipt));
+            if (confirm.status() != 200)
+                return new ProbeResult(report.text() + "\n\nПанель не подтвердила доступ (HTTP " + confirm.status() + ")", null);
+            JSONObject grant = new JSONObject(new String(confirm.body(), StandardCharsets.UTF_8));
+            long expiry = grant.getLong("expires_at");
+            if (!grant.getBoolean("available") || expiry <= System.currentTimeMillis() / 1000
+                    || !currentProbe(path, wanted))
+                return new ProbeResult(report.text(), null);
+            probeHistory.allow(path, expiry, System.currentTimeMillis() / 1000);
+            JSONObject view = workspace();
+            return new ProbeResult(report.text(), view != null && binding.equals(view.optString("challenge"))
+                    && currentProbe(path, wanted) ? view : null);
+        } catch (IOException | org.json.JSONException e) {
+            return new ProbeResult(report.text() + "\n\nНе удалось подтвердить доступ в панели", null);
+        }
+    }
+
+    private boolean currentProbe(ProbePath path, java.util.function.BooleanSupplier wanted) throws Exception {
+        return wanted.getAsBoolean() && !TunnelService.running && path.network() != 0
+                && physicalNetwork() == path.network() && path.binding().equals(state().optString("challenge"));
     }
 
     JSONObject switchPreset(

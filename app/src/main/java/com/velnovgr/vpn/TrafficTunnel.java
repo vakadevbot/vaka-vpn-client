@@ -80,7 +80,9 @@ final class TrafficTunnel implements AutoCloseable {
                 .getPath();
     }
 
-    static String probe(Context context, String protocol, String config) throws Exception {
+    record ProbeReport(String text, boolean verifiedHttps) {}
+
+    static ProbeReport probe(Context context, String protocol, String config) throws Exception {
         File engine = new File(context.getApplicationInfo().nativeLibraryDir, "libvaka_traffic.so");
         Process process = new ProcessBuilder(engine.toString(), "--probe")
                 .redirectError(new File("/dev/null")).start();
@@ -103,13 +105,13 @@ final class TrafficTunnel implements AutoCloseable {
                         .toString().getBytes(StandardCharsets.UTF_8));
             }
             if (!process.waitFor(25, TimeUnit.SECONDS))
-                return "Истекло время проверки туннеля";
+                return new ProbeReport("Истекло время проверки туннеля", false);
             if (process.exitValue() != 0)
-                return "Не удалось запустить проверочный туннель";
+                return new ProbeReport("Не удалось запустить проверочный туннель", false);
             try {
-                return formatProbeReport(report.get(1, TimeUnit.SECONDS));
+                return parseProbeReport(report.get(1, TimeUnit.SECONDS));
             } catch (org.json.JSONException | IOException | ExecutionException | TimeoutException invalid) {
-                return "Не удалось получить результат проверки туннеля";
+                return new ProbeReport("Не удалось получить результат проверки туннеля", false);
             }
         } finally {
             process.destroyForcibly();
@@ -127,11 +129,11 @@ final class TrafficTunnel implements AutoCloseable {
         };
     }
 
-    static String formatProbeReport(String json) throws org.json.JSONException, IOException {
+    static ProbeReport parseProbeReport(String json) throws org.json.JSONException, IOException {
         if (json == null) throw new IOException("Нет отчёта о проверке");
         JSONArray targets = new JSONObject(json).getJSONArray("targets");
         if (targets.length() != 3) throw new IOException("Неполный отчёт о проверке");
-        boolean tunnelPassedData = false;
+        boolean tunnelPassedData = false, verifiedHttps = false;
         StringBuilder rows = new StringBuilder();
         for (int i = 0; i < targets.length(); i++) {
             JSONObject target = targets.getJSONObject(i);
@@ -142,11 +144,13 @@ final class TrafficTunnel implements AutoCloseable {
                     .append(" · TLS ").append(probeMark(target.getString("tls")))
                     .append(" · HTTPS ").append(probeMark(target.getString("https")));
             int status = target.optInt("status", 0);
+            verifiedHttps |= "ok".equals(tcp) && "ok".equals(target.optString("tls"))
+                    && "ok".equals(target.optString("https")) && status == 200;
             if (status > 0) rows.append(" (").append(status).append(")");
         }
         String summary = tunnelPassedData ? "Туннель передал данные"
                 : "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен";
-        return summary + rows;
+        return new ProbeReport(summary + rows, verifiedHttps);
     }
 
     static void validate(Context context, String policy) throws Exception {

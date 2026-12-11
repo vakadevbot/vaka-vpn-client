@@ -2,15 +2,17 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/binary"
+	"errors"
 	"io"
 	"mime"
 	"net"
 	"net/http"
+	"sync/atomic"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 type probeTarget struct {
@@ -38,7 +40,12 @@ func testTarget(ctx context.Context, target probeTarget, dial func(context.Conte
 		conn.SetDeadline(deadline)
 	}
 	result.TCP, result.TLS = "ok", "failed"
-	secure := tls.Client(conn, &tls.Config{ServerName: target.host, MinVersion: tls.VersionTLS12, RootCAs: roots})
+	secure := tls.Client(conn, &tls.Config{
+		ServerName: target.host,
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    roots,
+		NextProtos: []string{"h2", "http/1.1"},
+	})
 	if err := secure.HandshakeContext(ctx); err != nil {
 		return result
 	}
@@ -49,12 +56,22 @@ func testTarget(ctx context.Context, target probeTarget, dial func(context.Conte
 	if err != nil {
 		return result
 	}
-	req.Close = true
 	req.Header.Set("Accept", "application/dns-message")
-	if err := req.Write(secure); err != nil {
-		return result
+	// Some DoH operators require HTTP/2. Let net/http select the protocol
+	// negotiated on this verified tunnel connection; never open a fallback path.
+	var claimed atomic.Bool
+	transport := &http.Transport{
+		ForceAttemptHTTP2:      true,
+		MaxResponseHeaderBytes: 64 * 1024,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			if !claimed.CompareAndSwap(false, true) {
+				return nil, errors.New("tunnel socket already used")
+			}
+			return secure, nil
+		},
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(secure, 64*1024)), req)
+	defer transport.CloseIdleConnections()
+	resp, err := transport.RoundTrip(req)
 	if err != nil {
 		return result
 	}
@@ -65,8 +82,11 @@ func testTarget(ctx context.Context, target probeTarget, dial func(context.Conte
 		return result
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8193))
-	if err == nil && len(body) > 12 && len(body) <= 8192 &&
-		binary.BigEndian.Uint16(body[:2]) == 0 && body[2]&0x80 != 0 {
+	var reply dnsmessage.Message
+	if err == nil && len(body) <= 8192 && reply.Unpack(body) == nil &&
+		reply.Response && !reply.Truncated && reply.ID == 0 && reply.RCode == dnsmessage.RCodeSuccess &&
+		len(reply.Questions) == 1 && reply.Questions[0].Name.String() == "example.com." &&
+		reply.Questions[0].Type == dnsmessage.TypeA && reply.Questions[0].Class == dnsmessage.ClassINET && len(reply.Answers) > 0 {
 		result.HTTPS = "ok"
 	}
 	return result

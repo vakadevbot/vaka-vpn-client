@@ -19,12 +19,31 @@ const string mixedProbe = """
       {"name":"Quad9","tcp":"failed","tls":"skipped","https":"skipped","status":0}
     ]}
     """;
-Require(Amnezia.FormatProbeReport(mixedProbe) == "Туннель передал данные" +
+Require(Amnezia.FormatProbeReport(mixedProbe).Message == "Туннель передал данные" +
     "\n\nCloudflare\nTCP ✓ · TLS ✓ · HTTPS ✓ (200)" +
     "\n\nGoogle\nTCP ✓ · TLS ✓ · HTTPS × (503)" +
     "\n\nQuad9\nTCP × · TLS — · HTTPS —", "Independent destinations retain their TCP, TLS and HTTPS results");
-Require(Amnezia.FormatProbeReport("""{"targets":[]}""") == "Не удалось получить результат проверки туннеля",
+Require(Amnezia.FormatProbeReport("""{"targets":[]}""").Message == "Не удалось получить результат проверки туннеля",
     "An incomplete report is a diagnostic error");
+Require(Amnezia.FormatProbeReport(mixedProbe).HttpsVerified &&
+    !Amnezia.FormatProbeReport(mixedProbe.Replace("200", "505")).HttpsVerified &&
+    !Amnezia.FormatProbeReport(mixedProbe.Replace("\"tls\":\"ok\"", "\"tls\":\"failed\"")).HttpsVerified,
+    "Only a verified TLS and successful HTTP response can confirm access");
+Require(DeviceProbeSchedule.CurrentNetwork() != null, "Network identification tolerates unavailable Windows network services");
+var schedule = new DeviceProbeSchedule();
+var probeNow = DateTimeOffset.UtcNow;
+var conditional = new Panel.ConnectionItem(7,"UPC","Active","3.1", Available:true,
+    ProbeAvailable:true, ProbeConfirmable:true, ProbeExpiresAt:probeNow.AddMinutes(10).ToUnixTimeSeconds());
+Require(schedule.ChangeNetwork("wifi") && schedule.Start("device", 7, probeNow, false) &&
+    !schedule.Start("device", 7, probeNow.AddMinutes(14), false) &&
+    schedule.Start("device", 7, probeNow.AddMinutes(15), false), "Automatic probes respect a per-network cooldown");
+Require(schedule.Start("device", 7, probeNow.AddMinutes(16), true), "Manual checks bypass cooldown");
+schedule.Verified("device", 7, conditional.ProbeExpiresAt!.Value, probeNow);
+Require(schedule.Checked("device", conditional, probeNow) != null &&
+    schedule.Checked("other", conditional, probeNow) == null &&
+    schedule.Checked("device", conditional, probeNow.AddMinutes(10)) == null, "Grant is scoped and expires");
+Require(schedule.ChangeNetwork("mobile") && schedule.Checked("device", conditional, probeNow) == null &&
+    schedule.Start("device", 7, probeNow, false), "A new network requires an independent test");
 var eastern = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
 Require(ClientJournal.LocalTime("2026-03-08T06:59:00Z", eastern)?.ToString("HH:mm zzz") == "01:59 -05:00" &&
     ClientJournal.LocalTime("2026-03-08T07:01:00Z", eastern)?.ToString("HH:mm zzz") == "03:01 -04:00",
@@ -83,8 +102,8 @@ finally { File.Delete(sample); }
 if (args.Contains("--pairing-ui")) PairingUiTest.Run(d with { Envelope = signedFull });
 if (args.Contains("--driver")) {
     string offlineProfile = conf.Replace("[Peer]", "DNS = 192.0.2.201\n[Peer]");
-    string offlineProbe = await Amnezia.ProbeConnection("1", offlineProfile);
-    Require(offlineProbe == "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен" +
+    var offlineProbe = await Amnezia.ProbeConnection("1", offlineProfile);
+    Require(!offlineProbe.HttpsVerified && offlineProbe.Message == "Ни одно TCP-соединение не установлено. Handshake отдельно не измерен" +
         "\n\nCloudflare\nTCP × · TLS — · HTTPS —" +
         "\n\nGoogle\nTCP × · TLS — · HTTPS —" +
         "\n\nQuad9\nTCP × · TLS — · HTTPS —", "Embedded engine reports each destination through the offline peer: " + offlineProbe);
