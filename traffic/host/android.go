@@ -121,6 +121,9 @@ func owner(m *C.Metadata) (string, error) {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--probe" {
+		os.Exit(deviceProbe())
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--validate" {
 		validate("android")
 		return

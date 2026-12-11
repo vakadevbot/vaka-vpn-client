@@ -44,6 +44,38 @@ internal static partial class Amnezia
         return Path.Combine(TrafficFolder,"vaka-traffic.exe");
     }
 
+    internal static async Task<string> ProbeConnection(string protocol, string config)
+    {
+        var folder = Directory.CreateTempSubdirectory("VakaProbe-");
+        try {
+            foreach (string file in new[] { "vaka-traffic.exe", "wintun.dll" }) {
+                using var embedded = EmbeddedEngine(file);
+                using var target = new FileStream(Path.Combine(folder.FullName, file), FileMode.CreateNew);
+                await embedded.CopyToAsync(target);
+            }
+            var options = new ProcessStartInfo(Path.Combine(folder.FullName, "vaka-traffic.exe"), "--probe") {
+                WorkingDirectory = folder.FullName, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true,
+                StandardInputEncoding = new UTF8Encoding(false)
+            };
+            using var process = Process.Start(options) ?? throw new IOException("Не удалось запустить проверку");
+            try {
+                await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { protocol, config }));
+                process.StandardInput.Close();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(24));
+                await process.WaitForExitAsync(timeout.Token);
+                return process.ExitCode switch {
+                    0 => "Интернет через это подключение доступен · HTTPS",
+                    1 => "Не получен ответ HTTPS через это подключение",
+                    _ => "Не удалось запустить проверочный туннель"
+                };
+            } catch (OperationCanceledException) {
+                return "Истекло время проверки туннеля";
+            } finally {
+                if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); }
+            }
+        } finally { folder.Delete(true); }
+    }
+
     private static void ServiceCommand(params string[] args){
         if(Run(Path.Combine(Environment.SystemDirectory,"sc.exe"),false,args)!=0)throw new IOException("Не удалось настроить службу правил трафика");
     }

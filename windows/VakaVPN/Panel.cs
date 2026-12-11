@@ -121,7 +121,7 @@ internal static class Panel
     internal static Uri Pairing(Identity d) => new($"{d.Origin}/#pair={d.Challenge}&time={d.Created}&platform=windows&versions={string.Join(",", Amnezia.Versions)}&flow=devices");
 
     internal sealed record DeviceItem(long Id, string Name);
-    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null, bool? Available=null)
+    internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null, bool? Available=null, [property:JsonPropertyName("probe_available")] bool ProbeAvailable=false)
     {
         internal bool Selectable => Available != false && Status == "Active" && Amnezia.Versions.Contains(Protocol);
     }
@@ -148,6 +148,28 @@ internal static class Panel
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         return JsonSerializer.Deserialize<Workspace>(await response.Content.ReadAsByteArrayAsync(token), Vault.Json);
+    }
+
+    internal static async Task<(string Protocol, string Config)> ProbeProfile(Identity device, long id)
+    {
+        string nonce = Nonce(16);
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + $"/api/portal/mobile/connections/{id}/probe");
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        request.Headers.Add("Origin", device.Origin);
+        request.Content = new StringContent(JsonSerializer.Serialize(new { nonce }), Encoding.UTF8, "application/json");
+        using var response = await Commands.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        var envelope = JsonSerializer.Deserialize<Envelope>(await response.Content.ReadAsByteArrayAsync(), Vault.Json)
+            ?? throw new InvalidDataException("Пустой ответ панели");
+        byte[] bytes = Convert.FromBase64String(envelope.Payload);
+        if (device.SigningKey != null && device.SigningKey != envelope.Key || !Signed(envelope.Key, bytes, envelope.Signature))
+            throw new InvalidDataException("Не удалось подтвердить подпись панели");
+        using var doc = JsonDocument.Parse(bytes);
+        var data = doc.RootElement;
+        if (data.GetProperty("kind").GetString() != "device-path-probe" || data.GetProperty("nonce").GetString() != nonce
+            || data.GetProperty("challenge").GetString() != device.Challenge || data.GetProperty("connection").GetInt64() != id)
+            throw new InvalidDataException("Ответ панели устарел");
+        return (data.GetProperty("protocol").GetString()!, data.GetProperty("config").GetString()!);
     }
 
     internal static async Task WorkspaceAction(Identity device, string path, object values)

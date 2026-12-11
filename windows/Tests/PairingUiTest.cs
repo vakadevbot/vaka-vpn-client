@@ -131,12 +131,14 @@ internal static class PairingUiTest
             draw.Invoke(window, null);
             if (!create.IsVisible) throw new Exception("Allowed device creation is missing");
             catalog.SetValue(window, view with { Device = 1, Devices = null,
-                CanDeleteConnection = true, Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1"), new VakaVPN.Panel.ConnectionItem(4,"Запасной","Active","1",Available:false)] });
+                CanDeleteConnection = true, Connections = [new VakaVPN.Panel.ConnectionItem(3,"Офис","Active","1"), new VakaVPN.Panel.ConnectionItem(4,"Запасной","Active","1",Available:false,ProbeAvailable:true)] });
             draw.Invoke(window, null);
             if (System.Windows.Automation.AutomationProperties.GetName(choices.Children[0]) != "Офис")
                 throw new Exception("Assigned connection missing from device");
             if (((Button)choices.Children[1]).IsEnabled || System.Windows.Automation.AutomationProperties.GetHelpText(choices.Children[1]) != "Недоступно")
                 throw new Exception("Unavailable connection was selectable");
+            if (!choices.Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Проверить с этого устройства").IsEnabled)
+                throw new Exception("Unavailable network path cannot be tested");
             Click(choices.Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Удалить подключение"));
             if (!((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Запасной"))
                 throw new Exception("Unavailable connection must still be removable");

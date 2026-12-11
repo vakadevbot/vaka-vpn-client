@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
     private volatile JSONObject workspace;
     private boolean choosingConnection, workspaceBusy;
     private volatile boolean resumed;
-    private boolean checking, checkingHealth;
+    private boolean checking, checkingHealth, probingConnection;
     private String displayedHealth = "";
     private long nextHealth;
     private Updates.Release update;
@@ -697,6 +697,10 @@ public final class MainActivity extends Activity {
                 row.setClickable(false);
                 row.setBackground(shape(0xff28282c, 14));
                 row.setAlpha(0.72f);
+                if (item.optBoolean("probe_available"))
+                    button(card, "Проверить с этого устройства", false,
+                            () -> probeConnection(view.optString("challenge"), item))
+                            .setEnabled(!workspaceBusy && !probingConnection);
             }
         }
         if (view.optBoolean("can_delete_connection") && items.length() > 0)
@@ -1982,7 +1986,36 @@ public final class MainActivity extends Activity {
         if (!currentUnavailable()) connectTunnel();
     }
 
+    private void probeConnection(String binding, JSONObject item) {
+        if (probingConnection) return;
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column(0);
+        label(body, item.optString("name"), 22, Color.WHITE, true);
+        boolean active = TunnelService.running;
+        TextView message = label(body, active ? "Проверка с текущей сети доступна при выключенном VPN."
+                : "Проверяем HTTPS через выбранное подключение…", 16, MUTED, false);
+        button(body, "Закрыть", false, dialog::dismiss);
+        showDialog(dialog, body);
+        if (active) return;
+        probingConnection = true;
+        worker.execute(() -> {
+            String result;
+            try {
+                result = panel.probeConnection(binding, item.getLong("id"));
+            } catch (Exception e) {
+                result = "Проверка не завершена: " + (e instanceof java.io.IOException ? e.getMessage() : "ошибка профиля");
+            }
+            String text = result;
+            ClientJournal.add(this, "Проверка подключения " + item.optLong("id") + " · " + text);
+            runOnUiThread(() -> {
+                probingConnection = false;
+                if (!isDestroyed() && dialog.isShowing()) message.setText(text);
+            });
+        });
+    }
+
     private void connectTunnel() {
+        if (probingConnection) return;
         consentSequence = switchSequence;
         if (awaitingConsent || startRequestedUntil > SystemClock.elapsedRealtime()) return;
         ClientJournal.add(this, "Запрошено подключение VPN");

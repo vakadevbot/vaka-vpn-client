@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"github.com/metacubex/mihomo/adapter"
 	"encoding/json"
 	"errors"
 	"github.com/metacubex/mihomo/common/utils"
@@ -93,4 +94,30 @@ func probe() bool {
 		}
 	}
 	return false
+}
+
+// Test only the chosen outbound. This process never installs routes or starts a TUN.
+func deviceProbe() int {
+	var req request
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 140000)).Decode(&req); err != nil {
+		return 2
+	}
+	transport, _, err := route.Transport(req.Protocol, req.Config)
+	if err != nil {
+		return 2
+	}
+	proxy, err := adapter.ParseProxy(transport)
+	if err != nil {
+		return 2
+	}
+	expected, _ := utils.NewUnsignedRanges[uint16]("200")
+	for _, url := range []string{"https://1.1.1.1/cdn-cgi/trace", "https://1.0.0.1/cdn-cgi/trace"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		_, err := proxy.URLTest(ctx, url, expected)
+		cancel()
+		if err == nil && proxy.AliveForTestUrl(url) {
+			return 0
+		}
+	}
+	return 1
 }
