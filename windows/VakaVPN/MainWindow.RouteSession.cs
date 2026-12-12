@@ -42,7 +42,7 @@ public partial class MainWindow
     private void ReportProblem(Profile current, Identity identity)
     {
         ShowDetail("complaint","Проблема с подключением");
-        BackDetail.Content="‹  Текущий маршрут";
+        BackDetail.Content="‹  Текущее подключение";
         var name=current.ConnectionName??current.Device;
         DetailContent.Children.Add(new W.TextBlock{Text=$"Опишите проблему с подключением «{name}».",TextWrapping=TextWrapping.Wrap});
         var input=new W.TextBox{AcceptsReturn=true,MinLines=4,MaxLength=3000,TextWrapping=TextWrapping.Wrap};

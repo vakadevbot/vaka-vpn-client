@@ -63,7 +63,7 @@
     <Button x:Name="ManageConnections" Content="Мои подключения" Click="ShowWorkspace" Visibility="Collapsed"/>
     <StackPanel x:Name="Connection" Visibility="Collapsed" Margin="0,16,0,0">
       <Grid x:Name="Hero"><local:OrbitDial x:Name="Orbit" Height="284" MaxWidth="284"/></Grid>
-      <Button x:Name="RouteDetails" Click="ShowRoute" Style="{StaticResource Quiet}" ToolTip="Текущий маршрут">
+      <Button x:Name="RouteDetails" Click="ShowRoute" Style="{StaticResource Quiet}" ToolTip="Текущее подключение">
         <StackPanel HorizontalAlignment="Center">
           <TextBlock x:Name="Route" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
           <WrapPanel HorizontalAlignment="Center" Margin="0,6,0,0">
@@ -84,7 +84,7 @@
             <TextBlock Text="Маршруты" Style="{StaticResource Heading}"/>
             <Button Grid.Column="1" x:Name="CatalogRefresh" Style="{StaticResource Quiet}" Content="↻" Click="RefreshCatalog" AutomationProperties.Name="Обновить маршруты"/>
           </Grid>
-          <Button Content="‹ Текущий маршрут" Click="ShowRoute" Style="{StaticResource Quiet}"/>
+          <Button Content="‹ Текущее подключение" Click="ShowRoute" Style="{StaticResource Quiet}"/>
           <TextBlock x:Name="CatalogContext" Style="{StaticResource Hint}"/>
           <TextBlock x:Name="CatalogStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <Button x:Name="CancelPreset" Content="Отменить переключение" Click="UndoPreset" Visibility="Collapsed"/>

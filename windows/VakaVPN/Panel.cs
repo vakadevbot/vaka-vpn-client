@@ -145,7 +145,7 @@ internal static class Panel
 
     internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace?orbita=true");
+        using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace?orbita=true&versions=" + string.Join(",", Amnezia.Versions));
         request.Headers.Authorization = new("Bearer", device.Secret);
         using var response = await Http.SendAsync(request, token);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound) return null;
@@ -243,10 +243,16 @@ internal static class Panel
         if ((d.SigningKey != null && e.Key != d.SigningKey) || !Signed(e.Key, bytes, e.Signature))
             throw new CryptographicException("Не удалось подтвердить подпись профиля.");
         var p = JsonSerializer.Deserialize<Profile>(bytes, Vault.Json) ?? throw new InvalidDataException();
-        if (p.Version != 1 || p.Challenge != d.Challenge || p.Format != "amneziawg-conf" ||
+        if (p.Version != 1 || p.Challenge != d.Challenge || p.Format != (Amnezia.Proxy(p.Protocol) ? "vaka-proxy-v1" : "amneziawg-conf") ||
             !Amnezia.Versions.Contains(p.Protocol) || p.Relays == null)
             throw new InvalidDataException("Профиль несовместим с этим клиентом.");
-        Amnezia.Validate(p.Config);
+        if (Amnezia.Proxy(p.Protocol)) {
+            if (p.Relays.Length != 0 || Amnezia.ProxyEndpoint(p.Config).Version != p.Protocol)
+                throw new InvalidDataException("Профиль VPN повреждён");
+        } else {
+            if (p.Config.StartsWith('{')) throw new InvalidDataException("Неверный формат профиля");
+            Amnezia.Validate(p.Config);
+        }
         return p;
     }
 

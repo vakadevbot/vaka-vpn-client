@@ -60,10 +60,8 @@ public partial class MainWindow
 
     private void OfferRoute(string text)
     {
-        bool change=profile?.CanSwitch==true && profile.Presets?.Any(p=>!p.Active && Amnezia.Versions.Contains(p.Protocol))==true;
-        if(new NoticeDialog(this,"Не удалось подключиться",text,true,change).ShowDialog()==true && change){
-            OpenPage(2);
-        }
+        if(new NoticeDialog(this,"Не удалось подключиться",text,true,true).ShowDialog()==true)
+            OpenPage(1);
     }
 
     private void TunnelIntent(bool on)

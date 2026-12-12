@@ -606,7 +606,7 @@ public final class MainActivity extends Activity {
     private boolean selectable(String binding, JSONObject item) {
         return item.optBoolean("can_attempt", item.optBoolean("available", true) || item.optBoolean("probe_available"))
                 && "Active".equals(item.optString("status"))
-                && Engines.vpn.versions().contains(item.optString("protocol"));
+                && Panel.versions().contains(item.optString("protocol"));
     }
 
     private boolean currentUnavailable() {
@@ -670,7 +670,7 @@ public final class MainActivity extends Activity {
             String path = PresetPicker.route(item);
             String subtitle =
                     bound
-                            ? (path.isEmpty() ? "AmneziaWG " + item.optString("protocol") : path)
+                            ? (path.isEmpty() ? Panel.protocolName(item.optString("protocol")) : path)
                             : "";
             boolean available = !bound || selectable(view.optString("challenge"), item);
             boolean verified = item.has("probe_expires_at") && panel.canUseGrant(view.optString("challenge"), item);
@@ -1004,13 +1004,13 @@ public final class MainActivity extends Activity {
         routeCaption.setVisibility(View.GONE);
         routeLabel = null;
         deviceLabel = null;
-        details.setContentDescription("Текущий маршрут");
+        details.setContentDescription("Текущее подключение");
         details.setFocusable(true);
         details.setOnClickListener(v -> showRouteDetails(profile));
         if (catalogOpen) {
             compactAction(
                     card,
-                    "‹ Текущий маршрут",
+                    "‹ Текущее подключение",
                     () -> {
                         openPage(0);
                         showRouteDetails(profile);
@@ -1028,7 +1028,7 @@ public final class MainActivity extends Activity {
     }
 
     private static String presetCaption(JSONObject profile) {
-        String protocol = "AmneziaWG " + profile.optString("protocol");
+        String protocol = Panel.protocolName(profile.optString("protocol"));
         var presets = profile.optJSONArray("presets");
         if (presets != null)
             for (int i = 0; i < presets.length(); i++) {
@@ -1061,19 +1061,20 @@ public final class MainActivity extends Activity {
         guideProgress(6, 7);
         Dialog dialog = new Dialog(this);
         LinearLayout body = column(0);
-        label(body, "Текущий маршрут", 25, Color.WHITE, true);
-        String routeName = presetCaption(profile).split("  ·  ")[0];
-        View choose =
-                menuRow(
-                        body,
-                        routeText(profile),
-                        routeName,
-                        R.drawable.orbita_routes,
-                        () -> {
-                            dialog.dismiss();
-                            openRouteCatalog();
-                        });
-        choose.setContentDescription("Выбрать маршрут");
+        label(body, "Текущее подключение", 25, Color.WHITE, true);
+        View choose = menuRow(body, profile.optString("connectionName", profile.optString("device")),
+                routeText(profile), R.drawable.orbita_link, () -> {
+                    dialog.dismiss();
+                    openPage(1);
+                });
+        choose.setContentDescription("Выбрать другое подключение");
+        if (profile.optBoolean("can_switch")) {
+            menuRow(body, "Маршрут", presetCaption(profile).split("  ·  ")[0],
+                    R.drawable.orbita_routes, () -> {
+                        dialog.dismiss();
+                        openRouteCatalog();
+                    }).setContentDescription("Выбрать маршрут");
+        }
         String entry = Panel.endpointWithPort(profile.optString("config"));
         if (TunnelService.running && !TunnelService.activeEndpoint.isEmpty())
             entry = TunnelService.activeEndpoint;
@@ -1082,11 +1083,7 @@ public final class MainActivity extends Activity {
                 body,
                 "Адрес выхода",
                 profile.isNull("exitAddress") ? "Нет данных" : profile.optString("exitAddress"));
-        detailValue(body, "Протокол", "AmneziaWG " + profile.optString("protocol"));
-        detailValue(
-                body,
-                "Подключение",
-                profile.optString("connectionName", profile.optString("device")));
+        detailValue(body, "Протокол", Panel.protocolName(profile.optString("protocol")));
         RouteSession.attach(this, dialog, body, profile);
         showPage(dialog, body, "VPN");
     }
@@ -1173,8 +1170,7 @@ public final class MainActivity extends Activity {
                         for (int i = 0; i < options.length(); i++) {
                             JSONObject option = options.optJSONObject(i);
                             if (option == null
-                                    || !Engines.vpn
-                                            .versions()
+                                    || !Panel.versions()
                                             .contains(option.optString("protocol"))) continue;
                             String key = option.isNull("id") ? "default" : option.optString("id");
                             String name = option.optString("name"),
@@ -1259,10 +1255,6 @@ public final class MainActivity extends Activity {
                                         null));
     }
 
-    private void openPresets() {
-        openRouteCatalog();
-    }
-
     private void refreshNotice(String text, boolean ongoing) {
         long seq = ++noticeSequence;
         feedback.setText(text);
@@ -1307,7 +1299,7 @@ public final class MainActivity extends Activity {
                         }
                     };
             render.run();
-            showPage(sheet, content, "Текущий маршрут");
+            showPage(sheet, content, "Текущее подключение");
             return;
         }
 
@@ -1706,19 +1698,6 @@ public final class MainActivity extends Activity {
         body.addView(art, new LinearLayout.LayoutParams(-1, dp(100)));
     }
 
-    private boolean hasAlternativeRoute() {
-        if (displayedProfile == null || !displayedProfile.optBoolean("can_switch")) return false;
-        var choices = displayedProfile.optJSONArray("presets");
-        if (choices != null)
-            for (int i = 0; i < choices.length(); i++) {
-                var p = choices.optJSONObject(i);
-                if (p != null
-                        && !p.optBoolean("active")
-                        && Engines.vpn.versions().contains(p.optString("protocol"))) return true;
-            }
-        return false;
-    }
-
     private Dialog errorDialog;
     private TextView errorText;
     private boolean errorIsTunnelFailure;
@@ -1747,14 +1726,14 @@ public final class MainActivity extends Activity {
                 Color.WHITE,
                 true);
         errorText = label(body, text, 16, MUTED, false);
-        if (tunnelFailure && hasAlternativeRoute()) {
+        if (tunnelFailure) {
             button(
                     body,
-                    "Выбрать маршрут",
+                    "Выбрать другое подключение",
                     true,
                     () -> {
                         dialog.dismiss();
-                        openPresets();
+                        openPage(1);
                     });
             button(body, "Закрыть", false, dialog::dismiss);
         } else button(body, "Понятно", true, dialog::dismiss);
@@ -2250,7 +2229,7 @@ public final class MainActivity extends Activity {
             if (!stopping) stoppingSince = 0;
             boolean changing = switching || waiting;
             if (routeLabel != null)
-                routeLabel.setText(changing ? "Выбранный маршрут" : "Текущий маршрут");
+                routeLabel.setText(changing ? "Выбранный маршрут" : "Текущее подключение");
             if (cancelPreset != null) {
                 cancelPreset.setVisibility(switchOperation != null ? View.VISIBLE : View.GONE);
                 cancelPreset.setEnabled(!undoing);

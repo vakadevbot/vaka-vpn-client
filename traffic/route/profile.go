@@ -20,6 +20,8 @@ func Transport(version, config string) (object, []string, error) {
 	}
 	var number int
 	switch version {
+	case "xhttp", "reality", "trojan", "hysteria2":
+		return proxyTransport(version, config)
 	case "1", "2":
 		number = 1
 	case "3.1":

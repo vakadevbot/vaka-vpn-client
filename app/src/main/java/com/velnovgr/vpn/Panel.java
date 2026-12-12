@@ -137,7 +137,7 @@ final class Panel implements DeviceBindingApi {
                         .appendQueryParameter("pair", data.getString("challenge"))
                         .appendQueryParameter("time", String.valueOf(data.getLong("created")))
                         .appendQueryParameter("platform", "android")
-                        .appendQueryParameter("versions", String.join(",", Engines.vpn.versions()))
+                        .appendQueryParameter("versions", String.join(",", versions()))
                         .appendQueryParameter("flow", "devices")
                         .build()
                         .getEncodedQuery();
@@ -476,7 +476,7 @@ final class Panel implements DeviceBindingApi {
         if (!data.has("secret") || !vault.origin().equals(data.optString("origin"))) return null;
         Reply r =
                 get(
-                        vault.origin() + "/api/portal/mobile/workspace?orbita=true",
+                        vault.origin() + "/api/portal/mobile/workspace?orbita=true&versions=" + String.join(",", versions()),
                         data.getString("secret"),
                         262144);
         if (r.status() == 401 || r.status() == 404) return null;
@@ -729,7 +729,34 @@ final class Panel implements DeviceBindingApi {
         return verifier.verify(Base64.decode(signature, Base64.DEFAULT));
     }
 
+    static boolean proxy(String v) {
+        return "reality".equals(v) || "trojan".equals(v) || "hysteria2".equals(v) || "xhttp".equals(v);
+    }
+
+    static List<String> versions() {
+        List<String> all = new ArrayList<>(Engines.vpn.versions());
+        java.util.Collections.addAll(all, "reality", "xhttp", "trojan", "hysteria2");
+        return all;
+    }
+
+    static String protocolName(String version) {
+        return switch (version) {
+            case "reality" -> "VLESS · REALITY / Vision";
+            case "xhttp" -> "VLESS · XHTTP";
+            case "trojan" -> "Trojan · TLS";
+            case "hysteria2" -> "Hysteria 2";
+            default -> "AmneziaWG " + version;
+        };
+    }
+
     static String endpointWithPort(String config) {
+        if (config.startsWith("{")) {
+            try {
+                JSONObject p = new JSONObject(config);
+                String host = p.getString("server");
+                return (host.contains(":") ? "[" + host + "]" : host) + ":" + p.getInt("port");
+            } catch (org.json.JSONException invalid) { return ""; }
+        }
         var match =
                 java.util.regex.Pattern.compile("(?im)^\\s*Endpoint\\s*=\\s*([^\\s]+)\\s*$")
                         .matcher(config);
@@ -737,6 +764,10 @@ final class Panel implements DeviceBindingApi {
     }
 
     static String endpoint(String config) {
+        if (config.startsWith("{")) {
+            try { return new JSONObject(config).getString("server"); }
+            catch (org.json.JSONException invalid) { return ""; }
+        }
         var match =
                 java.util.regex.Pattern.compile(
                                 "(?im)^\\s*Endpoint\\s*=\\s*(\\[[^\\]]+\\]|[a-zA-Z0-9.:-]+):[0-9]+\\s*$")
@@ -747,6 +778,15 @@ final class Panel implements DeviceBindingApi {
     }
 
     static List<String> configs(JSONObject profile) throws Exception {
+        String protocol = profile.getString("protocol");
+        if (proxy(protocol)) {
+            String config = profile.getString("config");
+            if (!"vaka-proxy-v1".equals(profile.getString("format")) || config.length() > 8192
+                    || !config.startsWith("{") || profile.getJSONArray("relays").length() != 0
+                    || !protocol.equals(new JSONObject(config).getString("protocol")) || endpointWithPort(config).isEmpty())
+                throw new IOException("Некорректный профиль VPN");
+            return java.util.Collections.singletonList(config);
+        }
         if (!Engines.vpn.format().equals(profile.getString("format"))
                 || !Engines.vpn.versions().contains(profile.getString("protocol")))
             throw new IOException("Для этого протокола требуется обновление приложения");
