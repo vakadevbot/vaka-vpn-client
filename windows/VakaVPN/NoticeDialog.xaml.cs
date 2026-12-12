@@ -13,6 +13,15 @@ public partial class NoticeDialog : Window
         Confirm.Content=failure?(alternatives?"Выбрать маршрут":"Понятно"):"Прочитано";
         Later.Visibility=alternatives?Visibility.Visible:Visibility.Collapsed;
     }
+    internal static NoticeDialog PauseForProbe(Window owner, string name)
+    {
+        var dialog = ForProbe(owner, "Отключить VPN на время проверки?",
+            $"Проверим «{name}». Во время проверки трафик может идти без VPN. Затем автоматически восстановим текущее подключение.", true);
+        dialog.Confirm.Content = "Отключить и проверить";
+        dialog.Later.Content = "Отмена";
+        return dialog;
+    }
+
     internal static NoticeDialog ForProbe(Window owner, string title, string result, bool connect)
     {
         var dialog = new NoticeDialog(owner, title, result, false);

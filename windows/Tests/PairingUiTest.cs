@@ -129,6 +129,11 @@ internal static class PairingUiTest
                 ((Button)confirmedProbe.FindName("Later")).Visibility != Visibility.Visible ||
                 !Equals(((Button)unconfirmedProbe.FindName("Confirm")).Content, "Закрыть"))
                 throw new Exception("Only a confirmed successful probe may offer to connect");
+            var pause = NoticeDialog.PauseForProbe(window, "Запасной");
+            if (!Equals(((Button)pause.FindName("Confirm")).Content, "Отключить и проверить") ||
+                !((Button)pause.FindName("Later")).IsCancel)
+                throw new Exception("Probe pause must require explicit consent");
+            pause.Close();
             confirmedProbe.Close();
             unconfirmedProbe.Close();
             var choices = (StackPanel)window.FindName("WorkspaceOptions");

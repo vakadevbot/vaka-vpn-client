@@ -539,6 +539,16 @@ public class DeviceTest {
                             view.getJSONArray("connections").getJSONObject(1).put("probe_available", true);
                             draw.invoke(a);
                             assertTrue(find(root, Button.class, "Проверить с этого устройства").isEnabled());
+                            boolean runningBeforeProbe = TunnelService.running;
+                            try {
+                                TunnelService.running = true;
+                                find(root, Button.class, "Проверить с этого устройства").performClick();
+                                assertNotNull(find(frontWindow(), Button.class, "Отключить и проверить"));
+                                find(frontWindow(), Button.class, "Отмена").performClick();
+                                assertTrue(TunnelService.running);
+                            } finally {
+                                TunnelService.running = runningBeforeProbe;
+                            }
                             find(root, Button.class, "Удалить подключение").performClick();
                             item(frontWindow(), "Запасной").performClick();
                             find(frontWindow(), Button.class, "Отмена").performClick();

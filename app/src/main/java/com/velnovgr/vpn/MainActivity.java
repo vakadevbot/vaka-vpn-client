@@ -2076,6 +2076,36 @@ public final class MainActivity extends Activity {
 
     private void probeConnection(String binding, JSONObject item) {
         if (probingConnection) return;
+        if (TunnelService.running) {
+            confirmAction("Отключить VPN на время проверки?",
+                    "Проверим «" + item.optString("name") + "». Во время проверки трафик может идти без VPN. Затем автоматически восстановим текущее подключение.",
+                    "Отключить и проверить", () -> {
+                        if (probingConnection || !TunnelService.running) return;
+                        cancelBackgroundProbe();
+                        probingConnection = true;
+                        Dialog progress = new Dialog(this);
+                        LinearLayout content = column(20);
+                        content.setBackground(shape(CARD, 20));
+                        label(content, item.optString("name"), 22, Color.WHITE, true);
+                        TextView status = label(content, "Проверяем подключение…", 16, MUTED, false);
+                        Button close = button(content, "Закрыть", false, progress::dismiss);
+                        close.setVisibility(View.GONE);
+                        showDialog(progress, content);
+                        TunnelService.checkWithPause(binding, item.optLong("id"), result ->
+                            runOnUiThread(() -> {
+                                probingConnection = false;
+                                if (isDestroyed()) return;
+                                logProbe(item.optLong("id"), result.text());
+                                if (result.workspace() != null && workspace != null
+                                        && binding.equals(workspace.optString("challenge")))
+                                    workspace = result.workspace();
+                                status.setText(result.text() + "\n\nVPN · " + TunnelService.status);
+                                close.setVisibility(View.VISIBLE);
+                                draw();
+                            }));
+                    });
+            return;
+        }
         cancelBackgroundProbe();
         long sequence = probeSequence;
         long id = item.optLong("id");
@@ -2084,9 +2114,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = column(20);
         body.setBackground(shape(CARD, 20));
         label(body, item.optString("name"), 22, Color.WHITE, true);
-        boolean active = TunnelService.running;
-        TextView message = label(body, active ? "Проверка с текущей сети доступна при выключенном VPN."
-                : "Проверяем TCP, TLS и HTTPS через выбранное подключение…", 16, MUTED, false);
+        TextView message = label(body, "Проверяем TCP, TLS и HTTPS через выбранное подключение…", 16, MUTED, false);
         Button use = button(body, "Подключиться", true, () -> {
             JSONObject view = workspace;
             JSONObject row = connectionIn(view, id);
@@ -2104,7 +2132,6 @@ public final class MainActivity extends Activity {
         use.setVisibility(View.GONE);
         button(body, "Закрыть", false, dialog::dismiss);
         showDialog(dialog, body);
-        if (active) return;
         probingConnection = true;
         panel.probeHistory.start(path, SystemClock.elapsedRealtime(), true);
         worker.execute(() -> {

@@ -1,3 +1,7 @@
+# Манифест VakaVPN
+
+Минимум действий со стороны пользователя. Клиент сам выполняет технические шаги и восстанавливает прежнее состояние после временной операции, включая ошибки и отмену. Если действие прервёт VPN, один раз объясните последствия и запросите согласие. Отказ сохраняет текущее подключение. Фоновые проверки не прерывают VPN. Явное отключение пользователем имеет приоритет над автоматическим восстановлением.
+
 # Git workflow
 Develop changes on a feature branch and open a pull request into `main`. Wait for builds and device checks, then merge through GitHub. Keep `main` protected from direct pushes, force pushes and deletion. A push to `main` starts the release workflow for that commit.
 
