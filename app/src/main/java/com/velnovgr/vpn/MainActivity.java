@@ -726,7 +726,7 @@ public final class MainActivity extends Activity {
                 row.setAlpha(0.72f);
             }
             if (item.optBoolean("probe_available") && "Active".equals(item.optString("status")))
-                button(card, "Проверить с этого устройства", false,
+                button((LinearLayout) ((LinearLayout) row).getChildAt(1), "Проверить с этого устройства", false,
                         () -> probeConnection(view.optString("challenge"), item))
                         .setEnabled(!workspaceBusy && !probingConnection);
         }
@@ -842,7 +842,9 @@ public final class MainActivity extends Activity {
         if (workspaceBusy || selectionBinding != null) return;
         cancelBackgroundProbe();
         selectionBinding = view.optString("challenge");
-        connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter);
+        boolean pause = TunnelService.running;
+        connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter || pause);
+        if (pause) TunnelService.requestStop(this);
         selectionAccepted = connectionChoice.id() == view.optLong("selected");
         selectionStatus = "Сохраняем выбор…";
         loadSelection(selectionAccepted ? null : args);
@@ -858,6 +860,7 @@ public final class MainActivity extends Activity {
         draw();
         worker.execute(() -> {
             try {
+                if (choice != null && choice.connectAfter()) TunnelService.awaitStopped();
                 if (selection != null) {
                     deviceApi.workspaceAction(binding, choice == null ? "device" : "connection", selection);
                     runOnUiThread(() -> {
@@ -908,6 +911,8 @@ public final class MainActivity extends Activity {
                         nextPoll = 0;
                     }
                     draw();
+                    if (choice != null && choice.connectAfter() && !selectionAccepted && displayedProfile != null
+                            && !TunnelService.running) connectTunnel();
                     if (!selectionAccepted) message(e.getMessage() == null
                             ? "Не удалось сохранить выбор. Попробуйте ещё раз." : e.getMessage());
                 });
@@ -1397,7 +1402,7 @@ public final class MainActivity extends Activity {
                             workspace = deviceApi.workspace();
                             loadedWorkspace = workspace != null;
                             JSONObject fresh =
-                                    workspace != null && workspace.isNull("selected")
+                                    workspace != null && workspace.isNull("selected") && displayedProfile == null
                                             ? workspace
                                             : panel.refresh();
                             result =
@@ -1988,7 +1993,7 @@ public final class MainActivity extends Activity {
             if (stoppingSince != 0) return;
             stoppingSince = SystemClock.elapsedRealtime();
             showStatus();
-            startService(new Intent(this, TunnelService.class).setAction("stop"));
+            TunnelService.requestStop(this);
             ui.postDelayed(this::showStatus, 450);
             return;
         }
@@ -2057,6 +2062,20 @@ public final class MainActivity extends Activity {
         ClientJournal.add(this, "Проверка подключения " + id + " · " + text.replace("\n\n", " | ").replace('\n', ' '));
     }
 
+    private java.util.function.Consumer<String> liveProbe(TextView label, Dialog dialog) {
+        String[] snapshot = {"TCP ◌ · TLS ◌ · HTTPS ◌"};
+        Runnable frames = new Runnable() {
+            int index;
+            public void run() {
+                if (!dialog.isShowing() || !probingConnection || isDestroyed()) return;
+                label.setText(snapshot[0].replace('◌', "◐◓◑◒".charAt(index++ % 4)));
+                ui.postDelayed(this, 100);
+            }
+        };
+        ui.post(frames);
+        return text -> runOnUiThread(() -> snapshot[0] = text);
+    }
+
     private void probeConnection(String binding, JSONObject item) {
         if (probingConnection) return;
         if (TunnelService.running) {
@@ -2074,7 +2093,7 @@ public final class MainActivity extends Activity {
                         Button close = button(content, "Закрыть", false, progress::dismiss);
                         close.setVisibility(View.GONE);
                         showDialog(progress, content);
-                        TunnelService.checkWithPause(binding, item.optLong("id"), result ->
+                        TunnelService.checkWithPause(binding, item.optLong("id"), liveProbe(status,progress), result ->
                             runOnUiThread(() -> {
                                 probingConnection = false;
                                 if (isDestroyed()) return;
@@ -2116,11 +2135,12 @@ public final class MainActivity extends Activity {
         button(body, "Закрыть", false, dialog::dismiss);
         showDialog(dialog, body);
         probingConnection = true;
+        var progress = liveProbe(message,dialog);
         panel.probeHistory.start(path, SystemClock.elapsedRealtime(), true);
         worker.execute(() -> {
             Panel.ProbeResult outcome;
             try {
-                outcome = panel.probeConnection(path, () -> resumed && sequence == probeSequence);
+                outcome = panel.probeConnection(path, () -> resumed && sequence == probeSequence, progress);
             } catch (Exception e) {
                 outcome = new Panel.ProbeResult("Проверка не завершена: " +
                         (e instanceof java.io.IOException ? e.getMessage() : "ошибка профиля"), null);
@@ -2230,8 +2250,7 @@ public final class MainActivity extends Activity {
             }
             boolean stopping =
                     stoppingSince != 0
-                            && (TunnelService.running
-                                    || SystemClock.elapsedRealtime() - stoppingSince < 420);
+                            && SystemClock.elapsedRealtime() - stoppingSince < 420;
             if (!stopping) stoppingSince = 0;
             boolean changing = switching || waiting;
             if (routeLabel != null)
@@ -2741,15 +2760,23 @@ public final class MainActivity extends Activity {
         if (icon instanceof android.graphics.drawable.Animatable motion) motion.start();
     }
 
+    private int shownPercent = -1;
+    private final Runnable paintDownload = this::updateControls;
+
     private void updateControls() {
+        ui.removeCallbacks(paintDownload);
+        boolean downloading = AppUpdate.downloading && AppUpdate.status.startsWith("Загрузка");
+        if (downloading && (shownPercent < 0 || shownPercent > AppUpdate.progress)) shownPercent = -1;
+        if (shownPercent < AppUpdate.progress && (downloading || AppUpdate.progress == 100 && shownPercent >= 0))
+            shownPercent++;
+        boolean finishing = shownPercent >= 0 && shownPercent < AppUpdate.progress && AppUpdate.progress == 100;
+        if (resumed && (downloading || finishing)) ui.postDelayed(paintDownload, 17);
         if (updateButton == null && updateBanner == null) return;
         boolean installing = AppUpdate.downloading || AppUpdate.pending(this);
         boolean confirm = installing && AppUpdate.awaitsConfirmation(this);
         String installText =
-                AppUpdate.downloading
-                                && AppUpdate.progress >= 0
-                                && AppUpdate.status.startsWith("Загрузка")
-                        ? "Загрузка · " + AppUpdate.progress + "%"
+                (downloading || finishing) && shownPercent >= 0
+                        ? "Загрузка · " + shownPercent + "%"
                         : confirm
                                 ? "Подтвердите установку"
                                 : AppUpdate.status.isEmpty() ? "Установка…" : AppUpdate.status;
@@ -2798,6 +2825,7 @@ public final class MainActivity extends Activity {
                                     if (release != null
                                             && getPackageManager().canRequestPackageInstalls())
                                         AppUpdate.start(this, release);
+                                    updateControls();
                                 });
                     } catch (Exception e) {
                         runOnUiThread(

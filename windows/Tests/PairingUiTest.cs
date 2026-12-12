@@ -151,7 +151,9 @@ internal static class PairingUiTest
             if (Equals(choices.Children[1].ReadLocalValue(UIElement.IsEnabledProperty), false) || !System.Windows.Automation.AutomationProperties.GetHelpText(choices.Children[1]).Contains("Возможны перебои"))
                 throw new Exception("Network warning blocked selection or was missing");
             // The parent is deliberately disabled by blocker in this reset test.
-            var probe = choices.Children.OfType<Button>().Single(b =>
+            var row = (Button)choices.Children[1];
+            var labels = (StackPanel)((DockPanel)((Border)row.Content).Child).Children[2];
+            var probe = labels.Children.OfType<Button>().Single(b =>
                 System.Windows.Automation.AutomationProperties.GetName(b) == "Проверить с этого устройства");
             if (!Equals(probe.ReadLocalValue(UIElement.IsEnabledProperty), true))
                 throw new Exception("Unavailable network path cannot be tested");

@@ -45,7 +45,7 @@ internal static partial class Amnezia
 
     internal sealed record DeviceProbeResult(string Message, bool HttpsVerified = false);
 
-    internal static async Task<DeviceProbeResult> ProbeConnection(string protocol, string config, CancellationToken cancellation = default)
+    internal static async Task<DeviceProbeResult> ProbeConnection(string protocol, string config, CancellationToken cancellation = default, IProgress<string>? progress = null)
     {
         var folder = Directory.CreateTempSubdirectory("VakaProbe-");
         try {
@@ -64,7 +64,7 @@ internal static partial class Amnezia
             timeout.CancelAfter(TimeSpan.FromSeconds(25));
             var token = timeout.Token;
             try {
-                var report = ReadProbeReport(process.StandardOutput, token);
+                var report = ReadProbeReport(process.StandardOutput, token, progress);
                 var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
                 var input = JsonSerializer.Serialize(new { protocol, config });
                 await process.StandardInput.WriteAsync(input.AsMemory(), token).WaitAsync(token);
@@ -79,11 +79,17 @@ internal static partial class Amnezia
         } finally { folder.Delete(true); }
     }
 
-    private static async Task<string?> ReadProbeReport(StreamReader output, CancellationToken token)
+    private static async Task<string?> ReadProbeReport(StreamReader output, CancellationToken token, IProgress<string>? progress)
     {
         const string prefix = "VAKA_PROBE/1 ";
         string? report = null;
         while (await output.ReadLineAsync(token).ConfigureAwait(false) is string line) {
+            const string stage = "VAKA_STAGE/1 ";
+            if (progress != null && line.Length <= 4096 && line.StartsWith(stage,StringComparison.Ordinal)) {
+                string text = FormatProbeReport(line[stage.Length..]).Message;
+                int start = text.IndexOf("\n\n",StringComparison.Ordinal);
+                if (start >= 0) progress.Report("Проверяем…" + text[start..]);
+            }
             if (line.Length <= 4096 && line.StartsWith(prefix, StringComparison.Ordinal))
                 report = line[prefix.Length..];
         }
@@ -102,7 +108,7 @@ internal static partial class Amnezia
         catch (JsonException) { return invalid; }
         if (report?.Targets is not { Length: 3 } targets) return invalid;
 
-        static string? Mark(string stage) => stage switch { "ok" => "✓", "failed" => "×", "skipped" => "—", _ => null };
+        static string? Mark(string stage) => stage switch { "ok" => "✓", "failed" => "×", "skipped" => "—", "pending" => "◌", _ => null };
         var rows = new StringBuilder();
         bool tunnelPassedData = false, httpsVerified = false;
         foreach (var target in targets) {

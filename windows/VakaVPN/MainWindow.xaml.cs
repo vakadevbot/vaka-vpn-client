@@ -470,7 +470,7 @@ public partial class MainWindow : Window
         StartAutomaticProbe(d, workspace);
         ObserveRelease(workspace?.ClientRelease);
         if(workspace?.Decisions is { Length:>0 }) _=ReviewDecisions(d,workspace);
-        if (workspace != null && workspace.Selected == null) return;
+        if (workspace != null && workspace.Selected == null && profile == null) return;
         if (workspace == null && d.Envelope == null && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - d.Created >= 600) {
             Save(state with { Device = null, EntryNotice = null, ApplyEntry = false }); Message.Text = "Срок привязки истёк. Откройте кабинет ещё раз."; return;
         }
@@ -592,8 +592,16 @@ public partial class MainWindow : Window
                 System.Windows.Automation.AutomationProperties.SetHelpText(row, "Недоступно");
             }
             if (c.ProbeAvailable && c.Status == "Active") {
-                Row(WorkspaceOptions, probingConnection == c.Id ? "Проверяем подключение…" : "Проверить с этого устройства", c.Name, "link", "›",
-                        () => _ = ProbeConnection(c)).IsEnabled = automaticProbe || !probingConnection.HasValue;
+                var border = (W.Border)row.Content;
+                var copy = (W.StackPanel)((W.DockPanel)border.Child).Children[2];
+                var probe = new W.Button {
+                    Content=probingConnection == c.Id ? "Проверяем подключение…" : "Проверить с этого устройства",
+                    FontSize=13, Margin=new Thickness(0,9,0,0), Padding=new Thickness(8),
+                    Style=(Style)FindResource("Quiet"), IsEnabled=automaticProbe || !probingConnection.HasValue
+                };
+                System.Windows.Automation.AutomationProperties.SetName(probe,"Проверить с этого устройства");
+                probe.Click+=(_,e)=>{e.Handled=true;_ = ProbeConnection(c);};
+                copy.Children.Add(probe);
             }
         }
         if (WorkspaceOptions.Children.Count == 0) WorkspaceOptions.Children.Add(new System.Windows.Controls.TextBlock {
@@ -686,6 +694,11 @@ public partial class MainWindow : Window
         try {
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
+                if (choice != null && keepSelectedTunnel && Amnezia.IsActive(Amnezia.Status())) {
+                    DeviceStatus.Text="Временно отключаем VPN…";
+                    await Task.Run(()=>Amnezia.Request("--disconnect"));
+                    if(Amnezia.IsActive(Amnezia.Status())) throw new IOException("Не удалось отключить прежний VPN");
+                }
                 if (selection != null) {
                     await WriteSelection(device, choice == null ? "device" : "connection", selection);
                     selectionAccepted = true;
@@ -711,6 +724,12 @@ public partial class MainWindow : Window
                 selectionBinding = null;
             }, wait:true);
         } finally {
+            if (choice != null && keepSelectedTunnel && !selectionAccepted && !exiting && !resetting &&
+                selectionBinding == device.Challenge && state.Device?.Challenge == device.Challenge &&
+                profile != null && !Amnezia.IsActive(Amnezia.Status())) {
+                try { await Task.Run(()=>Amnezia.Request("--connect",selectedEntryIndex)); }
+                catch(Exception e) { Message.Text="Не удалось восстановить VPN: "+e.Message; }
+            }
             loadingSelection = false;
             if (selectionBinding == device.Challenge && selectionAccepted) {
                 DeviceStatus.Text = choice == null ? "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически."
@@ -865,7 +884,7 @@ public partial class MainWindow : Window
             System.Windows.Automation.AutomationProperties.SetHelpText(b,hint);
         }
         System.Windows.Automation.AutomationProperties.SetName(b,title);
-        b.Click+=(_,_)=>action();panel.Children.Add(b);return b;
+        b.Click+=(_,e)=>{if(ReferenceEquals(e.OriginalSource,b))action();};panel.Children.Add(b);return b;
     }
     internal static W.Button DestructiveButton(W.Panel parent,string title,Action action) {
         var b=new W.Button{Content="⌫   "+title,HorizontalContentAlignment=HorizontalAlignment.Left,

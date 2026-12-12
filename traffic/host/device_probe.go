@@ -29,8 +29,11 @@ type probeFinding struct {
 
 // All three stages use the same tunnel socket. The literal destination avoids an
 // external resolver, while SNI and certificate verification use the operator's name.
-func testTarget(ctx context.Context, target probeTarget, dial func(context.Context, string) (net.Conn, error), roots *x509.CertPool) probeFinding {
+func testTarget(ctx context.Context, target probeTarget, dial func(context.Context, string) (net.Conn, error), roots *x509.CertPool, progress ...func(probeFinding)) probeFinding {
 	result := probeFinding{Name: target.name, TCP: "failed", TLS: "skipped", HTTPS: "skipped"}
+	if len(progress) > 0 {
+		defer func() { progress[0](result) }()
+	}
 	conn, err := dial(ctx, target.ip)
 	if err != nil {
 		return result
@@ -40,6 +43,9 @@ func testTarget(ctx context.Context, target probeTarget, dial func(context.Conte
 		conn.SetDeadline(deadline)
 	}
 	result.TCP, result.TLS = "ok", "failed"
+	if len(progress) > 0 {
+		progress[0](probeFinding{Name: target.name, TCP: "ok", TLS: "pending", HTTPS: "pending"})
+	}
 	secure := tls.Client(conn, &tls.Config{
 		ServerName: target.host,
 		MinVersion: tls.VersionTLS12,
@@ -50,6 +56,9 @@ func testTarget(ctx context.Context, target probeTarget, dial func(context.Conte
 		return result
 	}
 	result.TLS, result.HTTPS = "ok", "failed"
+	if len(progress) > 0 {
+		progress[0](probeFinding{Name: target.name, TCP: "ok", TLS: "ok", HTTPS: "pending"})
+	}
 	// RFC 8484 wire-format GET, querying example.com A with ID 0.
 	const path = "/dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+target.host+path, nil)

@@ -125,11 +125,23 @@ func deviceProbe() int {
 	}
 	report := make([]probeFinding, len(targets))
 	var group sync.WaitGroup
+	var lock sync.Mutex
+	for i, t := range targets {
+		report[i] = probeFinding{Name: t.name, TCP: "pending", TLS: "pending", HTTPS: "pending"}
+	}
+	publish := func(index int, finding probeFinding) {
+		lock.Lock()
+		defer lock.Unlock()
+		report[index] = finding
+		body, _ := json.Marshal(map[string]any{"targets": report})
+		fmt.Printf("VAKA_STAGE/1 %s\n", body)
+	}
+	publish(0, report[0])
 	for i, target := range targets {
 		group.Add(1)
 		go func(i int, target probeTarget) {
 			defer group.Done()
-			report[i] = testTarget(ctx, target, dial, nil)
+			testTarget(ctx, target, dial, nil, func(step probeFinding) { publish(i, step) })
 		}(i, target)
 	}
 	group.Wait()
