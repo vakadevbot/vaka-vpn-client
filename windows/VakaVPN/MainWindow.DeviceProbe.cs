@@ -116,11 +116,21 @@ public partial class MainWindow
         DateTimeOffset checkedAt = default;
         string result;
         Draw();
-        if (!automatic) Message.Text = "Проверяем TCP, TLS и HTTPS через выбранное подключение…";
+        NoticeDialog? live = null;
+        string stages = "TCP ◌ · TLS ◌ · HTTPS ◌";
+        var animation = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        int frame=0;
+        if (!automatic && IsVisible) {
+            live = NoticeDialog.ForProbe(this,connection.Name,stages,false);
+            live.Confirm.Visibility = Visibility.Collapsed;
+            live.Show();
+            animation.Tick += (_,_) => live.Body.Text = stages.Replace('◌',"◐◓◑◒"[frame++%4]);
+            animation.Start();
+        }
         try {
             var profile = await Panel.ProbeProfile(device, connection.Id, token);
             if (!current()) return;
-            var test = await Amnezia.ProbeConnection(profile.Protocol, profile.Config, token);
+            var test = await Amnezia.ProbeConnection(profile.Protocol, profile.Config, token, new Progress<string>(text => stages=text));
             ObserveNetwork();
             if (!current()) return;
             measured = result = test.Message;
@@ -144,6 +154,8 @@ public partial class MainWindow
             result = measured == null ? "Проверка не завершена: " + e.Message :
                 measured + "\n\nНе удалось подтвердить доступ в панели: " + e.Message;
         } finally {
+            animation.Stop();
+            if (live?.IsVisible == true) live.Close();
             if (ReferenceEquals(activeProbe, source)) {
                 activeProbe = null;
                 automaticProbe = false;

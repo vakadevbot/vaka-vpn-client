@@ -91,7 +91,10 @@ internal static class Updates
                 if ((total += n) > expected) throw new InvalidDataException("Файл обновления слишком большой.");
                 await output.WriteAsync(buf.AsMemory(0,n),deadline.Token);
                 int percent=(int)(total*100/expected);
-                if(percent!=last){last=percent;progress?.Report(percent); }
+                while (progress != null && last < percent) {
+                    progress.Report(++last);
+                    await Task.Delay(17,deadline.Token);
+                }
             }
             return;
         }

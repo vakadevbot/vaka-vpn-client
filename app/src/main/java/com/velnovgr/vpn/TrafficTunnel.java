@@ -126,7 +126,7 @@ final class TrafficTunnel implements AutoCloseable {
 
     record ProbeReport(String text, boolean verifiedHttps) {}
 
-    static ProbeReport probe(Context context, String protocol, String config) throws Exception {
+    static ProbeReport probe(Context context, String protocol, String config, java.util.function.Consumer<String> progress) throws Exception {
         File engine = new File(context.getApplicationInfo().nativeLibraryDir, "libvaka_traffic.so");
         Process process = new ProcessBuilder(engine.toString(), "--probe")
                 .redirectError(new File("/dev/null")).start();
@@ -136,6 +136,10 @@ final class TrafficTunnel implements AutoCloseable {
                     process.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = lines.readLine()) != null) {
+                    if (progress != null && line.startsWith("VAKA_STAGE/1 ") && line.length() <= 4096) {
+                        var text = parseProbeReport(line.substring("VAKA_STAGE/1 ".length())).text();
+                        progress.accept("Проверяем…" + text.substring(text.indexOf("\n\n")));
+                    }
                     if (line.startsWith(PROBE_PREFIX) && line.length() <= 4096)
                         result = line.substring(PROBE_PREFIX.length());
                 }
@@ -169,6 +173,7 @@ final class TrafficTunnel implements AutoCloseable {
             case "ok" -> "✓";
             case "failed" -> "×";
             case "skipped" -> "—";
+            case "pending" -> "◌";
             default -> throw new IOException("Некорректный результат проверки");
         };
     }

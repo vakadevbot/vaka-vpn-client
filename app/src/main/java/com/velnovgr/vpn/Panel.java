@@ -360,6 +360,11 @@ final class Panel implements DeviceBindingApi {
     }
 
     ProbeResult probeConnection(ProbePath path, java.util.function.BooleanSupplier wanted) throws Exception {
+        return probeConnection(path,wanted,null);
+    }
+
+    ProbeResult probeConnection(ProbePath path, java.util.function.BooleanSupplier wanted,
+            java.util.function.Consumer<String> progress) throws Exception {
         String binding = path.binding();
         long id = path.connection();
         String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
@@ -378,7 +383,7 @@ final class Panel implements DeviceBindingApi {
                 || !binding.equals(data.getString("challenge")) || data.getLong("connection") != id)
             throw new IOException("Ответ панели устарел");
         if (!currentProbe(path, wanted)) throw new IOException("Сеть или состояние VPN изменились");
-        var report = TrafficTunnel.probe(context, data.getString("protocol"), data.getString("config"));
+        var report = TrafficTunnel.probe(context, data.getString("protocol"), data.getString("config"), progress);
         String receipt = data.optString("receipt", "");
         if (!report.verifiedHttps() || receipt.isEmpty() || !currentProbe(path, wanted))
             return new ProbeResult(report.text(), null);

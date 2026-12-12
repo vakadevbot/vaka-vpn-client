@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.Context;
 import android.net.Network;
 import android.net.VpnService;
 import android.os.IBinder;
@@ -30,17 +31,17 @@ public final class TunnelService extends VpnService {
         return !running || Thread.currentThread() == probeThread;
     }
 
-    static void checkWithPause(String binding, long id,
+    static void checkWithPause(String binding, long id, java.util.function.Consumer<String> progress,
             java.util.function.Consumer<Panel.ProbeResult> complete) {
         TunnelService service = activeService;
         if (service == null || !running || service.stopping) {
             complete.accept(new Panel.ProbeResult("Состояние VPN изменилось. Повторите проверку.", null));
             return;
         }
-        worker.execute(() -> complete.accept(service.pausedProbe(binding, id)));
+        worker.execute(() -> complete.accept(service.pausedProbe(binding, id, progress)));
     }
 
-    private Panel.ProbeResult pausedProbe(String binding, long id) {
+    private Panel.ProbeResult pausedProbe(String binding, long id, java.util.function.Consumer<String> progress) {
         boolean paused = false;
         try {
             if (stopping || this != activeService || !binding.equals(panel.state().optString("challenge")))
@@ -61,7 +62,7 @@ public final class TunnelService extends VpnService {
             probeThread = Thread.currentThread();
             var path = new Panel.ProbePath(binding, id, panel.physicalNetwork());
             panel.probeHistory.start(path, SystemClock.elapsedRealtime(), true);
-            return panel.probeConnection(path, () -> !stopping && activeService == this);
+            return panel.probeConnection(path, () -> !stopping && activeService == this, progress);
         } catch (Exception failure) {
             return new Panel.ProbeResult("Проверка не завершена. Проверьте доступ к сети.", null);
         } finally {
@@ -465,11 +466,25 @@ public final class TunnelService extends VpnService {
         }
     }
 
+    static void requestStop(Context context) {
+        AppUpdate.enableVpn(context,false);
+        TunnelService service = activeService;
+        if (service != null) {
+            service.stopTunnel();
+            service.stopSelf();
+        } else context.stopService(new Intent(context,TunnelService.class));
+    }
+
+    static void awaitStopped() throws Exception {
+        worker.submit(() -> {}).get(12,java.util.concurrent.TimeUnit.SECONDS);
+        if (running) throw new java.io.IOException("VPN всё ещё подключён");
+    }
+
     private synchronized void stopTunnel() {
         if (stopping) return;
         stopping = true;
         profileWorker.shutdownNow();
-        if (task != null) task.cancel(false);
+        if (task != null) task.cancel(true);
         connectedSince = 0;
         verifiedConnection = 0;
         if (activeService == this) activeService = null;
