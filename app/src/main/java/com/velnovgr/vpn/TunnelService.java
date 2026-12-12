@@ -23,6 +23,59 @@ import java.util.concurrent.TimeUnit;
 public final class TunnelService extends VpnService {
     private static final String CHANNEL = "tunnel";
     static volatile boolean running, splitEngine;
+    private static volatile TunnelService activeService;
+    private static volatile Thread probeThread;
+
+    static boolean allowsProbe() {
+        return !running || Thread.currentThread() == probeThread;
+    }
+
+    static void checkWithPause(String binding, long id,
+            java.util.function.Consumer<Panel.ProbeResult> complete) {
+        TunnelService service = activeService;
+        if (service == null || !running || service.stopping) {
+            complete.accept(new Panel.ProbeResult("Состояние VPN изменилось. Повторите проверку.", null));
+            return;
+        }
+        worker.execute(() -> complete.accept(service.pausedProbe(binding, id)));
+    }
+
+    private Panel.ProbeResult pausedProbe(String binding, long id) {
+        boolean paused = false;
+        try {
+            if (stopping || this != activeService || !binding.equals(panel.state().optString("challenge")))
+                return new Panel.ProbeResult("Подключение изменилось.", null);
+            paused = true;
+            show("Проверка подключения · VPN временно отключён");
+            if (traffic != null) {
+                traffic.close();
+                traffic = null;
+                splitEngine = false;
+            }
+            if (engine.active()) engine.disconnect();
+            long until = SystemClock.elapsedRealtime() + 5000;
+            while (!stopping && panel.physicalNetwork() == 0 && SystemClock.elapsedRealtime() < until)
+                Thread.sleep(100);
+            if (stopping || panel.physicalNetwork() == 0 || engineActive())
+                return new Panel.ProbeResult("Не удалось перейти на обычную сеть.", null);
+            probeThread = Thread.currentThread();
+            var path = new Panel.ProbePath(binding, id, panel.physicalNetwork());
+            panel.probeHistory.start(path, SystemClock.elapsedRealtime(), true);
+            return panel.probeConnection(path, () -> !stopping && activeService == this);
+        } catch (Exception failure) {
+            return new Panel.ProbeResult("Проверка не завершена. Проверьте доступ к сети.", null);
+        } finally {
+            probeThread = null;
+            if (paused && !stopping && this == activeService) {
+                applied = "";
+                verifiedConnection = 0;
+                verifiedRoute = "";
+                nextCheck = 0;
+                show("Восстанавливаем VPN…");
+                check();
+            }
+        }
+    }
     static volatile String activeEndpoint = "", verifiedRoute = "";
     private long nextCheck, episodeStarted;
     static volatile String speed = "";
@@ -214,6 +267,7 @@ public final class TunnelService extends VpnService {
         }
         if (!running) {
             AppUpdate.enableVpn(this, true);
+            activeService = this;
             running = true;
             status = "Подключаемся…";
             startForeground(1, notification(status));
@@ -418,6 +472,7 @@ public final class TunnelService extends VpnService {
         if (task != null) task.cancel(false);
         connectedSince = 0;
         verifiedConnection = 0;
+        if (activeService == this) activeService = null;
         running = false;
         speed = "";
         status = "Отключено";

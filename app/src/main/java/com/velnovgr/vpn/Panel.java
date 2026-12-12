@@ -402,7 +402,7 @@ final class Panel implements DeviceBindingApi {
     }
 
     private boolean currentProbe(ProbePath path, java.util.function.BooleanSupplier wanted) throws Exception {
-        return wanted.getAsBoolean() && !TunnelService.running && path.network() != 0
+        return wanted.getAsBoolean() && TunnelService.allowsProbe() && path.network() != 0
                 && physicalNetwork() == path.network() && path.binding().equals(state().optString("challenge"));
     }
 

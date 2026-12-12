@@ -48,15 +48,56 @@ public partial class MainWindow
         }
     }
 
-    private async Task ProbeConnection(Panel.ConnectionItem connection, bool automatic = false)
+    private async Task PauseAndProbe(Panel.ConnectionItem connection)
+    {
+        if (changingTunnel || resetting || installingUpdate || selectionBinding != null ||
+            profile is not {} original || state.Device is not {} device || switchOperation.HasValue) return;
+        if (NoticeDialog.PauseForProbe(this, connection.Name).ShowDialog() != true) return;
+        polling?.Cancel();
+        string? report = null;
+        await Run(async () => {
+            if (exiting || resetting || changingTunnel || selectionBinding != null ||
+                state.Device?.Challenge != device.Challenge || profile?.Connection != original.Connection ||
+                !Amnezia.IsActive(Amnezia.Status())) return;
+            int index = Amnezia.PreparedEntryIndex(original) ?? selectedEntryIndex;
+            changingTunnel = true;
+            Message.Text = "Временно отключаем VPN…";
+            try {
+                await Task.Run(() => Amnezia.Request("--disconnect"));
+                if (Amnezia.IsActive(Amnezia.Status())) return;
+                await ProbeConnection(connection, pausedResult: text => report = text);
+            } finally {
+                try {
+                    if (!exiting && !resetting && state.Device?.Challenge == device.Challenge &&
+                        profile?.Connection == original.Connection && !Amnezia.IsActive(Amnezia.Status())) {
+                        Message.Text = "Восстанавливаем VPN…";
+                        TunnelIntent(true);
+                        await Task.Run(() => Amnezia.Request("--connect", index));
+                    }
+                } catch (Exception e) {
+                    report = (report ?? "Проверка прервана.") + "\n\nНе удалось восстановить VPN: " + e.Message;
+                    ClientJournal.Record(report);
+                } finally {
+                    changingTunnel = false;
+                }
+            }
+        }, wait: true);
+        if (report != null && IsVisible) NoticeDialog.ForProbe(this, connection.Name, report, false).ShowDialog();
+    }
+
+    private async Task ProbeConnection(Panel.ConnectionItem connection, bool automatic = false,
+        Action<string>? pausedResult = null)
     {
         if (state.Device is not {} device || workspace?.Device is not {} deviceId || !connection.ProbeAvailable) return;
         if (activeProbe != null) {
             if (automatic || !automaticProbe) return;
             activeProbe.Cancel();
         }
-        if (!CanProbe) {
-            if (!automatic) new NoticeDialog(this, connection.Name, "Проверка с текущей сети доступна при выключенном VPN.", false).ShowDialog();
+        bool ready() => pausedResult == null ? CanProbe :
+            !exiting && !resetting && !installingUpdate && !Amnezia.IsActive(Amnezia.Status());
+        if (!ready()) {
+            if (!automatic && pausedResult == null && Amnezia.IsActive(Amnezia.Status()))
+                await PauseAndProbe(connection);
             return;
         }
         ObserveNetwork();
@@ -67,7 +108,7 @@ public partial class MainWindow
         automaticProbe = automatic;
         probingConnection = connection.Id;
         bool current() => !token.IsCancellationRequested && state.Device?.Challenge == device.Challenge &&
-            workspace?.Device == deviceId && CanProbe;
+            workspace?.Device == deviceId && ready();
         string? measured = null;
         long expires = 0;
         DateTimeOffset checkedAt = default;
@@ -111,6 +152,10 @@ public partial class MainWindow
         }
         if (!current()) return;
         ClientJournal.Record($"Проверка подключения {connection.Id} · {result.Replace("\n\n", " | ").Replace('\n', ' ')}");
+        if (pausedResult != null) {
+            pausedResult(result);
+            return;
+        }
         if (automatic || !IsVisible) return;
         Message.Text = result;
         bool mayConnect = expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds() &&
