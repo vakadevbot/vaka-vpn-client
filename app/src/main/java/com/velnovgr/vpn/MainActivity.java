@@ -2874,6 +2874,7 @@ public final class MainActivity extends Activity {
                         checkHealth(false);
                     }
                     if (displayedRevision != panel.revision
+                            || (page == 2 && serviceChecks.changed(displayedProfile))
                             || !BackendHealth.status(MainActivity.this).equals(displayedHealth))
                         draw();
                     if (!checking

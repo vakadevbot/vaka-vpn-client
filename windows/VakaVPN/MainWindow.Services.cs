@@ -53,9 +53,22 @@ public partial class MainWindow
         }
     }
 
+    private CheckPath? checkedPath;
+    private long checkGeneration;
+    private void ResetServiceChecks(CheckPath? path)
+    {
+        checkedPath = path;
+        checkGeneration++;
+        probing = false;
+        serviceResults.Clear();
+        lastServicesCheck = null;
+        drawnServices = null;
+    }
+
     private void RestoreChecks(ScreenCache cache)
     {
-        if (cache.Results == null || cache.Checked == null) return;
+        if (cache.Path != CheckPath.From(profile, state.Session) || cache.Results == null || cache.Checked == null) return;
+        checkedPath = cache.Path;
         foreach (var (url, item) in cache.Results)
             serviceResults[url] = new(item.Text, item.Text.StartsWith("Доступен") ? Brushes.MediumSeaGreen :
                 item.Text.StartsWith("Ответ HTTP 4") ? Brushes.Goldenrod : Brushes.LightCoral, item.Path);
@@ -66,6 +79,8 @@ public partial class MainWindow
 
     private void DrawServices()
     {
+        var path = CheckPath.From(profile, state.Session);
+        if (checkedPath != path) ResetServiceChecks(path);
         var services = workspace?.Services ?? [];
         bool needsCheck = services.Any(s => !serviceResults.ContainsKey(s.Url)) ||
             (enteringServices && (lastServicesCheck == null || Stopwatch.GetElapsedTime(lastServicesCheck.Value) >= TimeSpan.FromMinutes(15)));
@@ -108,9 +123,12 @@ public partial class MainWindow
     private async Task RunServiceChecks(Panel.CheckService[] services)
     {
         if(probing)return;
+        var path = CheckPath.From(profile, state.Session);
+        if (checkedPath != path) ResetServiceChecks(path);
+        long batch = ++checkGeneration;
         var owner = state.Device?.Challenge;
         var address = state.Address;
-        bool Current() => owner == state.Device?.Challenge && address == state.Address;
+        bool Current() => batch == checkGeneration && path == CheckPath.From(profile, state.Session) && owner == state.Device?.Challenge && address == state.Address;
         probing=true;
         lastServicesCheck=Stopwatch.GetTimestamp();
         foreach(var service in services) serviceResults[service.Url]=Checking;
@@ -120,6 +138,7 @@ public partial class MainWindow
             await Task.WhenAll(services.Select(async service=>{
                 await limit.WaitAsync();
                 try {
+                    if (!Current()) return;
                     if(!ValidSite(service.Url,out var site))throw new UriFormatException();
                     var result=await ServiceProbe.Run(site,profile);
                     if (!Current()) return;
@@ -135,9 +154,15 @@ public partial class MainWindow
                 if(page==2)DrawServices();
             }));
             if (Current() && state.Screens is {} cache)
-                SaveScreens(cache with { Checked = DateTimeOffset.UtcNow, Results = serviceResults
+                SaveScreens(cache with { Path = path, Checked = DateTimeOffset.UtcNow, Results = serviceResults
                     .Where(pair => services.Any(s => s.Url == pair.Key))
                     .ToDictionary(pair => pair.Key, pair => new CachedCheck(pair.Value.Text,pair.Value.Path)) });
-        } finally {probing=false; drawnServices=null; if(page==2)DrawServices();}
+        } finally {
+            if (batch == checkGeneration) {
+                probing=false;
+                drawnServices=null;
+                if(page==2)DrawServices();
+            }
+        }
     }
 }
