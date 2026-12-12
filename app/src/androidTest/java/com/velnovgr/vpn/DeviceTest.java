@@ -143,6 +143,13 @@ public class DeviceTest {
             assertTrue(inherited.getBoolean("kill_switch"));
             assertEquals("*.ru", inherited.getJSONArray("sites").getString(0));
             assertFalse(TrafficTunnel.settings(ctx, null).optBoolean("split"));
+            var edit = store.edit().putString("rules", inherited.toString()).putBoolean("custom_rules", true);
+            TrafficTunnel.link(edit, inherited, profile.getJSONArray("traffic_presets"), null);
+            edit.commit();
+            profile.getJSONArray("traffic_presets").getJSONObject(0).put("sites",new JSONArray().put("example.org"));
+            assertEquals("example.org",TrafficTunnel.settings(ctx,profile).getJSONArray("sites").getString(0));
+            assertFalse(TrafficTunnel.matches(inherited,profile.getJSONArray("traffic_presets")));
+            store.edit().clear().commit();
             store.edit().putString("rules", "{\"split\":false}").commit();
             assertFalse(TrafficTunnel.settings(ctx, profile).getBoolean("split"));
             store.edit().putBoolean("custom_rules", true).putString("rules", "{}").commit();

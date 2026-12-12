@@ -18,6 +18,15 @@ internal sealed record TrafficPolicy(
     [property:JsonPropertyName("vpn_windows_apps")] string[]? VpnWindowsApps=null,
     [property:JsonPropertyName("vpn_android_apps")] string[]? VpnAndroidApps=null)
 {
+        internal bool Matches(TrafficPolicy candidate) {
+            if (candidate.Id != Id) return false;
+            var a = Separate();
+            var b = candidate.Separate();
+            static bool Same(string[]? x, string[]? y) => new HashSet<string>(x ?? []).SetEquals(y ?? []);
+            return Same(a.Sites,b.Sites) && Same(a.VpnSites,b.VpnSites)
+                && Same(a.WindowsApps,b.WindowsApps) && Same(a.VpnWindowsApps,b.VpnWindowsApps)
+                && Same(a.AndroidApps,b.AndroidApps) && Same(a.VpnAndroidApps,b.VpnAndroidApps);
+        }
     internal TrafficPolicy Separate() => this with {
         Sites=SiteAction=="vpn"?[]:Sites, WindowsApps=AppAction=="vpn"?[]:WindowsApps, AndroidApps=AppAction=="vpn"?[]:AndroidApps,
         VpnSites=SiteAction=="vpn"?(Sites??[]).Concat(VpnSites??[]).Distinct().ToArray():VpnSites,
@@ -47,7 +56,7 @@ internal sealed record TunnelSession(string Binding, long Connection, DateTimeOf
 internal sealed record CachedCheck(string Text, string Path);
 internal sealed record ScreenCache(string Binding, string Origin, Panel.Workspace View,
     DateTimeOffset Updated, Dictionary<string,CachedCheck>? Results=null, DateTimeOffset? Checked=null);
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null, ScreenCache? Screens=null)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null, ScreenCache? Screens=null, string? TrafficSource=null)
 {
     internal string Address => Override ?? Channel.Origin;
     internal bool OwnsTraffic => CustomTraffic ?? (Traffic is { } p &&
@@ -55,17 +64,31 @@ internal sealed record Saved(Channel Channel, string? Override = null, Identity?
          new[] {p.Sites, p.VpnSites, p.WindowsApps, p.VpnWindowsApps, p.AndroidApps, p.VpnAndroidApps}
              .Any(rules => rules is { Length: > 0 })));
 
+    internal static string Source(TrafficPolicy policy, Profile? profile)
+    {
+        if (!policy.Split || policy.Id == null) return "local";
+        if (profile?.TrafficPresets?.Any(policy.Matches) == true) return "panel";
+        return profile?.PersonalTemplates?.Any(policy.Matches) == true ? "personal" : "local";
+    }
+
     internal Saved WithTrafficDefault(Profile? profile)
     {
-        if (OwnsTraffic) return this;
-        TrafficPolicy? preset = profile?.DefaultTrafficPreset is string id
-            ? profile.TrafficPresets?.FirstOrDefault(item => item.Id == id) : null;
+        TrafficPolicy? preset;
+        if (OwnsTraffic) {
+            if (TrafficSource is not ("panel" or "personal")) return this;
+            var templates = TrafficSource == "panel" ? profile?.TrafficPresets : profile?.PersonalTemplates;
+            preset = templates?.FirstOrDefault(item => item.Id == Traffic?.Id);
+            if (profile != null && preset == null) return this;
+        } else {
+            preset = profile?.DefaultTrafficPreset is string id
+                ? profile.TrafficPresets?.FirstOrDefault(item => item.Id == id) : null;
+        }
         bool kill = Traffic?.KillSwitch == true;
         var effective = preset != null ? preset with { Split = true, KillSwitch = kill } :
             kill ? new TrafficPolicy(KillSwitch: true) : null;
         if (JsonSerializer.Serialize(effective, Vault.Json) == JsonSerializer.Serialize(Traffic, Vault.Json))
             return this;
-        return this with { Traffic = effective, CustomTraffic = false };
+        return this with { Traffic = effective, CustomTraffic = OwnsTraffic && profile != null, TrafficSource = profile == null ? null : TrafficSource };
     }
 }
 

@@ -65,6 +65,8 @@ public partial class MainWindow : Window
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
 
+        if (profile != null && state.OwnsTraffic && state.TrafficSource == null && state.Traffic is {} priorRules)
+            state = state with { TrafficSource = Saved.Source(priorRules, profile) };
         if (state.Screens is {} saved && saved.Binding == state.Device?.Challenge && saved.Origin == state.Address) {
             workspace = saved.View;
             RestoreChecks(saved);
@@ -149,12 +151,13 @@ public partial class MainWindow : Window
         var next = state.WithTrafficDefault(current);
         if (ReferenceEquals(next, state)) return;
         var previous = state.Traffic;
+        var previousCustom = state.CustomTraffic;
         Save(next);
         try {
             if (Amnezia.IsActive(Amnezia.Status()) && !state.ApplyEntry)
                 await Task.Run(() => ApplyConfirmedRoute(current, false));
         } catch {
-            Save(state with { Traffic = previous, CustomTraffic = false });
+            Save(state with { Traffic = previous, CustomTraffic = previousCustom });
             throw;
         }
     }
@@ -819,10 +822,11 @@ public partial class MainWindow : Window
                 bool active=Amnezia.IsActive(Amnezia.Status());
                 var old=state.Traffic;
                 var custom=state.CustomTraffic;
+                var source=state.TrafficSource;
                 var policy=kill ? (old ?? new TrafficPolicy()) with { KillSwitch=editor.Result.KillSwitch } : editor.Result;
-                Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic});
+                Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic, TrafficSource=kill ? source : Saved.Source(policy,profile)});
                 try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
-                catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom});editor.Restore(old??new TrafficPolicy());throw;}
+                catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom,TrafficSource=source});editor.Restore(old??new TrafficPolicy());throw;}
                 if(!kill)Message.Text="Правила применены";
             },true);
             editor.IsEnabled=true;
