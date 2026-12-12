@@ -27,8 +27,10 @@ public partial class MainWindow
         return true;
     }
 
-    private bool SelectableHere(Panel.ConnectionItem row) =>
-        row.Selectable && (!row.ProbeExpiresAt.HasValue || state.Device is {} d &&
+    private static bool SelectableHere(Panel.ConnectionItem row) => row.Selectable;
+
+    private bool HealthyHere(Panel.ConnectionItem row) =>
+        row.Available != false && (!row.ProbeExpiresAt.HasValue || state.Device is {} d &&
             probeSchedule.Checked(d.Challenge, row, DateTimeOffset.UtcNow).HasValue);
 
     private bool CanProbe => !exiting && !resetting && !targetOn && !changingTunnel &&
@@ -41,7 +43,7 @@ public partial class MainWindow
             view?.Device == null || view.Connections == null || !CanProbe) return;
         var now = DateTimeOffset.UtcNow;
         foreach (var row in view.Connections) {
-            if (row.Status != "Active" || !row.ProbeConfirmable || !row.ProbeAvailable || SelectableHere(row)) continue;
+            if (row.Status != "Active" || !row.ProbeConfirmable || !row.ProbeAvailable || HealthyHere(row)) continue;
             if (!probeSchedule.Start(device.Challenge, row.Id, now, manual:false)) continue;
             _ = ProbeConnection(row, automatic:true);
             break;
@@ -158,12 +160,12 @@ public partial class MainWindow
         }
         if (automatic || !IsVisible) return;
         Message.Text = result;
-        bool mayConnect = expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds() &&
+        bool mayConnect =
             workspace?.Connections?.FirstOrDefault(c => c.Id == connection.Id) is {} verified && SelectableHere(verified);
         var dialog = NoticeDialog.ForProbe(this, connection.Name, result, mayConnect);
         if (dialog.ShowDialog() != true || !mayConnect) return;
         ObserveNetwork();
-        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= expires || !current() ||
+        if (!current() ||
             workspace?.Connections?.FirstOrDefault(c => c.Id == connection.Id) is not {} chosen || !SelectableHere(chosen)) {
             Message.Text = "Условия подключения изменились. Повторите проверку.";
             return;

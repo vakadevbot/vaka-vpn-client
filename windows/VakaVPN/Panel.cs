@@ -123,9 +123,10 @@ internal static class Panel
     internal sealed record DeviceItem(long Id, string Name);
     internal sealed record ConnectionItem(long Id, string Name, string Status, string Protocol,string[]? Route=null, bool? Available=null, [property:JsonPropertyName("probe_available")] bool ProbeAvailable=false,
         [property:JsonPropertyName("probe_confirmable")] bool ProbeConfirmable=false,
-        [property:JsonPropertyName("probe_expires_at")] long? ProbeExpiresAt=null)
+        [property:JsonPropertyName("probe_expires_at")] long? ProbeExpiresAt=null,
+        [property:JsonPropertyName("can_attempt")] bool? CanAttempt=null)
     {
-        internal bool Selectable => Available != false && Status == "Active" && Amnezia.Versions.Contains(Protocol);
+        internal bool Selectable => (CanAttempt ?? (Available != false || ProbeAvailable)) && Status == "Active" && Amnezia.Versions.Contains(Protocol);
     }
     internal sealed record ReviewItem(int Id,string Name,string Route,string Status,long Submitted,long? Decided,string? Comment,long? Connection,bool Seen=false,bool Notified=false) {
         internal bool Approved=>Status=="approved";

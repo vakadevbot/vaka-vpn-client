@@ -538,6 +538,9 @@ public class DeviceTest {
                             assertNull(find(root, Button.class, "Проверить с этого устройства"));
                             view.getJSONArray("connections").getJSONObject(1).put("probe_available", true);
                             draw.invoke(a);
+                            View warning = item(root, "Запасной");
+                            assertTrue(warning.isEnabled() && warning.isClickable());
+                            assertTrue(warning.getContentDescription().toString().contains("Возможны перебои"));
                             assertTrue(find(root, Button.class, "Проверить с этого устройства").isEnabled());
                             boolean runningBeforeProbe = TunnelService.running;
                             try {
