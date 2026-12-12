@@ -17,8 +17,8 @@ internal static partial class Amnezia
     private static string TrafficHome => Path.Combine(Path.GetDirectoryName(Storage())!, Name);
 
     private static string RequestedFingerprint(string version, string config, TrafficPolicy? p) =>
-        p?.Enabled != true ? Fingerprint(config) : "VakaVPN/Traffic/" + TrafficVersion.Value + "/" +
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {protocol=version, config, policy=p}, Vault.Json)));
+        !Proxy(version) && p?.Enabled != true ? Fingerprint(config) : "VakaVPN/Traffic/" + TrafficVersion.Value + "/" +
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {protocol=version, config, policy=p ?? new TrafficPolicy()}, Vault.Json)));
 
     private static string InstallTrafficEngine()
     {

@@ -65,6 +65,13 @@ Require(ReferenceEquals(manual,manual.WithTrafficDefault(defaults)), "Respect ex
 var content = JsonSerializer.SerializeToUtf8Bytes(p,Vault.Json);
 var env = new Envelope(B64(signer.ExportSubjectPublicKeyInfo()),B64(content),B64(signer.SignData(content, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
 Require(Panel.Verify(d,env).Device == "Office","Signed profile");
+foreach(var proto in new[]{"xhttp","reality","trojan","hysteria2"}) {
+    var raw=JsonSerializer.Serialize(new{protocol=proto,server="localhost",port=443});
+    var mobile=p with {Format="vaka-proxy-v1",Protocol=proto,Config=raw,Relays=[]};
+    var proxyBytes=JsonSerializer.SerializeToUtf8Bytes(mobile,Vault.Json);
+    var signed=new Envelope(env.Key,B64(proxyBytes),B64(signer.SignData(proxyBytes,HashAlgorithmName.SHA256,DSASignatureFormat.Rfc3279DerSequence)));
+    Require(Panel.Verify(d,signed).Protocol==proto && Amnezia.ForEntry(raw,null)==raw,"Signed native "+proto);
+}
 var catalog = new Catalog("preset-catalog", d.Challenge, "fresh", 17, true,
     [new("nl", "Нидерланды", ["RU", "NL"], "3.1", false)]);
 var catalogBytes = JsonSerializer.SerializeToUtf8Bytes(catalog, Vault.Json);

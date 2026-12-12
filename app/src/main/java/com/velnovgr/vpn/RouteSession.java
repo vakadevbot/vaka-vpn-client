@@ -202,6 +202,6 @@ final class RouteSession {
                                     "send-connection-complaint")
                             .start();
                 });
-        host.showPage(form, body, "Текущий маршрут");
+        host.showPage(form, body, "Текущее подключение");
     }
 }

@@ -10,7 +10,7 @@ public partial class NoticeDialog : Window
         InitializeComponent();Owner=owner;Heading.Text=title;Body.Text=text;
         SourceLabel.Text=failure?"Подключение VPN":"Сообщение администратора";
         if(failure)Symbol.Data=Geometry.Parse("M2,5 A2,2 0 1 1 6,5 A2,2 0 1 1 2,5 M18,17 A2,2 0 1 1 22,17 A2,2 0 1 1 18,17 M6,5 H15 A3,3 0 0 1 15,11 H9 A3,3 0 0 0 9,17 H18");
-        Confirm.Content=failure?(alternatives?"Выбрать маршрут":"Понятно"):"Прочитано";
+        Confirm.Content=failure?(alternatives?"Выбрать другое подключение":"Понятно"):"Прочитано";
         Later.Visibility=alternatives?Visibility.Visible:Visibility.Collapsed;
     }
     internal static NoticeDialog PauseForProbe(Window owner, string name)

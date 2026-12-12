@@ -10,7 +10,20 @@ internal static partial class Amnezia
 {
     private sealed record Package(string[] Versions, string Msi, string Sha256);
     private static readonly Package Bundle = ReadBundle();
-    internal static string[] Versions => Bundle.Versions;
+    internal static string[] Versions => [.. Bundle.Versions, "reality", "xhttp", "trojan", "hysteria2"];
+    internal static bool Proxy(string version) => version is "reality" or "trojan" or "hysteria2" or "xhttp";
+    internal static string ProtocolName(string version) => version switch {
+        "reality" => "VLESS · REALITY / Vision", "xhttp" => "VLESS · XHTTP",
+        "trojan" => "Trojan · TLS", "hysteria2" => "Hysteria 2", _ => "AmneziaWG " + version
+    };
+    internal static (string Version,string Host,int Port) ProxyEndpoint(string config) {
+        if (config.Length>8192 || !config.StartsWith('{')) throw new InvalidDataException("Профиль VPN повреждён");
+        using var doc=JsonDocument.Parse(config);
+        var p=doc.RootElement;
+        return (p.GetProperty("protocol").GetString()!,p.GetProperty("server").GetString()!,p.GetProperty("port").GetInt32());
+    }
+    private static bool UsesTraffic(Saved state) => state.Traffic?.Enabled==true ||
+        state.Device?.Envelope is {} envelope && Proxy(Panel.Verify(state.Device,envelope).Protocol);
     private static Package ReadBundle()
     {
         using var file = typeof(Amnezia).Assembly.GetManifestResourceStream("VakaVPN.engine.json")!;
@@ -34,9 +47,13 @@ internal static partial class Amnezia
     private static readonly HashSet<string> PeerFields = new(StringComparer.OrdinalIgnoreCase)
         { "PublicKey", "PresharedKey", "Endpoint", "AllowedIPs", "PersistentKeepalive" };
 
-    internal static void Validate(string config) => _ = ForEntry(config, null);
+    internal static void Validate(string config) {
+        if(config.StartsWith('{')) throw new InvalidDataException("Ожидается профиль AmneziaWG");
+        _ = ForEntry(config, null);
+    }
     internal static string ForEntry(string config, string? endpoint)
     {
+        if (endpoint == null && config.StartsWith('{') && Proxy(ProxyEndpoint(config).Version)) return config;
         if (config.Length > 131072) throw new InvalidDataException("Профиль слишком большой.");
         if (endpoint != null && (!Uri.TryCreate("udp://" + endpoint, UriKind.Absolute, out var u) ||
             u.Port is < 1 or > 65535 || u.HostNameType == UriHostNameType.Unknown || u.UserInfo.Length != 0 ||
@@ -148,7 +165,7 @@ internal static partial class Amnezia
     internal static int? PreparedEntryIndex(Profile profile)
     {
         var policy=Vault.Read().Traffic;
-        var prepared=policy?.Enabled==true ? TrafficDescription : PreparedProfile;
+        var prepared=Proxy(profile.Protocol) || policy?.Enabled==true ? TrafficDescription : PreparedProfile;
         for (int i=0;i<=profile.Relays.Length;i++) {
             var conf=ForEntry(profile.Config,i==0?null:profile.Relays[i-1]);
             if (RequestedFingerprint(profile.Protocol,conf,policy)==prepared) return i;
@@ -167,7 +184,7 @@ internal static partial class Amnezia
     // Only the administrator-prepared configuration can be reused by an unelevated caller.
     internal static void SwitchPrepared(bool start)
     {
-        string name = (start ? Vault.Read().Traffic?.Enabled==true : IsActive(ServiceStatus(TrafficService))) ? TrafficService : ServiceName;
+        string name = (start ? UsesTraffic(Vault.Read()) : IsActive(ServiceStatus(TrafficService))) ? TrafficService : ServiceName;
         using var service = new ServiceController(name);
         var target = start ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped;
         if (service.Status == target) return;
@@ -183,14 +200,14 @@ internal static partial class Amnezia
     {
         var state=Vault.Read();
         if(action=="--disconnect" && IsActive(ServiceStatus(TrafficService))){SwitchPrepared(false);return;}
-        if(action=="--connect" && state.Traffic?.Enabled==true && state.Device?.Envelope is {} envelope) {
+        if(action=="--connect" && UsesTraffic(state) && state.Device?.Envelope is {} envelope) {
             var profile=Panel.Verify(state.Device,envelope);
             if(TrafficDescription==RequestedFingerprint(profile.Protocol,SignedConfiguration(index),state.Traffic) && !IsActive(ServiceStatus(ServiceName))){
                 SwitchPrepared(true);return;
             }
         }
         string? prepared = PreparedProfile;
-        if (action == "--connect" && state.Traffic?.Enabled!=true && !IsActive(ServiceStatus(TrafficService)) && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
+        if (action == "--connect" && !UsesTraffic(state) && !IsActive(ServiceStatus(TrafficService)) && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
             SwitchPrepared(true);
             return;
         }
@@ -215,9 +232,9 @@ internal static partial class Amnezia
         if (args[0] != "--connect" || !int.TryParse(args[1], out int index)) throw new InvalidDataException();
         var config = SignedConfiguration(index);
         var state=Vault.Read();
-        if(state.Traffic?.Enabled==true && state.Device?.Envelope is {} envelope){
+        if(UsesTraffic(state) && state.Device?.Envelope is {} envelope){
             var profile=Panel.Verify(state.Device,envelope);
-            ApplyTraffic(profile.Protocol,config,state.Traffic);
+            ApplyTraffic(profile.Protocol,config,state.Traffic ?? new TrafficPolicy());
         }else{
             InstallBundledEngine();
             Apply(config);

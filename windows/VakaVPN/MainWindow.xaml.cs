@@ -546,7 +546,7 @@ public partial class MainWindow : Window
         }
         foreach (var c in view.Connections ?? []) {
             bool selected=view.Selected==c.Id;
-            string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : "AmneziaWG " + c.Protocol;
+            string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : Amnezia.ProtocolName(c.Protocol);
             bool selectable = SelectableHere(c);
             if (selectable && state.Device is {} identity && probeSchedule.Checked(identity.Challenge, c, DateTimeOffset.UtcNow) is {} checkedAt)
                 path += $" · Проверено {checkedAt.LocalDateTime:HH:mm}";
@@ -1047,13 +1047,13 @@ public partial class MainWindow : Window
 
     private string journalQuery="", journalCategory="Все";
 
-    private static string EntryHost(string config) =>
+    private static string EntryHost(string config) => config.StartsWith('{') ? Amnezia.ProxyEndpoint(config).Host :
         System.Text.RegularExpressions.Regex.Match(config, @"(?im)^\s*Endpoint\s*=\s*(\[[^\]]+\]|[a-zA-Z0-9.:-]+):[0-9]+\s*$").Groups[1].Value.Trim('[',']');
 
     private int selectedEntryIndex;
     private void PickEntry(object sender,RoutedEventArgs args){
         if(profile==null)return;
-        ShowDetail("entries","Вход VPN");BackDetail.Content="‹  Текущий маршрут";
+        ShowDetail("entries","Вход VPN");BackDetail.Content="‹  Текущее подключение";
         var endpoints=new[]{PanelEndpoint(profile.Config)}.Concat(profile.Relays??[]).ToArray();
         for(int i=0;i<endpoints.Length;i++){
             int index=i;
@@ -1061,8 +1061,13 @@ public partial class MainWindow : Window
                 ()=>{selectedEntryIndex=index;ShowRoute(sender,args);},i==selectedEntryIndex);
         }
     }
-    private static string PanelEndpoint(string config) =>
-        System.Text.RegularExpressions.Regex.Match(config,@"(?im)^\s*Endpoint\s*=\s*(\S+)\s*$").Groups[1].Value;
+    private static string PanelEndpoint(string config) {
+        if(config.StartsWith('{')) {
+            var (_,host,port)=Amnezia.ProxyEndpoint(config);
+            return host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
+        }
+        return System.Text.RegularExpressions.Regex.Match(config,@"(?im)^\s*Endpoint\s*=\s*(\S+)\s*$").Groups[1].Value;
+    }
 
     private void ShowRoute(object sender, RoutedEventArgs args)
     {
@@ -1071,9 +1076,10 @@ public partial class MainWindow : Window
         string config=Amnezia.ForEntry(profile.Config, index==0||index>(profile.Relays?.Length??0)?null:profile.Relays![index-1]);
         var endpoint=PanelEndpoint(config);
         if(state.GuideStep==6)SetGuide(7);
-        ShowDetail("route","Текущий маршрут");
-        Row(DetailContent,Route.Text,profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",OpenRouteCatalog);
-        foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол","AmneziaWG "+profile.Protocol),("Подключение",profile.ConnectionName??profile.Device)}){
+        ShowDetail("route","Текущее подключение");
+        Row(DetailContent,profile.ConnectionName??profile.Device,Route.Text,"link","›",()=>OpenPage(1));
+        if(profile.CanSwitch) Row(DetailContent,"Маршрут",profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",OpenRouteCatalog);
+        foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол",Amnezia.ProtocolName(profile.Protocol))}){
             DetailValue(DetailContent,label,string.IsNullOrEmpty(value)?"Нет данных":value);
         }
         RouteSessionDetails(profile);

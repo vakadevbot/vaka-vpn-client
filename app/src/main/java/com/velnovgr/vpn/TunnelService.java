@@ -373,7 +373,7 @@ public final class TunnelService extends VpnService {
                 verifiedConnection = 0;
                 appliedConnection = 0;
                 attempts++;
-                if (TrafficTunnel.enabled(policy)) {
+                if (Panel.proxy(profile.getString("protocol")) || TrafficTunnel.enabled(policy)) {
                     if (traffic == null) traffic = new TrafficTunnel(this);
                     traffic.apply(configs.get(index), profile.getString("protocol"), policy);
                     splitEngine = true;

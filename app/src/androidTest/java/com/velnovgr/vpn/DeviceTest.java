@@ -27,6 +27,19 @@ import java.nio.charset.StandardCharsets;
 @RunWith(AndroidJUnit4.class)
 public class DeviceTest {
     @Test
+    public void proxyProfilesUseNativeTrafficEngine() throws Exception {
+        for (String protocol : new String[]{"xhttp", "reality", "hysteria2", "trojan"}) {
+            String config = new JSONObject().put("server","localhost").put("port",443)
+                    .put("protocol",protocol).toString();
+            JSONObject profile = new JSONObject().put("format","vaka-proxy-v1").put("protocol",protocol)
+                    .put("config",config).put("relays",new JSONArray());
+            assertEquals(config,Panel.configs(profile).get(0));
+            assertEquals("localhost:443",Panel.endpointWithPort(config));
+            assertTrue(Panel.versions().contains(protocol));
+        }
+    }
+
+    @Test
     public void probeReportSeparatesOperatorsAndStages() throws Exception {
         JSONObject tlsFailure = new JSONObject().put("name", "Google").put("tcp", "ok")
                 .put("tls", "failed").put("https", "skipped").put("status", 0);
@@ -827,7 +840,10 @@ public class DeviceTest {
                         assertNotNull(
                                 find(main, android.widget.TextView.class, "Доступность сервисов"));
                         item(main, "VPN").performClick();
-                        item(a.getWindow().getDecorView(), "Текущий маршрут").performClick();
+                        item(a.getWindow().getDecorView(), "Текущее подключение").performClick();
+                        item(frontWindow(), "Выбрать другое подключение").performClick();
+                        item(a.getWindow().getDecorView(), "VPN").performClick();
+                        item(a.getWindow().getDecorView(), "Текущее подключение").performClick();
                         item(frontWindow(), "Выбрать маршрут").performClick();
                         main = a.getWindow().getDecorView();
                         Button apply = (Button) find(main, Button.class, "Готово");
@@ -843,7 +859,8 @@ public class DeviceTest {
                         apply.performClick();
                         main = a.getWindow().getDecorView();
                         assertTrue(find(main, Button.class, "Отменить").isShown());
-                        item(main, "Текущий маршрут").performClick();
+                        item(main, "Текущее подключение").performClick();
+                        assertNotNull(item(frontWindow(), "Выбрать другое подключение"));
                         item(frontWindow(), "Выбрать маршрут").performClick();
                         Button undo =
                                 (Button)

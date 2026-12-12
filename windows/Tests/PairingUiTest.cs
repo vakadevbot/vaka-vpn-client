@@ -326,10 +326,17 @@ internal static class PairingUiTest
                     throw new Exception("The header logo must stay vector at every DPI.");
             }
             Click((Button)window.FindName("RouteDetails"));
-            if (((TextBlock)window.FindName("DetailTitle")).Text != "Текущий маршрут" ||
+            if (((TextBlock)window.FindName("DetailTitle")).Text != "Текущее подключение" ||
                 !((StackPanel)window.FindName("DetailContent")).Children.OfType<Border>().Select(b=>b.Child).OfType<Grid>()
                     .SelectMany(g=>g.Children.OfType<TextBlock>()).Any(t=>t.Text=="Получено / отправлено"))
                 throw new Exception("Route details must show live traffic totals");
+            Click(((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().First());
+            if (!Equals(typeof(MainWindow).GetField("page",members)!.GetValue(window),1))
+                throw new Exception("Connection details must open connections");
+            var failureDialog = new NoticeDialog(window,"Не удалось подключиться","Ошибка",true,true);
+            if(!Equals(((Button)failureDialog.FindName("Confirm")).Content,"Выбрать другое подключение"))
+                throw new Exception("Offer a different connection after failure");
+            failureDialog.Close();
             Click((Button)window.FindName("BrandHome"));
             if(!((OrbitDial)window.FindName("Orbit")).IsVisible || ((FrameworkElement)window.FindName("Settings")).IsVisible)
                 throw new Exception("Brand must return to the VPN page");
