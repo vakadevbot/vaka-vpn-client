@@ -20,6 +20,15 @@ import javax.net.ssl.SSLHandshakeException;
 @RunWith(AndroidJUnit4.class)
 public class NetworkPolicyTest {
     @Test
+    public void serviceCacheTracksSelectionAndActiveTunnel() throws Exception {
+        var first = new org.json.JSONObject().put("connection", 7);
+        var next = new org.json.JSONObject().put("connection", 8);
+        assertNotEquals(ServiceChecks.pathKey(first, 0), ServiceChecks.pathKey(next, 0));
+        assertNotEquals(ServiceChecks.pathKey(next, 7), ServiceChecks.pathKey(next, 8));
+        assertEquals(ServiceChecks.pathKey(next, 8), ServiceChecks.pathKey(next.put("issued", 1), 8));
+    }
+
+    @Test
     public void retriesTransientPanelFailuresWithABoundedNumberOfAttempts() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         Panel.Reply reply =

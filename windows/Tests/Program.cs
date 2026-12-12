@@ -53,6 +53,10 @@ Require(d.Challenge.Length == 64 && !Panel.Pairing(d).AbsoluteUri.Contains(d.Sec
 string conf = $"[Interface]\nPrivateKey = {Key()}\nAddress = 192.0.2.200/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs = 192.0.2.201/32\nEndpoint = 127.0.0.1:51892";
 using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 var p = new Profile(1,"amneziawg-conf","3.1",d.Challenge,1234,"Ada","Office",conf,["127.0.0.1:51893"]);
+var selectedPath = CheckPath.From(p with { Connection = 7 }, null);
+Require(selectedPath != CheckPath.From(p with { Connection = 8 }, null), "Selection invalidates service checks");
+Require(selectedPath != CheckPath.From(p with { Connection = 7 }, new TunnelSession(d.Challenge,7,DateTimeOffset.UtcNow)), "Tunnel invalidates service checks");
+Require(selectedPath == CheckPath.From(p with { Connection = 7, Issued = 2000 }, null), "Profile refresh retains service checks");
 var template = new TrafficPolicy("Работа", "work", Sites: ["*.ru"]);
 var defaults = p with { DefaultTrafficPreset = "work", TrafficPresets = [template] };
 var onlyKill = new Saved(new Channel(1, d.Origin), Traffic: new TrafficPolicy(KillSwitch: true));

@@ -122,7 +122,7 @@ public partial class MainWindow : Window
         workspace = view;
         var old = state.Screens;
         var snapshot = view?.Device == null || view.Connections == null ? null :
-            new ScreenCache(device.Challenge, device.Origin, view, DateTimeOffset.UtcNow, old?.Results, old?.Checked);
+            new ScreenCache(device.Challenge, device.Origin, view, DateTimeOffset.UtcNow, old?.Results, old?.Checked, old?.Path);
         SaveScreens(snapshot);
     }
 
@@ -137,7 +137,7 @@ public partial class MainWindow : Window
         if (state.Device?.Challenge != next.Device?.Challenge || state.Address != next.Address || next.Device == null) {
             next = next with { Screens = null };
             workspace = null;
-            serviceResults.Clear();
+            ResetServiceChecks(null);
             drawnServices = null;
             lastServicesCheck = null;
         }
