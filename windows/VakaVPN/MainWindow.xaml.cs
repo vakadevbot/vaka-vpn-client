@@ -461,14 +461,6 @@ public partial class MainWindow : Window
         token.ThrowIfCancellationRequested();
         if(expectedConnection.HasValue && updated?.Envelope is {} candidate && Panel.Verify(updated,candidate).Connection!=expectedConnection)
             throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
-        if (expectedConnection.HasValue && connectionChoice is { ProbeExpiresAt: not null } chosen) {
-            ObserveNetwork();
-            if (!SelectableHere(chosen)) {
-                selectionBinding = null;
-                connectionChoice = null;
-                throw new InvalidDataException("Проверка подключения устарела. Повторите её в текущей сети.");
-            }
-        }
         if (updated != d) {
             if (updated?.Envelope == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
@@ -537,7 +529,7 @@ public partial class MainWindow : Window
         if (!open || workspace is not {} view) { workspaceVersion = null; return; }
         WorkspaceCard.IsEnabled = !busy || polling != null;
         var snapshot = JsonSerializer.Serialize(view) + "|" + probingConnection + "|" +
-            string.Join(",", (view.Connections ?? []).Where(SelectableHere).Select(c => c.Id));
+            string.Join(",", (view.Connections ?? []).Where(HealthyHere).Select(c => c.Id));
         if (workspaceVersion == snapshot) return;
         workspaceVersion = snapshot;
         WorkspaceTitle.Text = view.Device == null ? "Мои устройства" : "Подключения";
@@ -559,14 +551,14 @@ public partial class MainWindow : Window
             if (selectable && state.Device is {} identity && probeSchedule.Checked(identity.Challenge, c, DateTimeOffset.UtcNow) is {} checkedAt)
                 path += $" · Проверено {checkedAt.LocalDateTime:HH:mm}";
             var row = Row(WorkspaceOptions, c.Name, selectable ? path : (c.Status == "Revoked" ? "Доступ отозван · " : "Недоступно · ") + path,
-                "link", selected ? "✓" : "○", () => { if (SelectableHere(c)) _ = ChooseConnection(view, c); }, selected && selectable);
+                "link", selected ? "✓" : "○", () => { if (SelectableHere(c)) _ = ChooseConnection(view, c); }, selected && selectable, warning: selectable && !HealthyHere(c));
             if (!selectable) {
                 row.IsEnabled = false;
                 row.Opacity = 0.72;
                 row.Background = Brushes.DimGray;
                 System.Windows.Automation.AutomationProperties.SetHelpText(row, "Недоступно");
             }
-            if (c.ProbeAvailable && (!selectable || c.ProbeConfirmable)) {
+            if (c.ProbeAvailable && c.Status == "Active") {
                 Row(WorkspaceOptions, probingConnection == c.Id ? "Проверяем подключение…" : "Проверить с этого устройства", c.Name, "link", "›",
                         () => _ = ProbeConnection(c)).IsEnabled = automaticProbe || !probingConnection.HasValue;
             }
@@ -820,7 +812,7 @@ public partial class MainWindow : Window
     private static W.Image NavigationIcon(FrameworkElement owner,string key,int size) => new(){
         Source=(ImageSource)owner.FindResource("Icon"+key),Width=size,Height=size,IsHitTestVisible=false
     };
-    internal static W.Button Row(W.Panel panel,string title,string sub,string icon,string end,Action action,bool selected=false){
+    internal static W.Button Row(W.Panel panel,string title,string sub,string icon,string end,Action action,bool selected=false,bool warning=false){
         var b=new W.Button{HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0),Background=Brushes.Transparent,Margin=new Thickness(0,3,0,3)};
         var fill=new SolidColorBrush(selected?Color.FromRgb(52,40,63):Color.FromRgb(27,25,34));
         var stroke=new SolidColorBrush(selected?Color.FromRgb(165,116,206):Color.FromRgb(53,49,63));
@@ -833,6 +825,11 @@ public partial class MainWindow : Window
         var copy=new W.StackPanel{Margin=new Thickness(10,0,8,0),VerticalAlignment=VerticalAlignment.Center};dock.Children.Add(copy);
         copy.Children.Add(new W.TextBlock{Text=title,FontSize=15,FontWeight=FontWeights.SemiBold});
         if(sub.Length>0)copy.Children.Add(new W.TextBlock{Text=sub,FontSize=12,Foreground=Brushes.Silver,Margin=new Thickness(0,3,0,0)});
+        if (warning) {
+            const string hint = "⚠  Возможны перебои";
+            copy.Children.Add(new W.TextBlock{Text=hint,FontSize=12,Foreground=new SolidColorBrush(Color.FromRgb(255,198,92)),Margin=new Thickness(0,3,0,0)});
+            System.Windows.Automation.AutomationProperties.SetHelpText(b,hint);
+        }
         System.Windows.Automation.AutomationProperties.SetName(b,title);
         b.Click+=(_,_)=>action();panel.Children.Add(b);return b;
     }
