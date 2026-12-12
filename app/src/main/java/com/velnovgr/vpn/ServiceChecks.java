@@ -34,7 +34,31 @@ final class ServiceChecks {
         entering = true;
     }
 
-    void show(MainActivity host, LinearLayout parent, JSONArray services) {
+    private String owner = "";
+
+    void show(MainActivity host, LinearLayout parent, JSONArray services, Vault vault, JSONObject data, JSONObject saved) {
+        String binding = data.optString("challenge") + "|" + vault.origin();
+        if (!binding.equals(owner)) {
+            owner = binding;
+            pending = 0;
+            results.clear();
+            paths.clear();
+            checkedAt = 0;
+            entering = true;
+            JSONObject cache = saved.optJSONObject("checks");
+            if (cache != null) {
+                long age = System.currentTimeMillis() - cache.optLong("time");
+                if (age >= 0 && age < 900000) checkedAt = SystemClock.elapsedRealtime() - age;
+                JSONObject values = cache.optJSONObject("results"), routes = cache.optJSONObject("paths");
+                if (values != null && routes != null) {
+                    for (var keys = values.keys(); keys.hasNext();) {
+                        String url = keys.next();
+                        results.put(url, values.optString(url));
+                        paths.put(url, routes.optString(url));
+                    }
+                }
+            }
+        }
         host.label(parent, "Доступность сервисов", 25, Color.WHITE, true);
         labels.clear();
         images.clear();
@@ -107,13 +131,13 @@ final class ServiceChecks {
                         parent,
                         pending > 0 ? "Проверяем…" : "Проверить доступность",
                         true,
-                        () -> start(host, urls));
+                        () -> start(host, urls, vault, data, binding));
         run.setEnabled(pending == 0);
         if (entering || urls.stream().anyMatch(u -> "Ещё не проверено".equals(results.get(u)))) {
             boolean fresh = checkedAt != 0 && SystemClock.elapsedRealtime() - checkedAt < 900000;
             entering = false;
             if (!fresh || urls.stream().anyMatch(u -> "Ещё не проверено".equals(results.get(u))))
-                start(host, urls);
+                start(host, urls, vault, data, binding);
         }
     }
 
@@ -127,7 +151,7 @@ final class ServiceChecks {
         }
     }
 
-    private void start(MainActivity host, ArrayList<String> urls) {
+    private void start(MainActivity host, ArrayList<String> urls, Vault vault, JSONObject data, String binding) {
         if (pending > 0) return;
         checkedAt = SystemClock.elapsedRealtime();
         pending = urls.size();
@@ -141,10 +165,16 @@ final class ServiceChecks {
                         SiteProbe.Result value = SiteProbe.run(host.getApplicationContext(), url);
                         host.runOnUiThread(
                                 () -> {
-                                    if (host.isDestroyed()) return;
+                                    if (host.isDestroyed() || !binding.equals(owner)) return;
                                     paths.put(url, value.path());
                                     set(url, value.status());
                                     if (--pending == 0) {
+                                        var fields = new java.util.HashMap<String, Object>();
+                                                fields.put("time", System.currentTimeMillis());
+                                        fields.put("results", new JSONObject(results));
+                                                fields.put("paths", new JSONObject(paths));
+                                        var checks = new JSONObject(fields);
+                                        pool.execute(() -> vault.remember(data, null, checks));
                                         run.setEnabled(true);
                                         run.setText("Проверить доступность");
                                     }

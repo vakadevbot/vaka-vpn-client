@@ -56,6 +56,10 @@ var p = new Profile(1,"amneziawg-conf","3.1",d.Challenge,1234,"Ada","Office",con
 var template = new TrafficPolicy("Работа", "work", Sites: ["*.ru"]);
 var defaults = p with { DefaultTrafficPreset = "work", TrafficPresets = [template] };
 var onlyKill = new Saved(new Channel(1, d.Origin), Traffic: new TrafficPolicy(KillSwitch: true));
+var cachedView = new Panel.Workspace(1,"Test",null,null,[],null,false,false, Services:[new("Example","https://example.org")]);
+var withScreens = onlyKill with { Screens = new ScreenCache(d.Challenge,d.Origin,cachedView,DateTimeOffset.UtcNow) };
+var loadedScreens = JsonSerializer.Deserialize<Saved>(JsonSerializer.Serialize(withScreens,Vault.Json),Vault.Json)?.Screens;
+Require(loadedScreens?.View.Services?[0].Name=="Example" && loadedScreens.View.Connections?.Length==0,"Offline screens round trip");
 var inherited = onlyKill.WithTrafficDefault(defaults);
 Require(inherited.Traffic is { Split:true, KillSwitch:true, Id:"work" }, "Apply default while keeping Kill Switch");
 Require(inherited.WithTrafficDefault(p).Traffic is { Split:false, KillSwitch:true }, "Clear retired default");

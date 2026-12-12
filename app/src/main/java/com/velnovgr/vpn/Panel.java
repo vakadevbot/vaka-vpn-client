@@ -479,11 +479,15 @@ final class Panel implements DeviceBindingApi {
                         vault.origin() + "/api/portal/mobile/workspace?orbita=true&versions=" + String.join(",", versions()),
                         data.getString("secret"),
                         262144);
-        if (r.status() == 401 || r.status() == 404) return null;
+        if (r.status() == 401 || r.status() == 404) {
+            vault.remember(data, null, null);
+            return null;
+        }
         if (r.status() != 200) throw new IOException("Не удалось загрузить устройства");
         JSONObject view =
                 new JSONObject(new String(r.body(), StandardCharsets.UTF_8))
                         .put("challenge", data.getString("challenge"));
+        vault.remember(data, view, null);
         RouteReviews.notifyDevice(context, this, view);
         return view;
     }

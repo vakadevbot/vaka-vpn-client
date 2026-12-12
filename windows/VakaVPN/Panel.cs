@@ -44,7 +44,10 @@ internal sealed record Identity(string Name, long Created, string Secret, string
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
 }
 internal sealed record TunnelSession(string Binding, long Connection, DateTimeOffset Since);
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null)
+internal sealed record CachedCheck(string Text, string Path);
+internal sealed record ScreenCache(string Binding, string Origin, Panel.Workspace View,
+    DateTimeOffset Updated, Dictionary<string,CachedCheck>? Results=null, DateTimeOffset? Checked=null);
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null, ScreenCache? Screens=null)
 {
     internal string Address => Override ?? Channel.Origin;
     internal bool OwnsTraffic => CustomTraffic ?? (Traffic is { } p &&

@@ -53,6 +53,17 @@ public partial class MainWindow
         }
     }
 
+    private void RestoreChecks(ScreenCache cache)
+    {
+        if (cache.Results == null || cache.Checked == null) return;
+        foreach (var (url, item) in cache.Results)
+            serviceResults[url] = new(item.Text, item.Text.StartsWith("Доступен") ? Brushes.MediumSeaGreen :
+                item.Text.StartsWith("Ответ HTTP 4") ? Brushes.Goldenrod : Brushes.LightCoral, item.Path);
+        var age = DateTimeOffset.UtcNow - cache.Checked.Value;
+        if (age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(15))
+            lastServicesCheck = Stopwatch.GetTimestamp() - (long)(age.TotalSeconds * Stopwatch.Frequency);
+    }
+
     private void DrawServices()
     {
         var services = workspace?.Services ?? [];
@@ -97,6 +108,9 @@ public partial class MainWindow
     private async Task RunServiceChecks(Panel.CheckService[] services)
     {
         if(probing)return;
+        var owner = state.Device?.Challenge;
+        var address = state.Address;
+        bool Current() => owner == state.Device?.Challenge && address == state.Address;
         probing=true;
         lastServicesCheck=Stopwatch.GetTimestamp();
         foreach(var service in services) serviceResults[service.Url]=Checking;
@@ -108,16 +122,22 @@ public partial class MainWindow
                 try {
                     if(!ValidSite(service.Url,out var site))throw new UriFormatException();
                     var result=await ServiceProbe.Run(site,profile);
+                    if (!Current()) return;
                     int code=result.Code;
                     serviceResults[service.Url]=code is >=200 and <400
                         ?new($"Доступен · {result.Milliseconds} мс",Brushes.MediumSeaGreen,result.Path)
                         :new(code==0?"Недоступен":$"Ответ HTTP {code}",code is >=400 and <500 ? Brushes.Goldenrod : Brushes.LightCoral,result.Path);
                 } catch(Exception ex) when(ex is HttpRequestException or TaskCanceledException or UriFormatException) {
+                    if (!Current()) return;
                     serviceResults[service.Url]=new("Недоступен",Brushes.LightCoral);
                 } finally {limit.Release();}
                 drawnServices=null;
                 if(page==2)DrawServices();
             }));
+            if (Current() && state.Screens is {} cache)
+                SaveScreens(cache with { Checked = DateTimeOffset.UtcNow, Results = serviceResults
+                    .Where(pair => services.Any(s => s.Url == pair.Key))
+                    .ToDictionary(pair => pair.Key, pair => new CachedCheck(pair.Value.Text,pair.Value.Path)) });
         } finally {probing=false; drawnServices=null; if(page==2)DrawServices();}
     }
 }

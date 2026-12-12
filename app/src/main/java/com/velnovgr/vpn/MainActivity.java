@@ -451,6 +451,9 @@ public final class MainActivity extends Activity {
             if (workspace != null
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
+            JSONObject saved = profile != null && (page == 1 || page == 2 || choosingConnection)
+                    ? panel.vault.screens(data) : new JSONObject();
+            JSONObject visibleWorkspace = workspace != null ? workspace : saved.optJSONObject("view");
             if (selectionBinding != null && !selectionBinding.equals(data.optString("challenge")))
                 clearSelection();
             if (picker != null && picker.isShowing()) picker.update(workspace);
@@ -458,6 +461,10 @@ public final class MainActivity extends Activity {
                     displayedHealth.equals("down")
                             || displayedHealth.equals("offline")
                             || displayedHealth.equals("rebind");
+            if (saved.has("updated") && (unavailable || workspace == null || !"up".equals(displayedHealth)))
+                label(card, "Список обновлён " + java.text.DateFormat.getDateTimeInstance(
+                        java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(
+                        new java.util.Date(saved.optLong("updated"))), 13, MUTED, false);
             if (unavailable) {
                 String caption =
                         switch (displayedHealth) {
@@ -489,20 +496,19 @@ public final class MainActivity extends Activity {
                         .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 if (!workspaceBusy)
                     button(card, "Повторить загрузку", false, () -> refreshScreen(true));
-            } else if (workspace != null
-                    && (profile == null || !unavailable)
+            } else if (visibleWorkspace != null
                     && (page == 1 || choosingConnection || profile == null)) {
                 lp.weight = 1;
                 card.setLayoutParams(lp);
                 card.setBackgroundColor(BG);
                 card.setPadding(0, 0, 0, 0);
-                deviceWorkspace(workspace);
+                deviceWorkspace(visibleWorkspace);
             } else if (profile != null) {
                 lp.weight = 1;
                 card.setLayoutParams(lp);
                 card.setGravity(page == 0 ? Gravity.CENTER_VERTICAL : Gravity.TOP);
                 if (page == 1) label(card, "Список подключений пока недоступен", 18, MUTED, false);
-                else connectionScreen(profile);
+                else connectionScreen(profile, visibleWorkspace, data, saved);
             } else if (data.has("challenge")) {
                 orbitHeader();
                 label(card, "Сверьте код", 30, Color.WHITE, true);
@@ -965,7 +971,7 @@ public final class MainActivity extends Activity {
         card.addView(mark, dp(46), dp(46));
     }
 
-    private void connectionScreen(JSONObject profile) {
+    private void connectionScreen(JSONObject profile, JSONObject view, JSONObject data, JSONObject saved) {
         card.setBackgroundColor(BG);
         card.setPadding(0, 0, 0, 0);
         String notice = panel.entryNotice();
@@ -1018,7 +1024,7 @@ public final class MainActivity extends Activity {
             routeList(profile);
         } else if (page == 2)
             serviceChecks.show(
-                    this, card, workspace == null ? null : workspace.optJSONArray("services"));
+                    this, card, view == null ? null : view.optJSONArray("services"), panel.vault, data, saved);
         showStatus();
     }
 

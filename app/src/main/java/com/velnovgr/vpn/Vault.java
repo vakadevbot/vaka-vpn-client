@@ -44,7 +44,11 @@ final class Vault {
     }
 
     synchronized JSONObject read() throws Exception {
-        String encoded = preferences.getString("state", null);
+        return read("state");
+    }
+
+    private JSONObject read(String entry) throws Exception {
+        String encoded = preferences.getString(entry, null);
         if (encoded == null) return new JSONObject();
         byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -55,6 +59,10 @@ final class Vault {
     }
 
     synchronized void save(JSONObject data) throws Exception {
+        save("state", data);
+    }
+
+    private void save(String entry, JSONObject data) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         byte[] encrypted = cipher.doFinal(data.toString().getBytes(StandardCharsets.UTF_8));
@@ -62,8 +70,44 @@ final class Vault {
         System.arraycopy(encrypted, 0, bytes, 12, encrypted.length);
         if (!preferences
                 .edit()
-                .putString("state", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .putString(entry, Base64.encodeToString(bytes, Base64.NO_WRAP))
                 .commit()) throw new java.io.IOException("Не удалось сохранить доступ устройства");
+    }
+
+    synchronized JSONObject screens(JSONObject data) {
+        try {
+            JSONObject saved = read("screens");
+            if (data.has("challenge") && data.getString("challenge").equals(saved.optString("challenge"))
+                    && origin().equals(saved.optString("origin")) && origin().equals(data.optString("origin")))
+                return saved;
+        } catch (Exception ignored) {
+            preferences.edit().remove("screens").apply();
+        }
+        return new JSONObject();
+    }
+
+    synchronized void remember(JSONObject data, JSONObject view, JSONObject checks) {
+        try {
+            JSONObject current = read();
+            if (!data.getString("challenge").equals(current.optString("challenge"))
+                    || !origin().equals(data.optString("origin")) || !origin().equals(current.optString("origin"))) return;
+            if (view == null && checks == null) {
+                preferences.edit().remove("screens").apply();
+                return;
+            }
+            JSONObject saved = screens(current);
+            if (view != null) {
+                if (!view.has("device") || view.optJSONArray("connections") == null) {
+                    preferences.edit().remove("screens").apply();
+                    return;
+                }
+                saved.put("view", view).put("updated", System.currentTimeMillis());
+            }
+            if (checks != null) saved.put("checks", checks);
+            save("screens", saved.put("challenge", data.getString("challenge")).put("origin", origin()));
+        } catch (Exception ignored) {
+            // A cache write must never invalidate a successful network operation.
+        }
     }
 
     String recommended() {
@@ -91,6 +135,6 @@ final class Vault {
     }
 
     synchronized void clear() {
-        preferences.edit().remove("state").commit();
+        preferences.edit().remove("state").remove("screens").commit();
     }
 }
