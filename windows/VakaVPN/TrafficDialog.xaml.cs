@@ -26,7 +26,18 @@ public partial class TrafficDialog : W.UserControl
         this.identity=identity;this.saveLocal=saveLocal;
         ApplyRules.Visibility=killOnly?Visibility.Collapsed:Visibility.Visible;DrawTemplates(); Draw();
     }
-    internal void UpdateTemplates(TrafficPolicy[] builtin,TrafficPolicy[] cloud){profiles=builtin;personal=cloud;DrawTemplates();}
+    internal void UpdateTemplates(TrafficPolicy[] builtin,TrafficPolicy[] cloud){
+        Capture();
+        var original=profiles.FirstOrDefault(x=>x.Id==Result.Id) ?? personal.FirstOrDefault(x=>x.Id==Result.Id);
+        if (!killOnly && original!=null && Result.Split && Result.Id!=null) {
+            var next=(profiles.Contains(original)?builtin:cloud).FirstOrDefault(x=>x.Id==Result.Id);
+            if(next!=null && Result.Matches(original)){
+                Result=next.Separate() with { Split=true,KillSwitch=Result.KillSwitch };
+                Draw();
+            }
+        }
+        profiles=builtin;personal=cloud;DrawTemplates();
+    }
     internal void Restore(TrafficPolicy policy){Result=policy.Separate();Draw();}
     internal event Action<string,string>? Navigated;
     internal event Action<TrafficPolicy[]>? CloudChanged;

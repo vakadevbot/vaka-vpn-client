@@ -479,11 +479,15 @@ final class Panel implements DeviceBindingApi {
                         vault.origin() + "/api/portal/mobile/workspace?orbita=true&versions=" + String.join(",", versions()),
                         data.getString("secret"),
                         262144);
-        if (r.status() == 401 || r.status() == 404) return null;
+        if (r.status() == 401 || r.status() == 404) {
+            vault.remember(data, null, null);
+            return null;
+        }
         if (r.status() != 200) throw new IOException("Не удалось загрузить устройства");
         JSONObject view =
                 new JSONObject(new String(r.body(), StandardCharsets.UTF_8))
                         .put("challenge", data.getString("challenge"));
+        vault.remember(data, view, null);
         RouteReviews.notifyDevice(context, this, view);
         return view;
     }
@@ -637,6 +641,7 @@ final class Panel implements DeviceBindingApi {
                 || !data.getString("challenge").equals(catalog.getString("challenge"))
                 || profile.getLong("connection") != catalog.getLong("connection"))
             throw new SecurityException();
+        TrafficTunnel.migrate(context, profile);
         String previous = screenFields(profile);
         for (String field : new String[] {"personal_templates", "client_release"})
             if (catalog.has(field)) profile.put(field, catalog.get(field));
@@ -675,6 +680,7 @@ final class Panel implements DeviceBindingApi {
         String event = profile.optString("entryRevision");
         if (old != null && !event.isEmpty() && !event.equals(old.optString("entryRevision")))
             data.put("entryNotice", profile.optString("entryMessage"));
+        TrafficTunnel.migrate(context, old);
         vault.save(data.put("profile", profile).put("key", key));
         if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
         return profile;

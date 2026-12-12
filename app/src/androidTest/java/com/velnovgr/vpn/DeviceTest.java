@@ -27,6 +27,28 @@ import java.nio.charset.StandardCharsets;
 @RunWith(AndroidJUnit4.class)
 public class DeviceTest {
     @Test
+    public void cachedScreensAreScopedToBinding() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Vault vault = new Vault(context);
+        JSONObject previous = vault.read();
+        try {
+            JSONObject data = new JSONObject().put("challenge", "test").put("origin", vault.origin());
+            vault.save(data);
+            JSONObject view = new JSONObject().put("device", 1).put("connections", new JSONArray())
+                    .put("services", new JSONArray().put("example"));
+            vault.remember(data, view, null);
+            assertEquals("example", new Vault(context).screens(data).getJSONObject("view")
+                    .getJSONArray("services").getString(0));
+            assertFalse(vault.screens(new JSONObject().put("challenge", "other")
+                    .put("origin", vault.origin())).has("view"));
+            vault.clear();
+            assertFalse(vault.screens(data).has("view"));
+        } finally {
+            vault.save(previous);
+        }
+    }
+
+    @Test
     public void proxyProfilesUseNativeTrafficEngine() throws Exception {
         for (String protocol : new String[]{"xhttp", "reality", "hysteria2", "trojan"}) {
             String config = new JSONObject().put("server","localhost").put("port",443)
@@ -121,6 +143,13 @@ public class DeviceTest {
             assertTrue(inherited.getBoolean("kill_switch"));
             assertEquals("*.ru", inherited.getJSONArray("sites").getString(0));
             assertFalse(TrafficTunnel.settings(ctx, null).optBoolean("split"));
+            var edit = store.edit().putString("rules", inherited.toString()).putBoolean("custom_rules", true);
+            TrafficTunnel.link(edit, inherited, profile.getJSONArray("traffic_presets"), null);
+            edit.commit();
+            profile.getJSONArray("traffic_presets").getJSONObject(0).put("sites",new JSONArray().put("example.org"));
+            assertEquals("example.org",TrafficTunnel.settings(ctx,profile).getJSONArray("sites").getString(0));
+            assertFalse(TrafficTunnel.matches(inherited,profile.getJSONArray("traffic_presets")));
+            store.edit().clear().commit();
             store.edit().putString("rules", "{\"split\":false}").commit();
             assertFalse(TrafficTunnel.settings(ctx, profile).getBoolean("split"));
             store.edit().putBoolean("custom_rules", true).putString("rules", "{}").commit();

@@ -65,6 +65,13 @@ public partial class MainWindow : Window
         seconds.Tick += (_, _) => DisplayElapsed();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
 
+        if (profile != null && state.OwnsTraffic && state.TrafficSource == null && state.Traffic is {} priorRules)
+            state = state with { TrafficSource = Saved.Source(priorRules, profile) };
+        if (state.Screens is {} saved && saved.Binding == state.Device?.Challenge && saved.Origin == state.Address) {
+            workspace = saved.View;
+            RestoreChecks(saved);
+        }
+
         using (var resource = System.Windows.Application.GetResourceStream(new Uri("/VakaVPN;component/brand.ico", UriKind.Relative)).Stream)
         using (var icon = new System.Drawing.Icon(resource, 32, 32)) tray.Icon = (System.Drawing.Icon)icon.Clone();
         ConfigureTray(background);
@@ -110,7 +117,30 @@ public partial class MainWindow : Window
     }
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+    private void Remember(Identity device, Panel.Workspace? view) {
+        if (device.Challenge != state.Device?.Challenge || device.Origin != state.Address) return;
+        workspace = view;
+        var old = state.Screens;
+        var snapshot = view?.Device == null || view.Connections == null ? null :
+            new ScreenCache(device.Challenge, device.Origin, view, DateTimeOffset.UtcNow, old?.Results, old?.Checked);
+        SaveScreens(snapshot);
+    }
+
+    private void SaveScreens(ScreenCache? snapshot) {
+        try { Save(state with { Screens = snapshot }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException) {
+            state = state with { Screens = snapshot };
+        }
+    }
+
     private void Save(Saved next) {
+        if (state.Device?.Challenge != next.Device?.Challenge || state.Address != next.Address || next.Device == null) {
+            next = next with { Screens = null };
+            workspace = null;
+            serviceResults.Clear();
+            drawnServices = null;
+            lastServicesCheck = null;
+        }
         if (state.Device?.Challenge != next.Device?.Challenge ||
             (state.Device?.Envelope != null && next.Device?.Envelope == null))
             next = next.WithTrafficDefault(null);
@@ -121,12 +151,13 @@ public partial class MainWindow : Window
         var next = state.WithTrafficDefault(current);
         if (ReferenceEquals(next, state)) return;
         var previous = state.Traffic;
+        var previousCustom = state.CustomTraffic;
         Save(next);
         try {
             if (Amnezia.IsActive(Amnezia.Status()) && !state.ApplyEntry)
                 await Task.Run(() => ApplyConfirmedRoute(current, false));
         } catch {
-            Save(state with { Traffic = previous, CustomTraffic = false });
+            Save(state with { Traffic = previous, CustomTraffic = previousCustom });
             throw;
         }
     }
@@ -325,9 +356,11 @@ public partial class MainWindow : Window
         Warning.Visibility = Visible(warning);
         WarningTitle.Text = health == "trust" ? "Проверьте адрес кабинета" : "Панель управления недоступна";
         WarningBody.Text = health == "trust" ? "Ключ кабинета изменился. Свяжитесь с администратором перед новой привязкой." : Advice;
+        if (warning && page is 1 or 2 && state.Screens is {} cache)
+            WarningTitle.Text += $" · список от {cache.Updated.LocalDateTime:dd.MM HH:mm}";
         Setup.Visibility = Visible(!warning && state.Device == null);
         if (selectionBinding != state.Device?.Challenge) { selectionBinding = null; connectionChoice = null; }
-        bool choosing = selectionBinding != null || workspace != null && (profile == null || !warning && (page==1 || choosingConnection));
+        bool choosing = selectionBinding != null || workspace != null && (profile == null || (page==1 || choosingConnection));
         DrawWorkspace(choosing);
         Pending.Visibility = Visible(!warning && !choosing && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
@@ -433,7 +466,7 @@ public partial class MainWindow : Window
             return;
         }
         if (d == null) return;
-        workspace = await Panel.GetWorkspace(d, token);
+        Remember(d, await Panel.GetWorkspace(d, token));
         StartAutomaticProbe(d, workspace);
         ObserveRelease(workspace?.ClientRelease);
         if(workspace?.Decisions is { Length:>0 }) _=ReviewDecisions(d,workspace);
@@ -598,7 +631,7 @@ public partial class MainWindow : Window
                 Save(state with { Device = identity with { Envelope = null }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
                 profile = null;
             }
-            workspace = await Panel.GetWorkspace(state.Device!, CancellationToken.None);
+            Remember(state.Device!, await Panel.GetWorkspace(state.Device!, CancellationToken.None));
             OpenPage(1);
             Message.Text = "Подключение удалено";
         }, wait: true);
@@ -627,7 +660,7 @@ public partial class MainWindow : Window
         await Run(async () => {
             if (state.Device is not {} device) return;
             await Panel.WorkspaceAction(device, path, values);
-            workspace = await Panel.GetWorkspace(device, CancellationToken.None);
+            Remember(device, await Panel.GetWorkspace(device, CancellationToken.None));
             if (path == "connections") {if(state.GuideStep==2)SetGuide(3);Settings.Visibility=Visibility.Collapsed;detail="";page=1;}
 
         },wait:true);
@@ -663,7 +696,7 @@ public partial class MainWindow : Window
                     await SyncDevice(device, CancellationToken.None, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
                     if (profile?.Connection != choice.Id)
                         throw new InvalidDataException("Панель ещё не подтвердила профиль");
-                    if (workspace != null) workspace = workspace with { Selected = choice.Id };
+                    if (workspace != null) Remember(device, workspace with { Selected = choice.Id });
                     selectedEntryIndex = 0;
                     selectionBinding = null;
                     connectionChoice = null;
@@ -673,7 +706,7 @@ public partial class MainWindow : Window
                 var fresh = await ReadDevice(device, CancellationToken.None);
                 if (fresh?.Device == null || fresh.Connections == null)
                     throw new InvalidDataException("Список подключений пока недоступен");
-                workspace = fresh;
+                Remember(device, fresh);
                 page = 1;
                 selectionBinding = null;
             }, wait:true);
@@ -789,10 +822,11 @@ public partial class MainWindow : Window
                 bool active=Amnezia.IsActive(Amnezia.Status());
                 var old=state.Traffic;
                 var custom=state.CustomTraffic;
+                var source=state.TrafficSource;
                 var policy=kill ? (old ?? new TrafficPolicy()) with { KillSwitch=editor.Result.KillSwitch } : editor.Result;
-                Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic});
+                Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic, TrafficSource=kill ? source : Saved.Source(policy,profile)});
                 try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
-                catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom});editor.Restore(old??new TrafficPolicy());throw;}
+                catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom,TrafficSource=source});editor.Restore(old??new TrafficPolicy());throw;}
                 if(!kill)Message.Text="Правила применены";
             },true);
             editor.IsEnabled=true;

@@ -273,8 +273,21 @@ final class TrafficSheet {
             if (!binding.equals(state.optString("challenge"))) return;
             JSONObject profile = state.optJSONObject("profile");
             if (profile != null) {
+                capture();
+                boolean builtin = TrafficTunnel.matches(draft, presets);
+                boolean cloud = TrafficTunnel.matches(draft, personal);
                 presets = profile.optJSONArray("traffic_presets");
                 personal = profile.optJSONArray("personal_templates");
+                JSONArray current = builtin ? presets : cloud ? personal : null;
+                for (int i = 0; !killOnly && current != null && i < current.length(); i++) {
+                    JSONObject item = current.getJSONObject(i);
+                    if (!item.optString("id").equals(draft.optString("id"))) continue;
+                    boolean kill = draft.optBoolean("kill_switch");
+                    draft = new JSONObject(item.toString()).put("split", true).put("kill_switch", kill);
+                    separate();
+                    render();
+                    break;
+                }
             }
             if (personal == null) personal = new JSONArray();
         } catch (Exception e) {
@@ -586,7 +599,10 @@ final class TrafficSheet {
                                 SharedPreferences.Editor change =
                                         host.getSharedPreferences("traffic", Context.MODE_PRIVATE).edit();
                                 if (killOnly) change.putBoolean("kill_switch", draft.optBoolean("kill_switch"));
-                                else change.putString("rules", policy).putBoolean("custom_rules", true);
+                                else {
+                                    change.putString("rules", policy).putBoolean("custom_rules", true);
+                                    TrafficTunnel.link(change, draft, presets, personal);
+                                }
                                 if (!change.commit()) throw new java.io.IOException();
                                 host.runOnUiThread(
                                         () -> {

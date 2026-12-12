@@ -44,9 +44,11 @@ final class TrafficTunnel implements AutoCloseable {
         JSONObject local = new JSONObject(store.getString("rules", "{}"));
         boolean custom = store.getBoolean("custom_rules", hasLocalRules(local));
         boolean kill = store.getBoolean("kill_switch", local.optBoolean("kill_switch"));
-        if (!custom && profile != null && !profile.isNull("default_traffic_preset")) {
-            String id = profile.getString("default_traffic_preset");
-            JSONArray presets = profile.optJSONArray("traffic_presets");
+        String linked = store.getString("linked_template", null);
+        if (profile != null && (linked != null || (!custom && !profile.isNull("default_traffic_preset")))) {
+            String id = linked == null ? profile.getString("default_traffic_preset") : linked;
+            JSONArray presets = profile.optJSONArray(store.getBoolean("linked_personal", false) && linked != null
+                    ? "personal_templates" : "traffic_presets");
             for (int i = 0; presets != null && i < presets.length(); i++) {
                 JSONObject preset = presets.getJSONObject(i);
                 if (id.equals(preset.optString("id"))) {
@@ -55,6 +57,48 @@ final class TrafficTunnel implements AutoCloseable {
             }
         }
         return local.put("kill_switch", kill);
+    }
+
+    static boolean matches(JSONObject policy, JSONArray templates) {
+        if (!policy.optBoolean("split") || policy.isNull("id")) return false;
+        for (int i = 0; templates != null && i < templates.length(); i++) {
+            JSONObject item = templates.optJSONObject(i);
+            if (item == null || !item.optString("id").equals(policy.optString("id"))) continue;
+            for (String key : new String[]{"sites", "android_apps", "windows_apps"}) {
+                for (boolean vpn : new boolean[]{false, true}) {
+                    if (!rules(item, key, vpn).equals(rules(policy, key, vpn))) return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static java.util.Set<String> rules(JSONObject policy, String key, boolean vpn) {
+        var values = new java.util.HashSet<String>();
+        boolean via = "vpn".equals(policy.optString(key.equals("sites") ? "site_action" : "app_action"));
+        for (String field : new String[]{key, "vpn_" + key}) {
+            if ((field.equals(key) ? via : true) != vpn) continue;
+            JSONArray items = policy.optJSONArray(field);
+            for (int i = 0; items != null && i < items.length(); i++) values.add(items.optString(i));
+        }
+        return values;
+    }
+
+    static void link(SharedPreferences.Editor editor, JSONObject policy, JSONArray presets, JSONArray personal) {
+        boolean builtin = matches(policy, presets);
+        boolean cloud = !builtin && matches(policy, personal);
+        editor.putString("linked_template", builtin || cloud ? policy.optString("id") : null)
+                .putBoolean("linked_personal", cloud);
+    }
+
+    static void migrate(Context context, JSONObject old) throws Exception {
+        var store = context.getSharedPreferences("traffic", Context.MODE_PRIVATE);
+        if (old == null || store.contains("linked_personal") || !store.contains("rules")) return;
+        var editor = store.edit();
+        link(editor, new JSONObject(store.getString("rules", "{}")), old.optJSONArray("traffic_presets"),
+                old.optJSONArray("personal_templates"));
+        editor.apply();
     }
 
     private static boolean hasLocalRules(JSONObject policy) {
