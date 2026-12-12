@@ -447,7 +447,10 @@ public final class MainActivity extends Activity {
         try {
             JSONObject data = panel.state();
             JSONObject profile = data.optJSONObject("profile");
+            String previousAccess = trafficAccess();
             displayedProfile = profile;
+            if (!previousAccess.equals(trafficAccess())) closeDetails();
+            if ("hidden".equals(trafficAccess()) && guideStep()==3) guideProgress(3,4);
             if (workspace != null
                     && !data.optString("challenge").equals(workspace.optString("challenge")))
                 workspace = null;
@@ -1079,13 +1082,6 @@ public final class MainActivity extends Activity {
                     openPage(1);
                 });
         choose.setContentDescription("Выбрать другое подключение");
-        if (profile.optBoolean("can_switch")) {
-            menuRow(body, "Маршрут", presetCaption(profile).split("  ·  ")[0],
-                    R.drawable.orbita_routes, () -> {
-                        dialog.dismiss();
-                        openRouteCatalog();
-                    }).setContentDescription("Выбрать маршрут");
-        }
         String entry = Panel.endpointWithPort(profile.optString("config"));
         if (TunnelService.running && !TunnelService.activeEndpoint.isEmpty())
             entry = TunnelService.activeEndpoint;
@@ -1628,6 +1624,39 @@ public final class MainActivity extends Activity {
 
     private Dialog announcement;
 
+    private boolean checkReleaseNote(String binding) {
+        String version = BuildConfig.VERSION_NAME;
+        var store = getSharedPreferences("release-notes", MODE_PRIVATE);
+        if (version.equals(store.getString("seen",""))) return false;
+        try {
+            Panel.Reply response = panel.feedback(binding, "release-notes",
+                    new JSONObject().put("platform","android").put("version",version));
+            if (response.status()!=200) return false;
+            JSONObject note = new JSONObject(new String(response.body(), java.nio.charset.StandardCharsets.UTF_8));
+            if (!note.has("title") || !note.has("body")) return false;
+            runOnUiThread(() -> {
+                if (!resumed || isFinishing() || isDestroyed() || announcement!=null || errorDialog!=null
+                        || displayedProfile==null || !binding.equals(displayedProfile.optString("challenge"))) return;
+                Dialog dialog = new Dialog(this);
+                announcement=dialog;
+                LinearLayout body=column(20);
+                body.setBackground(shape(CARD,20));
+                noticeArt(body,false);
+                label(body,"VakaVPN · "+version,14,ACCENT,true);
+                label(body,note.optString("title"),24,Color.WHITE,true);
+                label(body,note.optString("body"),16,MUTED,false);
+                button(body,"Понятно",true,dialog::dismiss);
+                dialog.setOnDismissListener(ignored -> {
+                    announcement=null;
+                    if(!isChangingConfigurations())store.edit().putString("seen",version).apply();
+                    nextInbox=0;
+                });
+                showDialog(dialog,body);
+            });
+            return true;
+        } catch(Exception ignored) {return false;}
+    }
+
     private void inbox() {
         if (pollingInbox
                 || displayedProfile == null
@@ -1643,6 +1672,7 @@ public final class MainActivity extends Activity {
                     try {
                         JSONObject visit =
                                 new JSONObject().put("session", visitId).put("platform", "android");
+                        if (checkReleaseNote(binding)) return;
                         Panel.Reply reply = panel.feedback(binding, "notices", visit);
                         if (reply.status() != 200) return;
                         String json =
@@ -2509,6 +2539,12 @@ public final class MainActivity extends Activity {
                             rules.optString("name", "Свои правила"),
                             R.drawable.orbita_routes,
                             () -> trafficPage(false));
+            if ("hidden".equals(trafficAccess())) trafficRow.setVisibility(View.GONE);
+            if (displayedProfile != null && displayedProfile.optBoolean("can_switch"))
+                menuRow(box, "Маршруты", "Выбрать маршрут", R.drawable.orbita_routes, () -> {
+                    dialog.dismiss();
+                    openRouteCatalog();
+                });
             View killRow =
                     menuRow(
                             box,
@@ -2653,7 +2689,26 @@ public final class MainActivity extends Activity {
         showPage(dialog, box, "Настройки");
     }
 
+    private String trafficAccess() {
+        return displayedProfile == null ? "edit" : displayedProfile.optString("traffic_access","edit");
+    }
+
+    void trafficResult(String title, String text) {
+        if (isFinishing() || isDestroyed()) return;
+        Dialog result = new Dialog(this);
+        LinearLayout content = column(20);
+        content.setBackground(shape(CARD,20));
+        label(content,title,21,Color.WHITE,true);
+        label(content,text,15,MUTED,false);
+        button(content,"Понятно",true,result::dismiss);
+        showDialog(result,content);
+    }
+
     private void trafficPage(boolean kill) {
+        if (!kill && "hidden".equals(trafficAccess())) {
+            guideProgress(3,4);
+            return;
+        }
         try {
             new TrafficSheet(this, kill);
             if (!kill) guideProgress(3, 4);

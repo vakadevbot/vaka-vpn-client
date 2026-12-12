@@ -74,6 +74,10 @@ Require(linked.WithTrafficDefault(changedRules).Traffic?.Sites?[0] == "example.o
 Require(Saved.Source(linked.Traffic!,changedRules) == "local","Preserve edited rules with same ID");
 var manual = inherited with { Traffic = new TrafficPolicy(), CustomTraffic = true };
 Require(ReferenceEquals(manual,manual.WithTrafficDefault(defaults)), "Respect explicitly empty rules");
+foreach (var access in new[]{"read","hidden"}) {
+    var enforced=manual.WithTrafficDefault(changedRules with {TrafficAccess=access});
+    Require(!enforced.OwnsTraffic && enforced.Traffic?.Sites?[0]=="example.org","Managed access applies only the default");
+}
 var content = JsonSerializer.SerializeToUtf8Bytes(p,Vault.Json);
 var env = new Envelope(B64(signer.ExportSubjectPublicKeyInfo()),B64(content),B64(signer.SignData(content, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
 Require(Panel.Verify(d,env).Device == "Office","Signed profile");

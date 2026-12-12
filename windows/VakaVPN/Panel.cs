@@ -38,9 +38,9 @@ internal sealed record TrafficPolicy(
 }
 internal sealed record Profile(int Version, string Format, string Protocol, string Challenge, long Issued,
     string Account, string Device, string Config, string[] Relays, string[]? Route = null, string? EntryRevision = null, string? EntryMessage = null, long Connection = 0,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null,string? ConnectionName=null,string? ExitAddress=null, [property:JsonPropertyName("default_traffic_preset")] string? DefaultTrafficPreset=null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch = false, Preset[]? Presets = null, string? DiagnosticContext = null, bool RouteUndo = false, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null,string? ConnectionName=null,string? ExitAddress=null, [property:JsonPropertyName("default_traffic_preset")] string? DefaultTrafficPreset=null, [property:JsonPropertyName("traffic_access")] string TrafficAccess="edit");
 internal sealed record Catalog(string Kind, string Challenge, string Nonce, long Connection,
-    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null, [property:JsonPropertyName("default_traffic_preset")] string? DefaultTrafficPreset=null);
+    [property: JsonPropertyName("can_switch")] bool CanSwitch, Preset[] Presets, [property:JsonPropertyName("traffic_presets")] TrafficPolicy[]? TrafficPresets = null, [property:JsonPropertyName("personal_templates")] TrafficPolicy[]? PersonalTemplates=null, [property:JsonPropertyName("client_release")] string? ClientRelease=null, [property:JsonPropertyName("default_traffic_preset")] string? DefaultTrafficPreset=null, [property:JsonPropertyName("traffic_access")] string TrafficAccess="edit");
 internal sealed class CatalogOnly(Catalog catalog) : Exception
 {
     internal Catalog Value { get; } = catalog;
@@ -61,7 +61,7 @@ internal sealed record CheckPath(long Selected, long Active)
 }
 internal sealed record ScreenCache(string Binding, string Origin, Panel.Workspace View,
     DateTimeOffset Updated, Dictionary<string,CachedCheck>? Results=null, DateTimeOffset? Checked=null, CheckPath? Path=null);
-internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null, ScreenCache? Screens=null, string? TrafficSource=null)
+internal sealed record Saved(Channel Channel, string? Override = null, Identity? Device = null, string? EntryNotice = null, bool ApplyEntry = false, TrafficPolicy? Traffic = null, Dictionary<string,TrafficPolicy[]>? LocalTemplates=null, string? ResumeAfterUpdate=null, bool AutoConnect=false, TunnelSession? Session=null, bool StartMinimized=false, int GuideStep=0, bool? CustomTraffic=null, ScreenCache? Screens=null, string? TrafficSource=null, string? SeenRelease=null)
 {
     internal string Address => Override ?? Channel.Origin;
     internal bool OwnsTraffic => CustomTraffic ?? (Traffic is { } p &&
@@ -79,7 +79,8 @@ internal sealed record Saved(Channel Channel, string? Override = null, Identity?
     internal Saved WithTrafficDefault(Profile? profile)
     {
         TrafficPolicy? preset;
-        if (OwnsTraffic) {
+        bool restricted = profile?.TrafficAccess is "read" or "hidden";
+        if (OwnsTraffic && !restricted) {
             if (TrafficSource is not ("panel" or "personal")) return this;
             var templates = TrafficSource == "panel" ? profile?.TrafficPresets : profile?.PersonalTemplates;
             preset = templates?.FirstOrDefault(item => item.Id == Traffic?.Id);
@@ -91,9 +92,9 @@ internal sealed record Saved(Channel Channel, string? Override = null, Identity?
         bool kill = Traffic?.KillSwitch == true;
         var effective = preset != null ? preset with { Split = true, KillSwitch = kill } :
             kill ? new TrafficPolicy(KillSwitch: true) : null;
-        if (JsonSerializer.Serialize(effective, Vault.Json) == JsonSerializer.Serialize(Traffic, Vault.Json))
+        if (!(restricted && OwnsTraffic) && JsonSerializer.Serialize(effective, Vault.Json) == JsonSerializer.Serialize(Traffic, Vault.Json))
             return this;
-        return this with { Traffic = effective, CustomTraffic = OwnsTraffic && profile != null, TrafficSource = profile == null ? null : TrafficSource };
+        return this with { Traffic = effective, CustomTraffic = !restricted && OwnsTraffic && profile != null, TrafficSource = restricted || profile == null ? null : TrafficSource };
     }
 }
 

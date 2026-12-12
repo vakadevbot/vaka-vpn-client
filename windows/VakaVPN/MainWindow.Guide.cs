@@ -12,6 +12,7 @@ public partial class MainWindow
     private void DrawGuide()
     {
         if(state.GuideStep==5 && tunnelVerified && profile!=null && SessionMatches(profile))SetGuide(6);
+        if(state.GuideStep==3 && profile?.TrafficAccess=="hidden")SetGuide(4);
         int step=state.GuideStep;
         bool inForm=detail=="new" && step==2;
         GuideCard.Visibility=Visible(step is >=0 and <=8 && (Settings.Visibility!=Visibility.Visible || inForm));

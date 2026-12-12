@@ -17,6 +17,7 @@ public partial class TrafficDialog : W.UserControl
     private string[] choices = [];
 
     public event EventHandler? Saved;
+    internal event Action<string>? Invalid;
     private readonly bool killOnly;
     internal TrafficDialog(TrafficPolicy policy,TrafficPolicy[] profiles, TrafficPolicy[] personal,
         TrafficPolicy[] local, Identity? identity, Action<TrafficPolicy[]> saveLocal,bool killOnly){
@@ -56,16 +57,19 @@ public partial class TrafficDialog : W.UserControl
         if(Library.IsVisible){Section(Form,"Правила трафика","Настройки");return true;}
         return false;
     }
+    internal static void ShowLists(W.Panel parent,TrafficPolicy item){
+        foreach(var (label,values) in new[]{("В обход VPN",item.Sites),("Через VPN",item.VpnSites),("Android · в обход VPN",item.AndroidApps),("Android · через VPN",item.VpnAndroidApps),("Windows · в обход VPN",item.WindowsApps),("Windows · через VPN",item.VpnWindowsApps)}){
+            MainWindow.DetailValue(parent,label,values is {Length:>0}?string.Join(", ",values):"—");
+        }
+    }
     private void ShowTemplate(TrafficPolicy policy,string source){
         var item=policy.Separate();Preview.Children.Clear();
         Section(Preview,item.Name,"Шаблоны");
         Preview.Children.Add(new W.TextBlock{Text=source,Style=(Style)FindResource("Hint")});
-        foreach(var (label,values) in new[]{("В обход VPN",item.Sites),("Через VPN",item.VpnSites),("Android · в обход VPN",item.AndroidApps),("Android · через VPN",item.VpnAndroidApps),("Windows · в обход VPN",item.WindowsApps),("Windows · через VPN",item.VpnWindowsApps)}){
-            MainWindow.DetailValue(Preview,label,values is {Length:>0}?string.Join(", ",values):"—");
-        }
         var apply=new W.Button{Content="Использовать правила",Style=(Style)FindResource("Primary")};
         apply.Click+=(_,_)=>{Result=item with{Split=true,KillSwitch=Kill.IsChecked==true};TemplateName.Text=item.Name;Draw();Section(Form,"Правила трафика","Настройки");};
         Preview.Children.Add(apply);
+        ShowLists(Preview,item);
         if(source=="На устройстве" && identity!=null){
             var publish=new W.Button{Content="Сохранить в моё облако"};
             publish.Click+=async (_,_)=>{
@@ -198,6 +202,6 @@ public partial class TrafficDialog : W.UserControl
                 throw new FormatException("Укажите имя EXE-файла без пути");
             Result=Result with{Sites=Result.Sites?.Select(Site).ToArray(),VpnSites=Result.VpnSites?.Select(Site).ToArray()};
             Saved?.Invoke(this,EventArgs.Empty);
-        }catch(Exception ex) when(ex is ArgumentException or FormatException){Error.Text=ex.Message;}
+        }catch(Exception ex) when(ex is ArgumentException or FormatException){Error.Text=ex.Message;if(!killOnly)Invalid?.Invoke(ex.Message);}
     }
 }

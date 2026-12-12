@@ -13,6 +13,7 @@
       </StackPanel>
       <StackPanel x:Name="Preview" Visibility="Collapsed"/>
       <StackPanel x:Name="Form">
+      <Button x:Name="ApplyRules" Content="Применить" Click="Save" Style="{StaticResource Primary}"/>
       <CheckBox x:Name="Split" Content="Раздельное туннелирование" Click="Toggle" Style="{StaticResource OrbitSwitch}"/>
       <CheckBox Click="Save" x:Name="Kill" Content="Блокировка при обрыве" Style="{StaticResource OrbitSwitch}"/>
       <TextBlock x:Name="KillHint" Style="{StaticResource Hint}" Text="При обрыве VPN прямой доступ сохраняется для явных исключений."/>
@@ -37,7 +38,7 @@
         </StackPanel>
       </StackPanel>
 
-      <Button x:Name="ApplyRules" Content="Применить" Click="Save" Style="{StaticResource Primary}"/>
+
 
       </StackPanel>
       <TextBlock x:Name="Error" Foreground="#FFB3AC"/>
