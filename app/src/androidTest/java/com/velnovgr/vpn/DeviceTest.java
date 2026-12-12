@@ -152,6 +152,11 @@ public class DeviceTest {
             store.edit().clear().commit();
             store.edit().putString("rules", "{\"split\":false}").commit();
             assertFalse(TrafficTunnel.settings(ctx, profile).getBoolean("split"));
+            for (String access : new String[]{"read","hidden"}) {
+                profile.put("traffic_access",access);
+                assertEquals("example.org",TrafficTunnel.settings(ctx,profile).getJSONArray("sites").getString(0));
+            }
+            profile.remove("traffic_access");
             store.edit().putBoolean("custom_rules", true).putString("rules", "{}").commit();
             assertFalse(TrafficTunnel.settings(ctx, profile).optBoolean("split"));
         } finally {
@@ -873,7 +878,9 @@ public class DeviceTest {
                         item(frontWindow(), "Выбрать другое подключение").performClick();
                         item(a.getWindow().getDecorView(), "VPN").performClick();
                         item(a.getWindow().getDecorView(), "Текущее подключение").performClick();
-                        item(frontWindow(), "Выбрать маршрут").performClick();
+                        assertNull(item(frontWindow(), "Выбрать маршрут"));
+                        item(frontWindow(), "Выбрать другое подключение").performClick();
+                        a.openRouteCatalog();
                         main = a.getWindow().getDecorView();
                         Button apply = (Button) find(main, Button.class, "Готово");
                         assertTrue(apply.isEnabled());
@@ -890,7 +897,9 @@ public class DeviceTest {
                         assertTrue(find(main, Button.class, "Отменить").isShown());
                         item(main, "Текущее подключение").performClick();
                         assertNotNull(item(frontWindow(), "Выбрать другое подключение"));
-                        item(frontWindow(), "Выбрать маршрут").performClick();
+                        assertNull(item(frontWindow(), "Выбрать маршрут"));
+                        item(frontWindow(), "Выбрать другое подключение").performClick();
+                        a.openRouteCatalog();
                         Button undo =
                                 (Button)
                                         find(

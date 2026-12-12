@@ -46,6 +46,24 @@ public partial class MainWindow
                 var text=pendingFailure;pendingFailure=null;OfferRoute(text);
                 return;
             }
+            var version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+            if(state.SeenRelease!=version){
+                try {
+                    var note=await ClientFeedback.Post(d,"release-notes",new {platform="windows",version});
+                    if(note.ValueKind==JsonValueKind.Object && note.TryGetProperty("title",out var title)
+                        && note.TryGetProperty("body",out var body) && IsActive && IsVisible
+                        && OwnedWindows.Count==0 && state.Device?.Challenge==d.Challenge){
+                        var release=new NoticeDialog(this,title.GetString()!,body.GetString()!,false);
+                        release.SourceLabel.Text="VakaVPN · "+version;
+                        release.Confirm.Content="Понятно";
+                        release.Symbol.Data=System.Windows.Media.Geometry.Parse("M12,1 L15,9 L23,12 L15,15 L12,23 L9,15 L1,12 L9,9 Z");
+                        release.ShowDialog();
+                        Save(state with { SeenRelease=version });
+                        nextInbox=DateTime.UtcNow.AddSeconds(2);
+                        return;
+                    }
+                } catch(Exception e) when(e is HttpRequestException or TaskCanceledException or JsonException or IOException) {}
+            }
             var item=await ClientFeedback.Post(d,"notices",visitBody);
             if(item.ValueKind!=JsonValueKind.Object || !IsVisible || !IsActive || state.Device?.Challenge!=d.Challenge)return;
             var path="notices/"+item.GetProperty("id").GetInt32();

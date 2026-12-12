@@ -475,6 +475,21 @@ public final class TunnelService extends VpnService {
         } else context.stopService(new Intent(context,TunnelService.class));
     }
 
+    static boolean applySavedTraffic() throws Exception {
+        TunnelService service = activeService;
+        if (!running || service == null) return false;
+        return worker.submit(() -> {
+            if (service != activeService || service.stopping) return false;
+            service.nextCheck = 0;
+            service.check();
+            if (service != activeService || service.stopping) return false;
+            if (service.applied.isEmpty() || !service.appliedPolicy.equals(
+                    TrafficTunnel.settings(service).toString()))
+                throw new java.io.IOException("VPN не подтвердил новые правила");
+            return true;
+        }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
     static void awaitStopped() throws Exception {
         worker.submit(() -> {}).get(12,java.util.concurrent.TimeUnit.SECONDS);
         if (running) throw new java.io.IOException("VPN всё ещё подключён");

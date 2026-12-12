@@ -46,6 +46,14 @@ final class TrafficSheet {
         body.setBackground(host.shape(MainActivity.CARD, 22));
         message = new TextView(host);
         message.setTextColor(0xffffb3ac);
+        if (!killOnly && profile != null && !"edit".equals(profile.optString("traffic_access","edit"))) {
+            if ("hidden".equals(profile.optString("traffic_access"))) return;
+            host.label(body,"Правила трафика",24,Color.WHITE,true);
+            host.label(body,draft.optString("name","Нет правила по умолчанию"),18,MainActivity.ACCENT,true);
+            showLists(body,draft);
+            host.showPage(dialog,body,"Настройки");
+            return;
+        }
         render();
         host.showPage(dialog, body, "Настройки", true, this::refreshTemplates);
     }
@@ -123,6 +131,7 @@ final class TrafficSheet {
         body.removeAllViews();
         directEntries = vpnEntries = null;
         host.label(body, killOnly ? "Kill Switch" : "Правила трафика", 24, Color.WHITE, true);
+        if (!killOnly) host.button(body, "Применить", true, this::save);
         if (killOnly) toggle("Блокировка при обрыве", "kill_switch");
         else toggle("Раздельное туннелирование", "split");
         if (killOnly)
@@ -164,7 +173,6 @@ final class TrafficSheet {
             vpnEntries = ruleEditor("Через VPN", "vpn_" + tab);
         }
         body.addView(message);
-        if (!killOnly) host.button(body, "Применить", true, this::save);
     }
 
     private EditText ruleEditor(String title, String key) {
@@ -478,26 +486,6 @@ final class TrafficSheet {
                         LinearLayout content = host.column(0);
                         host.label(content, item.optString("name"), 25, Color.WHITE, true);
                         host.label(content, title, 13, MainActivity.MUTED, false);
-                        String[] keys = {
-                            "sites",
-                            "vpn_sites",
-                            "android_apps",
-                            "vpn_android_apps",
-                            "windows_apps",
-                            "vpn_windows_apps"
-                        };
-                        String[] labels = {
-                            "В обход VPN",
-                            "Через VPN",
-                            "Android · в обход",
-                            "Android · через VPN",
-                            "Windows · в обход",
-                            "Windows · через VPN"
-                        };
-                        for (int n = 0; n < keys.length; n++) {
-                            String value = lines(item.optJSONArray(keys[n]));
-                            host.detailValue(content, labels[n], value.isEmpty() ? "—" : value);
-                        }
                         host.button(
                                 content,
                                 "Использовать правила",
@@ -516,6 +504,7 @@ final class TrafficSheet {
                                         message.setText("Не удалось открыть шаблон");
                                     }
                                 });
+                        showLists(content,item);
                         if (items == local) {
                             TextView status =
                                     host.label(content, "", 13, MainActivity.MUTED, false);
@@ -583,6 +572,29 @@ final class TrafficSheet {
                 });
     }
 
+    private void showLists(LinearLayout content, JSONObject item) {
+        String[] keys = {
+            "sites",
+            "vpn_sites",
+            "android_apps",
+            "vpn_android_apps",
+            "windows_apps",
+            "vpn_windows_apps"
+        };
+        String[] labels = {
+            "В обход VPN",
+            "Через VPN",
+            "Android · в обход",
+            "Android · через VPN",
+            "Windows · в обход",
+            "Windows · через VPN"
+        };
+        for (int n = 0; n < keys.length; n++) {
+            String value = lines(item.optJSONArray(keys[n]));
+            host.detailValue(content, labels[n], value.isEmpty() ? "—" : value);
+        }
+    }
+
     private void save() {
         capture();
         put("site_action", draft.optString("site_action", "direct"));
@@ -594,8 +606,12 @@ final class TrafficSheet {
         new Thread(
                         () -> {
                             try {
-                                if (TrafficTunnel.enabled(draft))
-                                    TrafficTunnel.validate(host, policy);
+                                JSONObject current = Panel.get(host).state();
+                                JSONObject profile = current.optJSONObject("profile");
+                                if (!binding.equals(current.optString("challenge")) || (!killOnly && profile != null
+                                        && !"edit".equals(profile.optString("traffic_access","edit"))))
+                                    throw new SecurityException();
+                                if (TrafficTunnel.enabled(draft)) TrafficTunnel.validate(host, policy);
                                 SharedPreferences.Editor change =
                                         host.getSharedPreferences("traffic", Context.MODE_PRIVATE).edit();
                                 if (killOnly) change.putBoolean("kill_switch", draft.optBoolean("kill_switch"));
@@ -603,33 +619,32 @@ final class TrafficSheet {
                                     change.putString("rules", policy).putBoolean("custom_rules", true);
                                     TrafficTunnel.link(change, draft, presets, personal);
                                 }
-                                if (!change.commit()) throw new java.io.IOException();
-                                host.runOnUiThread(
-                                        () -> {
-                                            if (dialog.isShowing()) {
-                                                dialog.setCancelable(true);
-                                                message.setText(
-                                                        killOnly ? "" : "Правила применены");
-                                                render();
-                                            }
-                                            if (TunnelService.running)
-                                                host.startService(
-                                                        new Intent(host, TunnelService.class)
-                                                                .setAction("reload"));
-                                        });
+                                if (!change.commit()) throw new IllegalStateException();
+                                boolean active = TunnelService.applySavedTraffic();
+                                host.runOnUiThread(() -> {
+                                    dialog.setCancelable(true);
+                                    if (killOnly) { render(); return; }
+                                    dialog.dismiss();
+                                    host.trafficResult("Правила применены",active ? "VPN использует новые правила."
+                                            : "Правила сохранены и вступят в силу при подключении.");
+                                });
                             } catch (Exception e) {
-                                host.runOnUiThread(
-                                        () -> {
-                                            dialog.setCancelable(true);
-                                            if (killOnly)
-                                                put(
-                                                        "kill_switch",
-                                                        !draft.optBoolean("kill_switch"));
-                                            message.setText(
-                                                    "Проверьте домены, IP-подсети и имена"
-                                                            + " пакетов.");
-                                            render();
-                                        });
+                                String reason = e instanceof SecurityException ? "Изменились права или аккаунт."
+                                        : e instanceof java.util.concurrent.TimeoutException ? "VPN не подтвердил применение за 30 секунд."
+                                        : e instanceof java.util.concurrent.ExecutionException ? "Правила сохранены, но туннель не подтвердил их применение."
+                                        : e instanceof IllegalStateException ? "Не удалось сохранить настройки на устройстве."
+                                        : "Проверьте домены, IP-подсети и имена пакетов.";
+                                host.runOnUiThread(() -> {
+                                    dialog.setCancelable(true);
+                                    if (killOnly) {
+                                        put("kill_switch", !draft.optBoolean("kill_switch"));
+                                        message.setText(reason);
+                                        render();
+                                    } else {
+                                        dialog.dismiss();
+                                        host.trafficResult("Не удалось применить правила",reason);
+                                    }
+                                });
                             }
                         },
                         "traffic-settings")

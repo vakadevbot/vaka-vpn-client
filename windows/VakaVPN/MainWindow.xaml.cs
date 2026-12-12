@@ -46,10 +46,9 @@ public partial class MainWindow : Window
         Orbit.Action.Click += Toggle;
         PreviewMouseWheel += (_,e)=>{
             if (!Pages.IsVisible || e.Delta==0 || KeyboardInput(e.OriginalSource as DependencyObject)) return;
-            // Keep nested route lists and a vertically overflowing page scrollable to their edge.
+            // Keep nested route lists and a vertically overflowing page in control of the wheel even at either edge.
             for(var item=e.OriginalSource as DependencyObject;item!=null;item=ParentOf(item)){
-                if(item is W.ScrollViewer scroll && scroll.ScrollableHeight>1 &&
-                  (e.Delta>0 ? scroll.VerticalOffset>1 : scroll.VerticalOffset<scroll.ScrollableHeight-1)) return;
+                if(item is W.ScrollViewer scroll && scroll.VerticalScrollBarVisibility!=W.ScrollBarVisibility.Disabled && scroll.ScrollableHeight>0) return;
             }
             e.Handled=true;
             long now=Environment.TickCount64;
@@ -148,16 +147,18 @@ public partial class MainWindow : Window
     }
 
     private async Task ApplyTrafficDefault(Profile current) {
+        if (detail=="traffic" && current.TrafficAccess!="edit") SettingsMenu();
         var next = state.WithTrafficDefault(current);
         if (ReferenceEquals(next, state)) return;
         var previous = state.Traffic;
         var previousCustom = state.CustomTraffic;
+        var previousSource = state.TrafficSource;
         Save(next);
         try {
             if (Amnezia.IsActive(Amnezia.Status()) && !state.ApplyEntry)
                 await Task.Run(() => ApplyConfirmedRoute(current, false));
         } catch {
-            Save(state with { Traffic = previous, CustomTraffic = previousCustom });
+            Save(state with { Traffic = previous, CustomTraffic = previousCustom, TrafficSource = previousSource });
             throw;
         }
     }
@@ -486,7 +487,7 @@ public partial class MainWindow : Window
         } catch (CatalogOnly metadata) when (profile != null) {
             token.ThrowIfCancellationRequested();
             catalogOnly = true;
-            profile = profile with { Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets, DefaultTrafficPreset=metadata.Value.TrafficPresets==null?profile.DefaultTrafficPreset:metadata.Value.DefaultTrafficPreset, PersonalTemplates=metadata.Value.PersonalTemplates??profile.PersonalTemplates, ClientRelease=metadata.Value.ClientRelease };
+            profile = profile with { TrafficAccess=metadata.Value.TrafficAccess, Presets = metadata.Value.Presets, CanSwitch = metadata.Value.CanSwitch, TrafficPresets=metadata.Value.TrafficPresets??profile.TrafficPresets, DefaultTrafficPreset=metadata.Value.TrafficPresets==null?profile.DefaultTrafficPreset:metadata.Value.DefaultTrafficPreset, PersonalTemplates=metadata.Value.PersonalTemplates??profile.PersonalTemplates, ClientRelease=metadata.Value.ClientRelease };
             ObserveRelease(profile.ClientRelease);
             await ApplyTrafficDefault(profile);
             return;
@@ -813,6 +814,14 @@ public partial class MainWindow : Window
     private async void Retry(object s, RoutedEventArgs e) => await Refresh();
     private void TrafficPage(bool kill){
         if(!kill && state.GuideStep==3)SetGuide(4);
+        if(!kill && profile?.TrafficAccess=="hidden")return;
+        if(!kill && profile?.TrafficAccess=="read"){
+            ShowDetail("traffic-read","Правила трафика");
+            var rule=profile.TrafficPresets?.FirstOrDefault(x=>x.Id==profile.DefaultTrafficPreset)?.Separate();
+            DetailValue(DetailContent,"По умолчанию",rule?.Name??"Нет правила");
+            if(rule!=null) TrafficDialog.ShowLists(DetailContent,rule);
+            return;
+        }
         ShowDetail(kill?"kill":"traffic",kill?"Kill Switch":"Правила трафика");
         string binding=state.Device?.Challenge??"local";
         var editor=new TrafficDialog(state.Traffic??new TrafficPolicy(),profile?.TrafficPresets??[],
@@ -834,9 +843,20 @@ public partial class MainWindow : Window
             _=ManualCatalog();
         };
         editor.Navigated+=(title,back)=>{DetailTitle.Text=title;BackDetail.Content="‹  "+back;BodyScroll.ScrollToTop();AnimatePage(1);};
+        void Result(bool ok,string text) {
+            SettingsMenu();
+            var dialog=new NoticeDialog(this,ok?"Правила применены":"Не удалось применить правила",text,false);
+            dialog.SourceLabel.Text="Правила трафика";
+            dialog.Confirm.Content="Понятно";
+            dialog.ShowDialog();
+        }
+        editor.Invalid+=reason=>Result(false,reason);
         editor.Saved+=async (_,_)=>{
+            bool success=false;
             editor.IsEnabled=false;
             await Run(async()=>{
+                if((state.Device?.Challenge??"local")!=binding || (!kill && profile?.TrafficAccess is ("read" or "hidden")))
+                    throw new InvalidDataException("Права или подключение изменились. Откройте настройки заново.");
                 int index=profile==null?0:Amnezia.PreparedEntryIndex(profile)??0;
                 bool active=Amnezia.IsActive(Amnezia.Status());
                 var old=state.Traffic;
@@ -846,9 +866,10 @@ public partial class MainWindow : Window
                 Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic, TrafficSource=kill ? source : Saved.Source(policy,profile)});
                 try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
                 catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom,TrafficSource=source});editor.Restore(old??new TrafficPolicy());throw;}
-                if(!kill)Message.Text="Правила применены";
+                success=true;
             },true);
             editor.IsEnabled=true;
+            if(!kill && IsVisible)Result(success,success?"Настройки трафика сохранены.":string.IsNullOrWhiteSpace(Message.Text)?"Клиент занят обновлением.":Message.Text);
         };
         DetailContent.Children.Add(editor);
     }
@@ -911,7 +932,7 @@ public partial class MainWindow : Window
     }
     private void SettingsMenu(){
         ShowDetail("settings","Настройки");
-        Row(DetailContent,"Правила трафика",state.Traffic?.Name??"Свои правила","routes","›",()=>TrafficPage(false));
+        if(profile?.TrafficAccess!="hidden") Row(DetailContent,"Правила трафика",state.Traffic?.Name??"Свои правила","routes","›",()=>TrafficPage(false));
         Row(DetailContent,"Kill Switch",state.Traffic?.KillSwitch==true?"Включён":"Выключен","shield","›",()=>TrafficPage(true));
         Row(DetailContent,"Журнал клиента","Туннель, сеть и API","log","›",()=>OpenJournal(this,new RoutedEventArgs()));
         string version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
@@ -922,6 +943,7 @@ public partial class MainWindow : Window
         });
         Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"link","›",OpenBackend);
         Row(DetailContent,"Автозапуск","Приложение и VPN","refresh","›",StartupSettings);
+        if(profile?.CanSwitch==true) Row(DetailContent,"Маршруты","Выбрать маршрут","routes","›",OpenRouteCatalog);
         if (state.Device != null)
             Row(DetailContent, "Выйти из аккаунта", "", "link", "›", () => _ = ResetIdentity(true));
     }
@@ -1131,7 +1153,6 @@ public partial class MainWindow : Window
         if(state.GuideStep==6)SetGuide(7);
         ShowDetail("route","Текущее подключение");
         Row(DetailContent,profile.ConnectionName??profile.Device,Route.Text,"link","›",()=>OpenPage(1));
-        if(profile.CanSwitch) Row(DetailContent,"Маршрут",profile.Presets?.FirstOrDefault(p=>p.Active)?.Name??"","routes","›",OpenRouteCatalog);
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол",Amnezia.ProtocolName(profile.Protocol))}){
             DetailValue(DetailContent,label,string.IsNullOrEmpty(value)?"Нет данных":value);
         }

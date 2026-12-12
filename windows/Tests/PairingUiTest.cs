@@ -303,7 +303,9 @@ internal static class PairingUiTest
             if (!((FrameworkElement)window.FindName("ServicesPage")).IsVisible) throw new Exception("Service checks must be the third page");
             Click((Button)window.FindName("HomeDot"));
             Click((Button)window.FindName("RouteDetails"));
-            Click(((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Маршрут"));
+            if(((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Маршрут"))
+                throw new Exception("Connection details must not show a route card");
+            window.OpenRouteCatalog();
             if (((ItemsControl)window.FindName("PresetOptions")).Items.Count != 1
                 || !((FrameworkElement)window.FindName("CatalogBody")).IsVisible
                 || !((Button)window.FindName("CatalogRefresh")).IsVisible)

@@ -45,6 +45,11 @@ final class TrafficTunnel implements AutoCloseable {
         boolean custom = store.getBoolean("custom_rules", hasLocalRules(local));
         boolean kill = store.getBoolean("kill_switch", local.optBoolean("kill_switch"));
         String linked = store.getString("linked_template", null);
+        if (profile != null && !"edit".equals(profile.optString("traffic_access", "edit"))) {
+            custom = false;
+            linked = null;
+            local = new JSONObject();
+        }
         if (profile != null && (linked != null || (!custom && !profile.isNull("default_traffic_preset")))) {
             String id = linked == null ? profile.getString("default_traffic_preset") : linked;
             JSONArray presets = profile.optJSONArray(store.getBoolean("linked_personal", false) && linked != null

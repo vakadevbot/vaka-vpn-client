@@ -648,7 +648,7 @@ final class Panel implements DeviceBindingApi {
             throw new SecurityException();
         TrafficTunnel.migrate(context, profile);
         String previous = screenFields(profile);
-        for (String field : new String[] {"personal_templates", "client_release"})
+        for (String field : new String[] {"personal_templates", "client_release", "traffic_access"})
             if (catalog.has(field)) profile.put(field, catalog.get(field));
         if (catalog.has("traffic_presets")) {
             profile.put("traffic_presets", catalog.getJSONArray("traffic_presets"));
@@ -720,6 +720,7 @@ final class Panel implements DeviceBindingApi {
                     "protocol",
                     "route",
                     "traffic_presets",
+                    "traffic_access",
                     "default_traffic_preset",
                     "personal_templates",
                     "client_release",
