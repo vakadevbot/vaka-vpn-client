@@ -461,7 +461,9 @@ public class DeviceTest {
                     .put(new JSONObject().put("id", 7).put("name", "Телефон")));
             var bound = new JSONObject().put("challenge", binding).put("device", 7)
                     .put("name", "Телефон").put("selected", 9).put("connections", new JSONArray().put(new JSONObject()
-                            .put("id",9).put("name","Личное").put("status","Active").put("protocol","1")));
+                            .put("id",9).put("name","Личное").put("status","Active").put("protocol","1"))
+                            .put(new JSONObject().put("id",10).put("name","Запасное")
+                                    .put("status","Active").put("protocol","1")));
             var profiles = new java.util.concurrent.atomic.AtomicInteger();
             screen.onActivity(a -> {
                 a.selectedProfile = (session, id) -> {
@@ -505,12 +507,21 @@ public class DeviceTest {
             screen.onActivity(a -> {
                 View root = a.getWindow().getDecorView();
                 item(root, "Личное").performClick();
-                assertNotNull(find(root, android.widget.TextView.class, "Получаем и проверяем профиль VPN"));
-                assertNotNull(item(root, "Личное"));
-                assertNotNull(find(root, Button.class, "Отменить переключение"));
+                View status = find(root, android.widget.TextView.class, "Переключаем…");
+                assertNotNull(status);
+                View row = (View) status.getParent().getParent();
+                assertTrue(row.getBackground() instanceof SwitchGlow);
+                assertNotNull(find(row, android.widget.TextView.class, "Личное"));
+                assertTrue(find(row, Button.class, "Отменить").isEnabled());
+                assertFalse(item(root, "Запасное").isEnabled());
             });
             awaitScreen(screen, root -> find(root, Button.class, "Повторить загрузку") != null);
-            screen.onActivity(a -> find(a.getWindow().getDecorView(), Button.class, "Повторить загрузку").performClick());
+            screen.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                assertFalse(item(root, "Личное").getBackground() instanceof SwitchGlow);
+                assertNotNull(find(root, Button.class, "Отменить переключение"));
+                find(root, Button.class, "Повторить загрузку").performClick();
+            });
             awaitScreen(screen, root -> root.findViewById(R.id.orbit_dial) != null);
             assertEquals(2, profiles.get());
             assertEquals(1, posts.get());
