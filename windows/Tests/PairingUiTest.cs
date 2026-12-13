@@ -168,7 +168,14 @@ internal static class PairingUiTest
             Click((Button)window.FindName("CreateProfile"));
             var submitNew=(Button)window.FindName("SubmitNew");
             if(submitNew.IsEnabled) throw new Exception("Route requires a country before creation");
-            Click(((StackPanel)window.FindName("AvailableRouteRows")).Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b)=="🇫🇷 Франция"));
+            var routeRows=((StackPanel)window.FindName("AvailableRouteRows")).Children;
+            var filterCountry=routeRows.OfType<TextBox>().Single(b=>b.ToolTip?.ToString()=="Поиск · Страна");
+            var france=routeRows.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b)=="🇫🇷 Франция");
+            filterCountry.Text="нет совпадений";
+            if(france.Visibility!=Visibility.Collapsed) throw new Exception("Route filter failed");
+            filterCountry.Text="фран";
+            if(france.Visibility!=Visibility.Visible) throw new Exception("Route search missed country");
+            Click(france);
             if(!submitNew.IsEnabled) throw new Exception("Completed route cannot be created");
             Click((Button)window.FindName("BackDetail"));
             catalog.SetValue(window, null);
