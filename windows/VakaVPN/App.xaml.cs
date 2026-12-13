@@ -22,8 +22,9 @@ public partial class App : Application
             }
             return;
         }
-        bool background = e.Args is ["--background"];
-        if (!background && e.Args.Length > 0 && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized/") && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized")) {
+        bool afterUpdate = e.Args is ["--after-update"] or ["--after-update", "--background"];
+        bool background = e.Args is ["--background"] or ["--after-update", "--background"];
+        if (!afterUpdate && !background && e.Args.Length > 0 && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized/") && !(e.Args.Length == 1 && e.Args[0] == "vakavpn://authorized")) {
             try { Amnezia.Privileged(e.Args); Shutdown(0); }
             catch { Shutdown(1); }
             return;
@@ -47,7 +48,7 @@ public partial class App : Application
             using var command = protocol.CreateSubKey(@"shell\open\command");
             command.SetValue("", $"\"{Environment.ProcessPath}\" \"%1\"");
         } catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
-        try { new MainWindow(background).Show(); }
+        try { new MainWindow(background, afterUpdate).Show(); }
         catch { new NoticeDialog("Не удалось открыть VakaVPN", "Проверьте доступ к хранилищу приложения в этой учётной записи Windows.").ShowDialog(); Shutdown(1); }
     }
     protected override void OnExit(ExitEventArgs e) { instance?.Dispose(); base.OnExit(e); }

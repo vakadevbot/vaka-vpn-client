@@ -114,6 +114,16 @@ Require(ProtectedData.Unprotect(sealedData,null,DataProtectionScope.CurrentUser)
 Require(Updates.IsNewer("v0.1.15",new Version(0,1,14,0)) && !Updates.IsNewer("v0.1.14",new Version(0,1,14,0))
     && !Updates.IsNewer("v0.1.9",new Version(0,1,14,0)) && !Updates.IsNewer("https://example.com",new Version(0,1,14,0)), "Panel release comparison");
 using var rsa = RSA.Create(3072);
+foreach (bool autoConnect in new[] { false, true }) {
+    Require(!MainWindow.ShouldConnectOnLaunch(true, autoConnect, null), "An update must preserve VPN off");
+    Require(MainWindow.ShouldConnectOnLaunch(true, autoConnect, "0.0.0"), "Resume an active VPN after update");
+    Require(MainWindow.ShouldConnectOnLaunch(false, autoConnect, null)==autoConnect, "Normal launch uses preference");
+}
+Require(MainWindow.ResumeMarker(false, System.ServiceProcess.ServiceControllerStatus.Stopped)==null &&
+    MainWindow.ResumeMarker(false, System.ServiceProcess.ServiceControllerStatus.StopPending)==null &&
+    MainWindow.ResumeMarker(true, System.ServiceProcess.ServiceControllerStatus.Running)==null &&
+    MainWindow.ResumeMarker(false, System.ServiceProcess.ServiceControllerStatus.Running)!=null,
+    "Update must respect stopped and disconnecting tunnels");
 var meta = new WindowsAsset("VakaVPN-Windows-x64","0.1.3",Updates.AssetName,12,new string('0',64));
 var bytes = JsonSerializer.SerializeToUtf8Bytes(meta,Vault.Json);
 var proof = new UpdateProof(B64(bytes),B64(rsa.SignData(bytes,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1)));
