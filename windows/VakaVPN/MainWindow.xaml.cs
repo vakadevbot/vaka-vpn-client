@@ -497,7 +497,10 @@ public partial class MainWindow : Window
         token.ThrowIfCancellationRequested();
         if(expectedConnection.HasValue && updated?.Envelope is {} candidate && Panel.Verify(updated,candidate).Connection!=expectedConnection)
             throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
-        if (expectedConnection.HasValue) CancelSelection.Visibility = Visibility.Collapsed;
+        if (expectedConnection.HasValue) {
+            CancelSelection.Visibility = Visibility.Collapsed;
+            if (inlineCancel != null) inlineCancel.IsEnabled = false;
+        }
         if (updated != d) {
             if (updated?.Envelope == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
@@ -548,11 +551,81 @@ public partial class MainWindow : Window
             Amnezia.Request("--connect", Amnezia.PreparedEntryIndex(next) ?? 0);
     }
 
+    private W.Button? inlineCancel;
+    private long? highlightedConnection;
+
+    private void PendingConnection(W.Button row, bool cancelling, bool canCancel)
+    {
+        // Replace the clickable wrapper so only the cancel action accepts input.
+        var border = (W.Border)row.Content;
+        row.Content = null;
+        WorkspaceOptions.Children.Remove(row);
+        border.Margin = row.Margin;
+        WorkspaceOptions.Children.Add(border);
+        var dock = (W.DockPanel)border.Child;
+        dock.Children.RemoveAt(1);
+        var copy = (W.StackPanel)dock.Children[1];
+        copy.Children.RemoveRange(1, copy.Children.Count - 1);
+        var status = new W.TextBlock {
+            Text = cancelling ? "Отменяем…" : "Переключаем…",
+            FontSize = 13, Foreground = Brushes.Lavender, Margin = new Thickness(0,3,0,0)
+        };
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(status,
+            System.Windows.Automation.AutomationLiveSetting.Polite);
+        copy.Children.Add(status);
+        if (canCancel) {
+            inlineCancel = new W.Button {
+                Content = "Отменить", Style = (Style)FindResource("Quiet"),
+                Padding = new Thickness(10,5,10,5), Margin = new Thickness(0), FontSize = 13
+            };
+            System.Windows.Automation.AutomationProperties.SetName(inlineCancel, "Отменить переключение");
+            inlineCancel.Click += CancelConnectionSelection;
+            W.DockPanel.SetDock(inlineCancel, W.Dock.Right);
+            dock.Children.Insert(1, inlineCancel);
+        }
+        var fill = Color.FromRgb(73,39,113);
+        var light = new GradientStop(Color.FromRgb(147,88,207), .5);
+        var brush = new LinearGradientBrush {
+            StartPoint = new Point(0,.5), EndPoint = new Point(1,.5),
+            GradientStops = { new GradientStop(fill,0), light, new GradientStop(fill,1) }
+        };
+        border.Background = brush;
+        var outline = new SolidColorBrush(Color.FromRgb(196,139,255));
+        border.BorderBrush = outline;
+        if (!SystemParameters.ClientAreaAnimation) return;
+        var motion = new DoubleAnimation(-.5, 1.5, TimeSpan.FromSeconds(1.85)) {
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        var left = brush.GradientStops[0];
+        var right = brush.GradientStops[2];
+        border.Loaded += (_,_) => {
+            outline.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(
+                Color.FromRgb(156,91,224), Color.FromRgb(224,182,255), TimeSpan.FromMilliseconds(780)) {
+                AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever
+            });
+            foreach (var stop in brush.GradientStops) {
+                double offset = stop == left ? -.5 : stop == right ? .5 : 0;
+                var travel = motion.Clone();
+                travel.From += offset;
+                travel.To += offset;
+                stop.BeginAnimation(GradientStop.OffsetProperty, travel);
+            }
+        };
+        border.Unloaded += (_,_) => {
+            outline.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            foreach (var stop in brush.GradientStops)
+                stop.BeginAnimation(GradientStop.OffsetProperty, null);
+        };
+    }
+
     private void DrawWorkspace(bool open)
     {
         WorkspaceCard.Visibility = Visible(open);
         ManageConnections.Visibility = Visible(workspace != null && profile != null && !open);
-        DeviceLoading.Visibility = Visible(selectionBinding != null);
+        long? pending = open && loadingSelection && connectionChoice != null &&
+            workspace?.Connections?.Any(c => c.Id == connectionChoice.Id) == true ? connectionChoice.Id : null;
+        bool cancelling = selectionCancellation?.IsCancellationRequested == true;
+        DeviceLoading.Visibility = Visible(selectionBinding != null && pending == null);
         DeviceSpinner.Visibility = Visible(loadingSelection);
         DeviceSpinner.IsIndeterminate = loadingSelection;
         RetryDevice.Visibility = Visible(selectionAccepted && !loadingSelection);
@@ -565,11 +638,15 @@ public partial class MainWindow : Window
             return;
         }
         if (!open || workspace is not {} view) { workspaceVersion = null; return; }
-        WorkspaceCard.IsEnabled = selectionBinding == null && (!busy || polling != null);
-        var snapshot = JsonSerializer.Serialize(view) + "|" + probingConnection + "|" +
+        WorkspaceCard.IsEnabled = pending.HasValue || (selectionBinding == null && (!busy || polling != null));
+        WorkspaceContext.IsEnabled = CreateProfile.IsEnabled = CreateDevice.IsEnabled = !pending.HasValue;
+        var snapshot = JsonSerializer.Serialize(view) + $"|{pending}|{cancelling}|{CancelSelection.Visibility}|" + probingConnection + "|" +
             string.Join(",", (view.Connections ?? []).Where(HealthyHere).Select(c => c.Id));
         if (workspaceVersion == snapshot) return;
         workspaceVersion = snapshot;
+        inlineCancel = null;
+        var lastHighlight = highlightedConnection;
+        highlightedConnection = pending;
         WorkspaceTitle.Text = view.Device == null ? "Мои устройства" : "Подключения";
         WorkspaceContext.Content=view.Name+"  ⌄";WorkspaceContext.Visibility=Visible(view.Device!=null);
         WorkspaceOptions.Children.Clear();
@@ -583,18 +660,34 @@ public partial class MainWindow : Window
             row.IsEnabled=rejected;
         }
         foreach (var c in view.Connections ?? []) {
-            bool selected=view.Selected==c.Id;
+            bool selected=(connectionChoice == null ? view.Selected : previousConnection)==c.Id;
             string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : Amnezia.ProtocolName(c.Protocol);
             bool selectable = SelectableHere(c);
             if (selectable && state.Device is {} identity && probeSchedule.Checked(identity.Challenge, c, DateTimeOffset.UtcNow) is {} checkedAt)
                 path += $" · Проверено {checkedAt.LocalDateTime:HH:mm}";
             var row = Row(WorkspaceOptions, c.Name, selectable ? path : (c.Status == "Revoked" ? "Доступ отозван · " : "Недоступно · ") + path,
                 "link", selected ? "✓" : "○", () => { if (SelectableHere(c)) _ = ChooseConnection(view, c); }, selected && selectable, warning: selectable && !HealthyHere(c));
+            if (pending == c.Id) {
+                PendingConnection(row, cancelling, CancelSelection.Visibility == Visibility.Visible);
+                continue;
+            }
             if (!selectable) {
                 row.IsEnabled = false;
                 row.Opacity = 0.72;
                 row.Background = Brushes.DimGray;
                 System.Windows.Automation.AutomationProperties.SetHelpText(row, "Недоступно");
+            }
+            if (pending == null && lastHighlight == c.Id && SystemParameters.ClientAreaAnimation) {
+                var surface = (SolidColorBrush)((W.Border)row.Content).Background;
+                surface.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(
+                    Color.FromRgb(94,53,143), surface.Color, TimeSpan.FromMilliseconds(280)));
+            }
+            if (pending.HasValue || lastHighlight.HasValue && lastHighlight != c.Id) {
+                double normal = row.Opacity;
+                row.Opacity = pending.HasValue ? .37 * normal : normal;
+                if (SystemParameters.ClientAreaAnimation && pending != lastHighlight)
+                    row.BeginAnimation(OpacityProperty, new DoubleAnimation(
+                        pending.HasValue ? normal : .37 * normal, row.Opacity, TimeSpan.FromMilliseconds(280)));
             }
             if (c.ProbeAvailable && c.Status == "Active") {
                 var border = (W.Border)row.Content;
@@ -613,6 +706,9 @@ public partial class MainWindow : Window
             Text = view.Device == null ? "Пока нет устройств" : "Пока нет подключений" });
         if (view.CanDeleteConnection && view.Connections is { Length: > 0 })
             DestructiveButton(WorkspaceOptions, "Удалить подключение", () => ShowRemoveConnections(view));
+        if (pending.HasValue)
+            foreach (var button in WorkspaceOptions.Children.OfType<W.Button>())
+                button.IsEnabled = false;
         CreateDevice.Visibility = Visible(view.CanCreateDevice);
         CreateProfile.Visibility = Visible(view.CanCreateConnection && view.Routes?.Length > 0);
 
@@ -715,15 +811,16 @@ public partial class MainWindow : Window
                     DeviceStatus.Text = choice == null ? "Устройство выбрано. Загружаем подключения…" : reading;
                 }
                 if (choice != null) {
+                    cancellation!.Token.ThrowIfCancellationRequested();
                     entryApplyPaused = false;
-                    await SyncDevice(device, cancellation!.Token, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
+                    await SyncDevice(device, cancellation.Token, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
                     if (profile?.Connection != choice.Id)
                         throw new InvalidDataException("Панель ещё не подтвердила профиль");
                     if (workspace != null) Remember(device, workspace with { Selected = choice.Id });
                     selectedEntryIndex = 0;
                     selectionBinding = null;
                     connectionChoice = null;
-                    if (page == 1) OpenPage(0);
+                    choosingConnection = false;
                     return;
                 }
                 var fresh = await ReadDevice(device, CancellationToken.None);
@@ -769,6 +866,7 @@ public partial class MainWindow : Window
     private async void CancelConnectionSelection(object sender, RoutedEventArgs args)
     {
         if (selectionCancellation == null || connectionChoice == null) return;
+        if (inlineCancel != null) inlineCancel.IsEnabled = false;
         selectionCancellation.Cancel();
         DeviceStatus.Text = "Отменяем переключение…";
         Draw();

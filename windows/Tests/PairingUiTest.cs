@@ -261,7 +261,7 @@ internal static class PairingUiTest
             Click(retry);
             if (((TextBlock)window.FindName("WorkspaceTitle")).Text != "Подключения" || reads!=2 || posts!=1)
                 throw new Exception("Retry must open connections without another device mutation");
-            var ready = view with { Device=7, Devices=null, Connections=[new(9,"Личное","Active","1")] };
+            var ready = view with { Device=7, Devices=null, Connections=[new(9,"Личное","Active","1"), new(10,"Запасное","Active","1")] };
             typeof(MainWindow).GetField("workspace", members)!.SetValue(window, ready);
             typeof(MainWindow).GetMethod("Draw", members)!.Invoke(window, null);
             var saving = new TaskCompletionSource();
@@ -269,10 +269,24 @@ internal static class PairingUiTest
             Click((Button)rows.Children[0]);
             if (!spinner.IsIndeterminate || ((StackPanel)window.FindName("WorkspaceActions")).Visibility != Visibility.Visible || ((Button)window.FindName("CancelSelection")).Visibility != Visibility.Visible)
                 throw new Exception("Connection picker must immediately show the pending connection");
+            if (rows.Children[0] is not Border { Background: LinearGradientBrush, Child: DockPanel pending }
+                || pending.Children[1] is not Button { Content: "Отменить", IsEnabled: true }
+                || rows.Children[1].IsEnabled || (double)rows.Children[1].GetAnimationBaseValue(UIElement.OpacityProperty) >= .5)
+                throw new Exception("Only the target must glow, with an enabled inline cancel action");
             saving.SetException(new System.IO.IOException("Выбор отклонён"));
             window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
             if (((TextBlock)window.FindName("Message")).Text != "Выбор отклонён" || spinner.IsIndeterminate)
                 throw new Exception("A rejected selection must restore the picker and explain the error");
+            if (rows.Children[0] is not Button || !rows.Children[1].IsEnabled ||
+                (double)rows.Children[1].GetAnimationBaseValue(UIElement.OpacityProperty) != 1)
+                throw new Exception("Failure must remove pending highlighting and restore the other rows");
+            saving = new TaskCompletionSource();
+            Click((Button)rows.Children[0]);
+            Click((Button)((DockPanel)((Border)rows.Children[0]).Child).Children[1]);
+            saving.SetResult();
+            window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
+            if (rows.Children[0] is not Button || spinner.IsIndeterminate || !rows.Children[1].IsEnabled)
+                throw new Exception("Cancel must restore the connection list");
         }
         finally { window.ExitClient(); }
     }

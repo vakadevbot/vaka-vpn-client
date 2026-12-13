@@ -266,6 +266,9 @@ public final class MainActivity extends Activity {
 
     private String chosenRouteKey, routeQuery = "";
     private int page;
+    private ScrollView connectionScroll;
+    private long glowStarted, glowEnded;
+    private long highlightedId, finishedId;
     private boolean catalogOpen;
     private final ServiceChecks serviceChecks = new ServiceChecks();
 
@@ -382,6 +385,11 @@ public final class MainActivity extends Activity {
         connect = null;
         code = null;
         ScrollView scroll = new ScrollView(this);
+        if (page == 1 && connectionScroll != null) {
+            int offset = connectionScroll.getScrollY();
+            scroll.post(() -> scroll.scrollTo(0, offset));
+        }
+        connectionScroll = page == 1 ? scroll : null;
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(BG);
         root = column(22);
@@ -488,7 +496,9 @@ public final class MainActivity extends Activity {
                 root.addView(
                         info, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, dp(44)));
             }
-            if (connectionChoice != null) {
+            boolean inline = visibleWorkspace != null && (page == 1 || choosingConnection || profile == null)
+                    && hasPendingRow(visibleWorkspace);
+            if (connectionChoice != null && !inline) {
                 LinearLayout banner = column(10);
                 banner.setBackground(shape(CARD, 14));
                 root.addView(banner, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, -2));
@@ -642,6 +652,38 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    private boolean hasPendingRow(JSONObject view) {
+        if (connectionChoice == null || !workspaceBusy || !view.has("device")) return false;
+        JSONArray items = view.optJSONArray("connections");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && item.optLong("id") == connectionChoice.id()) return true;
+        }
+        return false;
+    }
+
+    private void switchingRow(LinearLayout row) {
+        row.setClickable(false);
+        row.setFocusable(false);
+        row.setContentDescription(null);
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.removeViewAt(2);
+        LinearLayout copy = (LinearLayout) row.getChildAt(1);
+        while (copy.getChildCount() > 1) copy.removeViewAt(1);
+        TextView state = label(copy, cancellingSelection ? "Отменяем…" : "Переключаем…", 13, 0xffead6ff, false);
+        state.setPadding(0, dp(3), 0, 0);
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (!cancellingSelection) {
+            Button cancel = button(row, "Отменить", false, this::cancelSelection);
+            cancel.setContentDescription("Отменить переключение");
+            cancel.setTextSize(13);
+            cancel.setTextColor(0xffeedcff);
+            cancel.setBackground(shape(0x99291a3d, 12));
+            cancel.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        }
+        SwitchGlow.attach(row, dp(14), dp(1), glowStarted);
+    }
+
     private void deviceWorkspace(JSONObject view) throws Exception {
         boolean bound = view.has("device");
         label(card, bound ? "Подключения" : "Мои устройства", 26, Color.WHITE, true);
@@ -683,11 +725,23 @@ public final class MainActivity extends Activity {
                 && (view.optJSONArray("reviews") == null
                         || view.optJSONArray("reviews").length() == 0))
             label(card, bound ? "Пока нет подключений" : "Пока нет устройств", 16, MUTED, false);
+        boolean switching = hasPendingRow(view);
+        long now = SystemClock.elapsedRealtime();
+        if (switching && highlightedId != connectionChoice.id()) {
+            highlightedId = connectionChoice.id();
+            glowStarted = now;
+        } else if (!switching && highlightedId != 0) {
+            finishedId = highlightedId;
+            highlightedId = 0;
+            glowEnded = now;
+        }
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             String key = bound ? "connection" : "device";
             JSONObject args = new JSONObject().put(key, item.getLong("id"));
-            boolean selected = bound && item.optLong("id") == view.optLong("selected");
+            boolean selected = bound && item.optLong("id") == (connectionChoice != null
+                    ? previousConnection : displayedProfile != null
+                            ? displayedProfile.optLong("connection", view.optLong("selected")) : view.optLong("selected"));
             String path = PresetPicker.route(item);
             String subtitle =
                     bound
@@ -728,6 +782,10 @@ public final class MainActivity extends Activity {
                                     confirmConnection(item.optString("name"), apply);
                                 else apply.run();
                             });
+            if (switching && item.optLong("id") == highlightedId) {
+                switchingRow((LinearLayout) row);
+                continue;
+            }
             if (warning) {
                 String hint = "⚠︎  Возможны перебои";
                 LinearLayout copy = (LinearLayout) ((LinearLayout) row).getChildAt(1);
@@ -739,6 +797,20 @@ public final class MainActivity extends Activity {
                 row.setClickable(false);
                 row.setBackground(shape(0xff28282c, 14));
                 row.setAlpha(0.72f);
+            }
+            boolean restoring = bound && !switching && glowEnded > 0 && now - glowEnded < 280;
+            if (restoring && item.optLong("id") == finishedId) {
+                GradientDrawable fade = shape(0x885e358f, 14);
+                row.setForeground(fade);
+                android.animation.ObjectAnimator.ofInt(fade, "alpha", 255, 0)
+                        .setDuration(280 - (now - glowEnded)).start();
+            } else if (switching || restoring) {
+                float normal = row.getAlpha();
+                long elapsed = now - (switching ? glowStarted : glowEnded);
+                float progress = Math.min(1f, elapsed / 280f);
+                row.setAlpha(normal * (switching ? 1f - .63f * progress : .37f + .63f * progress));
+                if (progress < 1f)
+                    row.animate().alpha(normal * (switching ? .37f : 1f)).setDuration(280 - elapsed).start();
             }
             if (item.optBoolean("probe_available") && "Active".equals(item.optString("status")))
                 button((LinearLayout) ((LinearLayout) row).getChildAt(1), "Проверить с этого устройства", false,
@@ -930,7 +1002,7 @@ public final class MainActivity extends Activity {
                         if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                         clearSelection();
                         choosingConnection = false;
-                        if (page == 1) page = 0;
+                        if (page == 1 && displayedProfile == null) page = 0;
                         nextPoll = 0;
                         if (TunnelService.running)
                             startService(new Intent(this, TunnelService.class).setAction("reload"));
