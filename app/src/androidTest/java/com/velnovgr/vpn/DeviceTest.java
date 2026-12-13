@@ -641,7 +641,13 @@ public class DeviceTest {
                             sheet.update(view);
                             assertFalse(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
-                            item(dialog, "🇫🇷 Франция").performClick();
+                            android.widget.EditText filter = (android.widget.EditText) item(dialog, "Поиск · Страна");
+                            View france = item(dialog, "🇫🇷 Франция");
+                            filter.setText("нет совпадений");
+                            assertEquals(View.GONE, france.getVisibility());
+                            filter.setText("фран");
+                            assertEquals(View.VISIBLE, france.getVisibility());
+                            france.performClick();
                             assertTrue(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
                             openSheet.set(sheet);

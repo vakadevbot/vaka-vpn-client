@@ -754,8 +754,35 @@ public partial class MainWindow : Window
             panel.Children.Add(new W.TextBlock { Text=field.Name, Margin=new Thickness(0,12,0,4) });
             string? selected=answers.GetValueOrDefault(field.Id);
             complete &= field.Values.Any(v => v.Id == selected);
-            foreach (var value in field.Values)
-                Row(panel,value.Name,"","routes",selected==value.Id?"✓":"○",()=>{answers[field.Id]=value.Id;render();},selected==value.Id);
+            var filter = new W.TextBox { ToolTip="Поиск · " + field.Name, MinHeight=36 };
+            System.Windows.Automation.AutomationProperties.SetName(filter, "Поиск · " + field.Name);
+            panel.Children.Add(new W.TextBlock { Text="Поиск", FontSize=13 });
+            panel.Children.Add(filter);
+            var rows = field.Values.Select(value => (value.Name, Button:
+                Row(panel,value.Name,"","routes",selected==value.Id?"✓":"○",
+                    ()=>{answers[field.Id]=value.Id;render();},selected==value.Id))).ToArray();
+            int offset = Array.FindIndex(field.Values, v => v.Id == selected) / 5 * 5;
+            var empty = new W.TextBlock { Text="Ничего не найдено" };
+            var previous = new W.Button { Content="Предыдущие" };
+            var next = new W.Button { Content="Следующие" };
+            panel.Children.Add(empty);
+            panel.Children.Add(previous);
+            panel.Children.Add(next);
+            void ShowPage() {
+                int count=0;
+                foreach(var row in rows) {
+                    bool match=row.Name.Contains(filter.Text.Trim(),StringComparison.OrdinalIgnoreCase);
+                    row.Button.Visibility=Visible(match && count>=offset && count<offset+5);
+                    if(match) count++;
+                }
+                empty.Visibility=Visible(count==0);
+                previous.Visibility=Visible(offset>0);
+                next.Visibility=Visible(count>offset+5);
+            }
+            filter.TextChanged+=(_,_)=>{offset=0; ShowPage();};
+            previous.Click+=(_,_)=>{offset-=5; ShowPage();};
+            next.Click+=(_,_)=>{offset+=5; ShowPage();};
+            ShowPage();
         }
         return complete;
     }
