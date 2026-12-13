@@ -187,6 +187,7 @@ internal static class Updates
             WindowFrame.RefreshIcon(target);
             try {
                 var restart=new ProcessStartInfo(target) { UseShellExecute=false };
+                restart.ArgumentList.Add("--after-update");
                 if (background) restart.ArgumentList.Add("--background");
                 Process.Start(restart)?.Dispose();
             }

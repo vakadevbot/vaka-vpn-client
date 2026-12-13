@@ -75,7 +75,12 @@ internal static class PairingUiTest
                     throw new Exception("Exiting the client from the tray stopped the tunnel");
                 Amnezia.SwitchPrepared(false);
                 var state=Vault.Read();
-                Vault.Save(state with {AutoConnect=true});
+                Vault.Save(state with {AutoConnect=true, ResumeAfterUpdate=null});
+                var updated=new MainWindow(background:true, afterUpdate:true);
+                updated.Show();
+                WaitForTunnel(updated,ServiceControllerStatus.Stopped);
+                if (!Vault.Read().AutoConnect) throw new Exception("Update cleared auto-connect");
+                updated.ExitClient();
                 var background=new MainWindow(true);
                 background.Show();
                 WaitForTunnel(background,ServiceControllerStatus.Running);
