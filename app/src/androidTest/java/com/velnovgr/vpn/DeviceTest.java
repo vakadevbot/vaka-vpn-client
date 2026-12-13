@@ -467,7 +467,7 @@ public class DeviceTest {
                 a.selectedProfile = (session, id) -> {
                     assertEquals(binding, session);
                     assertEquals(9, id);
-                    if (profiles.incrementAndGet() == 1) throw new java.io.IOException("Повтор");
+                    if (profiles.incrementAndGet() == 1) throw new Panel.ProfileStatus("Ошибка панели при выдаче профиля (HTTP 500)");
                     var profile = new JSONObject().put("challenge", binding).put("connection", id)
                             .put("device", "Телефон").put("protocol", "1").put("route", new JSONArray().put("RU"));
                     panel.vault.save(panel.state().put("profile", profile));
@@ -506,6 +506,8 @@ public class DeviceTest {
                 View root = a.getWindow().getDecorView();
                 item(root, "Личное").performClick();
                 assertNotNull(find(root, android.widget.TextView.class, "Получаем и проверяем профиль VPN"));
+                assertNotNull(item(root, "Личное"));
+                assertNotNull(find(root, Button.class, "Отменить переключение"));
             });
             awaitScreen(screen, root -> find(root, Button.class, "Повторить загрузку") != null);
             screen.onActivity(a -> find(a.getWindow().getDecorView(), Button.class, "Повторить загрузку").performClick());

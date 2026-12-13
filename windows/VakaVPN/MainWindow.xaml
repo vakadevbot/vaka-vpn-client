@@ -46,13 +46,14 @@
       </StackPanel></Border>
       <Button Content="Открыть кабинет" Style="{StaticResource Primary}" Click="Reopen"/><Button x:Name="RestartPairing" Content="Начать заново" Click="Reset"/>
     </StackPanel></Border>
-    <StackPanel x:Name="WorkspaceCard" Visibility="Collapsed">
-      <TextBlock x:Name="WorkspaceTitle" Style="{StaticResource Heading}"/>
       <StackPanel x:Name="DeviceLoading" Visibility="Collapsed">
         <ProgressBar x:Name="DeviceSpinner" Height="3" Margin="0,10" Foreground="#D7B4FF" Background="#35313F"/>
         <TextBlock x:Name="DeviceStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         <Button x:Name="RetryDevice" Content="Повторить загрузку" Click="RetryDeviceLoad"/>
+        <Button x:Name="CancelSelection" Content="Отменить переключение" Click="CancelConnectionSelection" Style="{StaticResource Quiet}"/>
       </StackPanel>
+    <StackPanel x:Name="WorkspaceCard" Visibility="Collapsed">
+      <TextBlock x:Name="WorkspaceTitle" Style="{StaticResource Heading}"/>
       <StackPanel x:Name="WorkspaceActions">
         <Button x:Name="WorkspaceContext" HorizontalAlignment="Left" Padding="9,4" Click="DeviceContext"/>
         <StackPanel x:Name="WorkspaceOptions"/>

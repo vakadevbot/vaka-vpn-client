@@ -262,7 +262,7 @@ internal static class PairingUiTest
             var saving = new TaskCompletionSource();
             window.WriteSelection = (_, path, _) => path == "connection" ? saving.Task : throw new Exception(path);
             Click((Button)rows.Children[0]);
-            if (!spinner.IsIndeterminate || ((TextBlock)window.FindName("WorkspaceTitle")).Text != "Личное")
+            if (!spinner.IsIndeterminate || ((StackPanel)window.FindName("WorkspaceActions")).Visibility != Visibility.Visible || ((Button)window.FindName("CancelSelection")).Visibility != Visibility.Visible)
                 throw new Exception("Connection picker must immediately show the pending connection");
             saving.SetException(new System.IO.IOException("Выбор отклонён"));
             window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);

@@ -546,15 +546,19 @@ final class Panel implements DeviceBindingApi {
         }
     }
 
-    JSONObject selectedProfile(String challenge, long connection) throws Exception {
+    JSONObject selectedProfile(String challenge, long connection, java.util.function.BooleanSupplier cancelled) throws Exception {
         synchronized (profileRequests) {
             if (!challenge.equals(state().optString("challenge")))
                 throw new IOException("Привязка изменилась");
-            return fetchProfile(connection);
+            return fetchProfile(connection, cancelled);
         }
     }
 
     private JSONObject fetchProfile(long expectedConnection) throws Exception {
+        return fetchProfile(expectedConnection, () -> false);
+    }
+
+    private JSONObject fetchProfile(long expectedConnection, java.util.function.BooleanSupplier cancelled) throws Exception {
         JSONObject data = state();
         if (!vault.origin().equals(data.getString("origin")))
             throw new ProfileStatus("Ожидаем подтверждения адреса панели");
@@ -567,6 +571,7 @@ final class Panel implements DeviceBindingApi {
         if (cached != null && cached.optLong("connection") > 0)
             address += "&cached_connection=" + cached.getLong("connection");
         Reply reply = get(address, data.getString("secret"), 262144);
+        if (cancelled.getAsBoolean()) throw new java.io.InterruptedIOException();
         int status = reply.status();
         if (status == 401 || status == 410) {
             if (status == 401 && !data.has("profile")) throw new Pending();
@@ -613,10 +618,16 @@ final class Panel implements DeviceBindingApi {
                 BackendHealth.reachable(context, data.getString("origin"));
                 throw new CatalogRefreshed();
             }
-            if (problem != null
-                    && "Нода подтверждает новый профиль".equals(problem.optString("detail")))
-                throw new ProfileStatus("Нода ещё подтверждает профиль VPN");
+            if (problem != null) {
+                String reason = problem.optString("detail");
+                switch (reason) {
+                    case "Нода подтверждает новый профиль" -> throw new ProfileStatus("Нода ещё подтверждает профиль VPN");
+                    case "Ноды подтверждают изменение маршрута", "Подключение недоступно для этого клиента",
+                            "Конфигурация временно недоступна" -> throw new ProfileStatus(reason);
+                }
+            }
         }
+        if (status == 500) throw new ProfileStatus("Ошибка панели при выдаче профиля (HTTP 500)");
         if (status != 200)
             throw new ProfileStatus("Панель не выдала профиль (HTTP " + status + ")");
         JSONObject profile =

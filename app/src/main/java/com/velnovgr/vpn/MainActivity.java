@@ -43,6 +43,9 @@ public final class MainActivity extends Activity {
     private ConnectionChoice connectionChoice;
     private String selectionBinding, selectionStatus;
     private boolean selectionAccepted;
+    private volatile boolean cancellingSelection;
+    private long previousConnection;
+    private boolean previousRunning;
     private LinearLayout root, card;
     private TextView status, code;
     private Button connect;
@@ -93,7 +96,7 @@ public final class MainActivity extends Activity {
         launchPending = saved == null;
         panel = Panel.get(this);
         deviceApi = panel;
-        selectedProfile = panel::selectedProfile;
+        selectedProfile = (binding, id) -> panel.selectedProfile(binding, id, () -> cancellingSelection && id != previousConnection);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         BackendHealth.schedule(this);
@@ -485,11 +488,20 @@ public final class MainActivity extends Activity {
                 root.addView(
                         info, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, dp(44)));
             }
-            if (selectionBinding != null) {
-                if (connectionChoice != null) {
-                    label(card, "Выбор подключения", 14, ACCENT, true);
-                    label(card, connectionChoice.name(), 26, Color.WHITE, true);
-                } else label(card, "Выбор устройства", 26, Color.WHITE, true);
+            if (connectionChoice != null) {
+                LinearLayout banner = column(10);
+                banner.setBackground(shape(CARD, 14));
+                root.addView(banner, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, -2));
+                label(banner, connectionChoice.name(), 15, ACCENT, true);
+                label(banner, selectionStatus, 14, MUTED, false)
+                        .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                if (!workspaceBusy)
+                    button(banner, "Повторить загрузку", false, () -> refreshScreen(true));
+                if (!cancellingSelection)
+                    button(banner, "Отменить переключение", false, this::cancelSelection);
+            }
+            if (selectionBinding != null && connectionChoice == null) {
+                label(card, "Выбор устройства", 26, Color.WHITE, true);
                 if (workspaceBusy) {
                     ProgressBar spinner = new ProgressBar(this);
                     spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
@@ -826,7 +838,43 @@ public final class MainActivity extends Activity {
         picker.open();
     }
 
+    private void cancelSelection() {
+        if (connectionChoice == null || cancellingSelection) return;
+        String binding = selectionBinding;
+        ConnectionChoice choice = connectionChoice;
+        long previous = previousConnection;
+        boolean resume = previousRunning;
+        cancellingSelection = workspaceBusy = true;
+        selectionStatus = "Отменяем переключение…";
+        draw();
+        // The single worker serializes compensation after any in-flight selection POST.
+        worker.execute(() -> {
+            String error = null;
+            try {
+                if (previous > 0 && previous != choice.id()) {
+                    deviceApi.workspaceAction(binding, "connection", new JSONObject().put("connection", previous));
+                    JSONObject current = panel.state().optJSONObject("profile");
+                    if (current == null || current.optLong("connection") != previous)
+                        selectedProfile.load(binding, previous);
+                }
+            } catch (Exception e) {
+                error = "Панель не подтвердила возврат. Проверьте выбранное подключение.";
+            }
+            String warning = error;
+            runOnUiThread(() -> {
+                if (isDestroyed() || choice != connectionChoice || !binding.equals(selectionBinding)) return;
+                clearSelection();
+                nextPoll = 0;
+                draw();
+                if (warning != null) message(warning);
+                if (resume && !TunnelService.running && displayedProfile != null
+                        && displayedProfile.optLong("connection") == previous) connectTunnel();
+            });
+        });
+    }
+
     private void clearSelection() {
+        cancellingSelection = false;
         selectionBinding = null;
         connectionChoice = null;
         selectionStatus = null;
@@ -846,6 +894,8 @@ public final class MainActivity extends Activity {
         cancelBackgroundProbe();
         selectionBinding = view.optString("challenge");
         boolean pause = TunnelService.running;
+        previousConnection = displayedProfile == null ? view.optLong("selected") : displayedProfile.optLong("connection");
+        previousRunning = pause;
         connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter || pause);
         if (pause) TunnelService.requestStop(this);
         selectionAccepted = connectionChoice.id() == view.optLong("selected");
@@ -867,19 +917,20 @@ public final class MainActivity extends Activity {
                 if (selection != null) {
                     deviceApi.workspaceAction(binding, choice == null ? "device" : "connection", selection);
                     runOnUiThread(() -> {
-                        if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                        if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                         selectionAccepted = true;
                         selectionStatus = choice == null ? "Устройство выбрано. Загружаем подключения…" : loading;
                         draw();
                     });
                 }
                 if (choice != null) {
+                    if (cancellingSelection) return;
                     selectedProfile.load(binding, choice.id());
                     runOnUiThread(() -> {
-                        if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                        if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                         clearSelection();
                         choosingConnection = false;
-                        page = 0;
+                        if (page == 1) page = 0;
                         nextPoll = 0;
                         if (TunnelService.running)
                             startService(new Intent(this, TunnelService.class).setAction("reload"));
@@ -893,7 +944,7 @@ public final class MainActivity extends Activity {
                         || !fresh.has("device") || fresh.optJSONArray("connections") == null)
                     throw new java.io.IOException("Список подключений пока недоступен");
                 runOnUiThread(() -> {
-                    if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                    if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                     clearSelection();
                     workspace = fresh;
                     nextPoll = SystemClock.elapsedRealtime() + 15_000;
@@ -902,12 +953,16 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    if (isDestroyed() || !binding.equals(selectionBinding)) return;
+                    if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                     workspaceBusy = false;
                     if (selectionAccepted) {
                         selectionStatus = choice == null
                                 ? "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически."
-                                : "Профиль пока недоступен. Повторим загрузку автоматически.";
+                                : (e instanceof Panel.ProfileStatus ? e.getMessage()
+                                    : e instanceof SecurityException ? "Не удалось проверить подлинность профиля"
+                                    : e instanceof java.net.SocketTimeoutException ? "Панель не ответила вовремя"
+                                    : e instanceof java.io.IOException ? "Не удалось загрузить профиль с панели"
+                                    : "Не удалось обработать профиль VPN") + ". Повторим через 5 секунд.";
                         nextPoll = SystemClock.elapsedRealtime() + 5_000;
                     } else {
                         clearSelection();
@@ -2329,7 +2384,7 @@ public final class MainActivity extends Activity {
             } else status.setText((stopping ? "Отключаемся…" : stateText) + " · " + name);
             boolean unavailable = !active && !changing && currentUnavailable();
             if (unavailable) status.setText("Подключение недоступно");
-            connect.setEnabled(!stopping && !unavailable);
+            connect.setEnabled(connectionChoice == null && !stopping && !unavailable);
             connect.setText(
                     stopping
                             ? "Отключаем…"

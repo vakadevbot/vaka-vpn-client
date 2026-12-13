@@ -20,7 +20,9 @@ public partial class MainWindow : Window
     private bool selectionAccepted, loadingSelection;
     internal Func<Identity, string, object, Task> WriteSelection = Panel.WorkspaceAction;
     private Panel.ConnectionItem? connectionChoice;
-    private bool keepSelectedTunnel;
+    private bool keepSelectedTunnel, previousRunning;
+    private long previousConnection;
+    private CancellationTokenSource? selectionCancellation;
     internal Func<Identity, CancellationToken, Task<Panel.Workspace?>> ReadDevice = Panel.GetWorkspace;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly Forms.NotifyIcon tray = new() { Text = "VakaVPN" };
@@ -361,7 +363,7 @@ public partial class MainWindow : Window
             WarningTitle.Text += $" · список от {cache.Updated.LocalDateTime:dd.MM HH:mm}";
         Setup.Visibility = Visible(!warning && state.Device == null);
         if (selectionBinding != state.Device?.Challenge) { selectionBinding = null; connectionChoice = null; }
-        bool choosing = selectionBinding != null || workspace != null && (profile == null || (page==1 || choosingConnection));
+        bool choosing = selectionBinding != null && connectionChoice == null || workspace != null && (profile == null || (page==1 || choosingConnection));
         DrawWorkspace(choosing);
         Pending.Visibility = Visible(!warning && !choosing && state.Device != null && profile == null);
         PairCode.Text = state.Device?.Challenge[..8].ToUpperInvariant() ?? "";
@@ -404,7 +406,7 @@ public partial class MainWindow : Window
         DrawCatalog();
 
         Orbit.Action.Content = switchOperation.HasValue ? "Отменить" : active || targetOn ? "Отключить VPN" : "Подключить VPN";
-        Orbit.Action.IsEnabled = switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null && !CurrentUnavailable);
+        Orbit.Action.IsEnabled = connectionChoice == null && (switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null && !CurrentUnavailable));
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         EntryChooser.Visibility=Visible(settingsOpen && detail=="route" && entries.Length>0);
@@ -495,6 +497,7 @@ public partial class MainWindow : Window
         token.ThrowIfCancellationRequested();
         if(expectedConnection.HasValue && updated?.Envelope is {} candidate && Panel.Verify(updated,candidate).Connection!=expectedConnection)
             throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
+        if (expectedConnection.HasValue) CancelSelection.Visibility = Visibility.Collapsed;
         if (updated != d) {
             if (updated?.Envelope == null && Amnezia.Status() != null)
                 await Task.Run(() => Amnezia.Request("--forget"));
@@ -553,15 +556,16 @@ public partial class MainWindow : Window
         DeviceSpinner.Visibility = Visible(loadingSelection);
         DeviceSpinner.IsIndeterminate = loadingSelection;
         RetryDevice.Visibility = Visible(selectionAccepted && !loadingSelection);
-        WorkspaceActions.Visibility = Visible(selectionBinding == null);
-        if (selectionBinding != null) {
+        CancelSelection.Visibility = Visible(connectionChoice != null && (!loadingSelection || profile?.Connection != connectionChoice.Id) && selectionCancellation is { IsCancellationRequested:false });
+        WorkspaceActions.Visibility = Visible(selectionBinding == null || connectionChoice != null);
+        if (selectionBinding != null && connectionChoice == null) {
             WorkspaceCard.IsEnabled = true;
             WorkspaceTitle.Text = connectionChoice?.Name ?? "Выбор устройства";
             workspaceVersion = null;
             return;
         }
         if (!open || workspace is not {} view) { workspaceVersion = null; return; }
-        WorkspaceCard.IsEnabled = !busy || polling != null;
+        WorkspaceCard.IsEnabled = selectionBinding == null && (!busy || polling != null);
         var snapshot = JsonSerializer.Serialize(view) + "|" + probingConnection + "|" +
             string.Join(",", (view.Connections ?? []).Where(HealthyHere).Select(c => c.Id));
         if (workspaceVersion == snapshot) return;
@@ -658,6 +662,9 @@ public partial class MainWindow : Window
         selectionBinding = device.Challenge;
         selectionAccepted = accepted;
         connectionChoice = next;
+        previousRunning = active;
+        previousConnection = profile?.Connection ?? selectedWorkspace.Selected ?? 0;
+        selectionCancellation = new();
         keepSelectedTunnel = active || connect;
         DeviceStatus.Text = "Сохраняем выбор…";
         polling?.Cancel();
@@ -689,12 +696,14 @@ public partial class MainWindow : Window
         if (loadingSelection || installingUpdate || state.Device is not {} device || selectionBinding != device.Challenge) return;
         loadingSelection = true;
         var choice = connectionChoice;
+        var cancellation = choice == null ? null : selectionCancellation;
         string reading = choice == null ? "Загружаем подключения…" : "Получаем и проверяем профиль VPN…";
         if (selection == null) DeviceStatus.Text = reading;
         Draw();
         try {
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
+                if (cancellation?.IsCancellationRequested == true) return;
                 if (choice != null && keepSelectedTunnel && Amnezia.IsActive(Amnezia.Status())) {
                     DeviceStatus.Text="Временно отключаем VPN…";
                     await Task.Run(()=>Amnezia.Request("--disconnect"));
@@ -707,14 +716,14 @@ public partial class MainWindow : Window
                 }
                 if (choice != null) {
                     entryApplyPaused = false;
-                    await SyncDevice(device, CancellationToken.None, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
+                    await SyncDevice(device, cancellation!.Token, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
                     if (profile?.Connection != choice.Id)
                         throw new InvalidDataException("Панель ещё не подтвердила профиль");
                     if (workspace != null) Remember(device, workspace with { Selected = choice.Id });
                     selectedEntryIndex = 0;
                     selectionBinding = null;
                     connectionChoice = null;
-                    OpenPage(0);
+                    if (page == 1) OpenPage(0);
                     return;
                 }
                 var fresh = await ReadDevice(device, CancellationToken.None);
@@ -725,6 +734,16 @@ public partial class MainWindow : Window
                 selectionBinding = null;
             }, wait:true);
         } finally {
+            if (cancellation?.IsCancellationRequested == true && state.Device?.Challenge == device.Challenge) {
+                selectionAccepted = false;
+                keepSelectedTunnel = previousRunning;
+                await Run(async () => {
+                    if (state.Device?.Challenge != device.Challenge) return;
+                    if (previousConnection > 0 && previousConnection != choice!.Id)
+                        await WriteSelection(device, "connection", new {connection=previousConnection});
+                    Message.Text = "Переключение отменено";
+                }, wait:true);
+            }
             if (choice != null && keepSelectedTunnel && !selectionAccepted && !exiting && !resetting &&
                 selectionBinding == device.Challenge && state.Device?.Challenge == device.Challenge &&
                 profile != null && !Amnezia.IsActive(Amnezia.Status())) {
@@ -734,15 +753,26 @@ public partial class MainWindow : Window
             loadingSelection = false;
             if (selectionBinding == device.Challenge && selectionAccepted) {
                 DeviceStatus.Text = choice == null ? "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически."
-                    : "Не удалось применить профиль. Повторим автоматически.";
+                    : choice.Name + " · " + Message.Text + " Повторим через 5 секунд.";
                 nextCheck = DateTime.UtcNow.AddSeconds(5);
             } else {
                 selectionBinding = null;
                 connectionChoice = null;
+                cancellation?.Dispose();
+                selectionCancellation = null;
                 nextCheck = DateTime.MinValue;
             }
             Draw();
         }
+    }
+
+    private async void CancelConnectionSelection(object sender, RoutedEventArgs args)
+    {
+        if (selectionCancellation == null || connectionChoice == null) return;
+        selectionCancellation.Cancel();
+        DeviceStatus.Text = "Отменяем переключение…";
+        Draw();
+        if (!loadingSelection) await LoadSelection(null);
     }
 
     private async void RetryDeviceLoad(object sender, RoutedEventArgs args) => await LoadSelection(null);
