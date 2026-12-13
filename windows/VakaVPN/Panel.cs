@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace VakaVPN;
 
-internal sealed record ParameterValue(string Id, string Name);
+internal sealed record ParameterValue(string Id, string Name, string? Provider=null, string? Country=null, bool Warning=false);
 internal sealed record RouteParameter(string Id, string Name, ParameterValue[] Values);
 internal sealed record Preset(string? Id, string Name, string[] Route, string Protocol, bool Active, RouteParameter[]? Parameters=null);
 

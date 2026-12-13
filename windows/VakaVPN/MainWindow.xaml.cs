@@ -788,9 +788,15 @@ public partial class MainWindow : Window
             System.Windows.Automation.AutomationProperties.SetName(filter, "Поиск · " + field.Name);
             panel.Children.Add(new W.TextBlock { Text="Поиск", FontSize=13 });
             panel.Children.Add(filter);
-            var rows = field.Values.Select(value => (value.Name, Button:
-                Row(panel,value.Name,"","routes",selected==value.Id?"✓":"○",
-                    ()=>{answers[field.Id]=value.Id;render();},selected==value.Id))).ToArray();
+            var filters = new W.WrapPanel();
+            var options = new W.StackPanel();
+            panel.Children.Add(filters);
+            panel.Children.Add(options);
+            var active = new Dictionary<string, string>();
+            var rows = field.Values.Select(value => (Value:value, Button:
+                Row(panel,value.Name,string.Join(" · ", new[]{value.Provider,value.Country}.Where(s=>!string.IsNullOrEmpty(s))),
+                    "routes",selected==value.Id?"✓":"○",
+                    ()=>{answers[field.Id]=value.Id;render();},selected==value.Id,value.Warning))).ToArray();
             int offset = Array.FindIndex(field.Values, v => v.Id == selected) / 5 * 5;
             var empty = new W.TextBlock { Text="Ничего не найдено" };
             var previous = new W.Button { Content="Предыдущие" };
@@ -801,7 +807,10 @@ public partial class MainWindow : Window
             void ShowPage() {
                 int count=0;
                 foreach(var row in rows) {
-                    bool match=row.Name.Contains(filter.Text.Trim(),StringComparison.OrdinalIgnoreCase);
+                    var item = row.Value;
+                    bool match = $"{item.Name} {item.Provider} {item.Country}".Contains(filter.Text.Trim(),StringComparison.OrdinalIgnoreCase)
+                        && (!active.TryGetValue("Страна",out var country) || item.Country == country)
+                        && (!active.TryGetValue("Провайдер",out var provider) || item.Provider == provider);
                     row.Button.Visibility=Visible(match && count>=offset && count<offset+5);
                     if(match) count++;
                 }
@@ -809,6 +818,33 @@ public partial class MainWindow : Window
                 previous.Visibility=Visible(offset>0);
                 next.Visibility=Visible(count>offset+5);
             }
+            void Category(string title, Func<ParameterValue,string?> key) {
+                var values = field.Values.Select(key).OfType<string>().Where(v=>v.Length>0).Distinct().OrderBy(v=>v).ToArray();
+                if (values.Length==0) return;
+                var chip = new W.Button {Content=title+" ⌄"};
+                filters.Children.Add(chip);
+                chip.Click+=(_,_)=>{
+                    options.Children.Clear();
+                    if (Equals(options.Tag,title)) { options.Tag=null; return; }
+                    options.Tag=title;
+                    var query=new W.TextBox { ToolTip="Поиск · "+title };
+                    options.Children.Add(query);
+                    var list=new W.StackPanel();
+                    options.Children.Add(new W.ScrollViewer {Content=list,MaxHeight=156});
+                    foreach(var value in values.Prepend("")) {
+                        var button=new W.Button {Content=value.Length==0?"Все":value};
+                        button.Click+=(_,_)=>{
+                            if(value.Length==0) active.Remove(title); else active[title]=value;
+                            chip.Content=(value.Length==0?title:value)+" ⌄";
+                            options.Children.Clear(); options.Tag=null; offset=0; ShowPage();
+                        };
+                        list.Children.Add(button);
+                        query.TextChanged+=(_,_)=>button.Visibility=Visible(button.Content.ToString()!.Contains(query.Text.Trim(),StringComparison.OrdinalIgnoreCase));
+                    }
+                };
+            }
+            Category("Страна", v=>v.Country);
+            Category("Провайдер", v=>v.Provider);
             filter.TextChanged+=(_,_)=>{offset=0; ShowPage();};
             previous.Click+=(_,_)=>{offset-=5; ShowPage();};
             next.Click+=(_,_)=>{offset+=5; ShowPage();};

@@ -30,6 +30,13 @@ final class RouteAnswers {
             JSONArray values = field.optJSONArray("values");
             EditText search = host.field(parent, "Поиск · " + field.optString("name"), "");
             search.setContentDescription(search.getHint());
+            LinearLayout filters = new LinearLayout(host);
+            parent.addView(filters);
+            LinearLayout options = new LinearLayout(host);
+            options.setOrientation(LinearLayout.VERTICAL);
+            parent.addView(options);
+            ArrayList<JSONObject> items = new ArrayList<>();
+            Map<String,String> active = new LinkedHashMap<>();
             ArrayList<View> rows = new ArrayList<>();
             boolean found = false;
             for (int j = 0; values != null && j < values.length(); j++) {
@@ -38,10 +45,14 @@ final class RouteAnswers {
                 String id = value.optString("id");
                 boolean selected = id.equals(answers.get(key));
                 found |= selected;
+                items.add(value);
+                String sub = value.optString("provider");
+                if (!value.optString("country").isEmpty()) sub += " · " + value.optString("country");
+                if (value.optBoolean("warning")) sub += " · ⚠ Возможны перебои";
                 rows.add(host.choiceRow(
                         parent,
                         value.optString("name"),
-                        "",
+                        sub,
                         selected,
                         R.drawable.orbita_routes,
                         () -> {
@@ -56,9 +67,13 @@ final class RouteAnswers {
                 void show() {
                     String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
                     int count = 0;
+                    int index = 0;
                     for (View row : rows) {
+                        JSONObject item = items.get(index++);
                         boolean match = row.getContentDescription().toString()
                                 .toLowerCase(Locale.ROOT).contains(query);
+                        for (var entry : active.entrySet())
+                            match &= entry.getValue().equals(item.optString(entry.getKey()));
                         row.setVisibility(match && count >= offset && count < offset + 5
                                 ? View.VISIBLE : View.GONE);
                         if (match) count++;
@@ -66,6 +81,47 @@ final class RouteAnswers {
                     previous.setVisibility(offset > 0 ? View.VISIBLE : View.GONE);
                     next.setVisibility(count > offset + 5 ? View.VISIBLE : View.GONE);
                     empty.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
+                }
+                void category(String key, String title) {
+                    var choices = new java.util.TreeSet<String>();
+                    for (JSONObject item : items)
+                        if (!item.optString(key).isEmpty()) choices.add(item.optString(key));
+                    if (choices.isEmpty()) return;
+                    var chip = host.button(filters, title + " ⌄", false, () -> {});
+                    chip.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                    host.segment(chip, false);
+                    chip.setOnClickListener(v -> {
+                        options.removeAllViews();
+                        if (key.equals(options.getTag())) { options.setTag(null); return; }
+                        options.setTag(key);
+                        var scroll = new android.widget.ScrollView(host);
+                        options.addView(scroll, -1, host.dp(174));
+                        LinearLayout menu = new LinearLayout(host);
+                        menu.setOrientation(LinearLayout.VERTICAL);
+                        scroll.addView(menu);
+                        var query = host.field(menu, "Поиск · " + title, "");
+                        ArrayList<android.widget.Button> buttons = new ArrayList<>();
+                        choices.add("");
+                        for (String value : choices)
+                            buttons.add(host.button(menu, value.isEmpty() ? "Все" : value, value.equals(active.get(key)), () -> {
+                                if (value.isEmpty()) active.remove(key); else active.put(key,value);
+                                chip.setText((value.isEmpty() ? title : value) + " ⌄");
+                                host.segment(chip, !value.isEmpty());
+                                options.removeAllViews();
+                                options.setTag(null);
+                                offset = 0;
+                                show();
+                            }));
+                        query.addTextChangedListener(new android.text.TextWatcher() {
+                            public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
+                            public void afterTextChanged(android.text.Editable s) {}
+                            public void onTextChanged(CharSequence s,int a,int b,int c) {
+                                for (var button : buttons)
+                                    button.setVisibility(button.getText().toString().toLowerCase(Locale.ROOT)
+                                        .contains(s.toString().trim().toLowerCase(Locale.ROOT)) ? View.VISIBLE : View.GONE);
+                            }
+                        });
+                    });
                 }
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 public void afterTextChanged(android.text.Editable s) {}
@@ -75,6 +131,8 @@ final class RouteAnswers {
                 }
             }
             Page page = new Page();
+            page.category("country", "Страна");
+            page.category("provider", "Провайдер");
             for (int j = 0; j < rows.size(); j++)
                 if (rows.get(j).isSelected()) page.offset = j / 5 * 5;
             page.previous = host.button(parent, "Предыдущие", false, () -> {
