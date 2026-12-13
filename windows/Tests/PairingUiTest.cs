@@ -75,7 +75,12 @@ internal static class PairingUiTest
                     throw new Exception("Exiting the client from the tray stopped the tunnel");
                 Amnezia.SwitchPrepared(false);
                 var state=Vault.Read();
-                Vault.Save(state with {AutoConnect=true});
+                Vault.Save(state with {AutoConnect=true, ResumeAfterUpdate=null});
+                var updated=new MainWindow(background:true, afterUpdate:true);
+                updated.Show();
+                WaitForTunnel(updated,ServiceControllerStatus.Stopped);
+                if (!Vault.Read().AutoConnect) throw new Exception("Update cleared auto-connect");
+                updated.ExitClient();
                 var background=new MainWindow(true);
                 background.Show();
                 WaitForTunnel(background,ServiceControllerStatus.Running);
@@ -262,7 +267,7 @@ internal static class PairingUiTest
             var saving = new TaskCompletionSource();
             window.WriteSelection = (_, path, _) => path == "connection" ? saving.Task : throw new Exception(path);
             Click((Button)rows.Children[0]);
-            if (!spinner.IsIndeterminate || ((TextBlock)window.FindName("WorkspaceTitle")).Text != "Личное")
+            if (!spinner.IsIndeterminate || ((StackPanel)window.FindName("WorkspaceActions")).Visibility != Visibility.Visible || ((Button)window.FindName("CancelSelection")).Visibility != Visibility.Visible)
                 throw new Exception("Connection picker must immediately show the pending connection");
             saving.SetException(new System.IO.IOException("Выбор отклонён"));
             window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);

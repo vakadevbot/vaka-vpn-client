@@ -62,10 +62,19 @@ public partial class MainWindow
             Save(state with {Session=null});
     }
 
-    private async Task StartSavedTunnel()
+    private static string CurrentVersion => typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+
+    internal static string? ResumeMarker(bool stopping, ServiceControllerStatus? status) =>
+        !stopping && status is (ServiceControllerStatus.Running or ServiceControllerStatus.StartPending)
+            ? CurrentVersion : null;
+
+    // Only the updater's immediate relaunch restores the pre-update state.
+    internal static bool ShouldConnectOnLaunch(bool afterUpdate, bool autoConnect, string? resumeFrom) =>
+        afterUpdate ? resumeFrom is not null && resumeFrom != CurrentVersion : autoConnect;
+
+    private async Task StartSavedTunnel(bool afterUpdate)
     {
-        bool resume=state.ResumeAfterUpdate is {} old && old!=typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
-        if (profile==null || !(resume || state.AutoConnect)) return;
+        if (profile==null || !ShouldConnectOnLaunch(afterUpdate, state.AutoConnect, state.ResumeAfterUpdate)) return;
         try {
             if (!Amnezia.IsActive(Amnezia.Status())) {
                 int entry=Amnezia.PreparedEntryIndex(profile) ?? selectedEntryIndex;
@@ -78,7 +87,7 @@ public partial class MainWindow
                     finally { changingTunnel=false; }
                 }, wait:true);
             }
-            if (resume && Amnezia.IsActive(Amnezia.Status())) Save(state with {ResumeAfterUpdate=null});
+            if (state.ResumeAfterUpdate!=null && Amnezia.IsActive(Amnezia.Status())) Save(state with {ResumeAfterUpdate=null});
         } catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception) {
             Message.Text="Не удалось автоматически подключить VPN.";
         }

@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace VakaVPN;
 
-internal sealed record ParameterValue(string Id, string Name);
+internal sealed record ParameterValue(string Id, string Name, string? Provider=null, string? Country=null, bool Warning=false);
 internal sealed record RouteParameter(string Id, string Name, ParameterValue[] Values);
 internal sealed record Preset(string? Id, string Name, string[] Route, string Protocol, bool Active, RouteParameter[]? Parameters=null);
 
@@ -349,11 +349,18 @@ internal static class Panel
                 Signed(key, Encoding.UTF8.GetBytes(proof), values.Single()))
                 return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key } : null;
         }
-        if (r.StatusCode == HttpStatusCode.ServiceUnavailable && prior != null) {
+        if (r.StatusCode == HttpStatusCode.InternalServerError)
+            throw new IOException("Ошибка панели при выдаче профиля (HTTP 500).");
+        if (r.StatusCode == HttpStatusCode.ServiceUnavailable) {
             using var problem = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync(token));
-            if (problem.RootElement.TryGetProperty("catalog", out var item) &&
+            if (prior != null && problem.RootElement.TryGetProperty("catalog", out var item) &&
                 item.Deserialize<Envelope>(Vault.Json) is {} receipt)
                 throw new CatalogOnly(VerifyCatalog(d, prior, receipt, nonce));
+            if (problem.RootElement.TryGetProperty("detail", out var detail) && detail.GetString() is string reason &&
+                reason is "Нода подтверждает новый профиль" or "Ноды подтверждают изменение маршрута"
+                    or "Подключение недоступно для этого клиента" or "Конфигурация временно недоступна")
+                throw new IOException(reason + ".");
+            throw new IOException("Панель временно не может выдать профиль (HTTP 503).");
         }
         r.EnsureSuccessStatusCode();
         var e = JsonSerializer.Deserialize<Envelope>(await r.Content.ReadAsByteArrayAsync(), Vault.Json)
