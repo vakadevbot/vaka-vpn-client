@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private long lastWheel;
     private const string Advice = "Если Вы не знаете новый адрес, пожалуйста, ничего не трогайте. Свяжитесь с администратором или дождитесь обновления";
 
-    public MainWindow(bool background = false)
+    public MainWindow(bool background = false, bool afterUpdate = false)
     {
         InitializeComponent();
         SourceInitialized += (_, _) => {
@@ -84,7 +84,7 @@ public partial class MainWindow : Window
             if (started) return;
             started = true;
             if (background) Hide();
-            await StartSavedTunnel();
+            await StartSavedTunnel(afterUpdate);
             FeedbackTick();
             timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         Activated += (_, _) => { enteringServices=true; if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
@@ -1064,7 +1064,7 @@ public partial class MainWindow : Window
         try {
             Message.Text = "Скачиваем и проверяем обновление…";
             await VakaVPN.Updates.Begin(available,new Progress<int>(p=>{if(installingUpdate)UpdateActivity($"Загрузка · {p}%",p);}), () => !IsVisible);
-            Save(state with {ResumeAfterUpdate=targetOn || Amnezia.IsActive(Amnezia.Status()) ? typeof(MainWindow).Assembly.GetName().Version!.ToString(3) : null});
+            Save(state with {ResumeAfterUpdate=ResumeMarker(stopping, Amnezia.Status())});
             ExitClient();
         } catch(Exception error) {
             var reason=VakaVPN.Updates.RecordFailure(error,"Подготовка обновления",available?.Asset.Version??"?",typeof(MainWindow).Assembly.GetName().Version!.ToString(3),state);
