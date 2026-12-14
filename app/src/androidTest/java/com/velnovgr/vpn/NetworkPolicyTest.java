@@ -200,14 +200,17 @@ public class NetworkPolicyTest {
                         });
         assertEquals("v3.2.1", release.tag());
         assertEquals(WEB + "download/v3.2.1/vpn-panel-android.apk", release.asset().toString());
-        assertNull(
-                Updates.latest(
+        var current =
+                Updates.check(
                         url ->
                                 response(
                                         url,
                                         200,
                                         null,
-                                        "{\"tag_name\":\"v" + BuildConfig.VERSION_NAME + "\"}")));
+                                        "{\"tag_name\":\"v" + BuildConfig.VERSION_NAME + "\"}"));
+        assertEquals("v" + BuildConfig.VERSION_NAME, current.tag());
+        assertNull(current.update());
+        assertEquals("v0.1.40", Updates.latestTag(null, "v0.1.40", "v0.1.9", "null"));
     }
 
     @Test

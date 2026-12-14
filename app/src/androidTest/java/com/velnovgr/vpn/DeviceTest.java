@@ -321,6 +321,21 @@ public class DeviceTest {
     }
 
     @Test
+    public void updatesShowCheckedVersionWithoutPanelHint() {
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(a -> item(a.getWindow().getDecorView(), "Настройки").performClick());
+            activity.onActivity(a -> item(frontWindow(), "Обновления").performClick());
+            activity.onActivity(a -> {
+                a.showUpdateCheck(new Updates.Check("v" + BuildConfig.VERSION_NAME, null));
+                var key = find(frontWindow(), android.widget.TextView.class, "Последняя доступная версия");
+                assertNotNull(key);
+                assertNotNull(find((View) key.getParent(), android.widget.TextView.class, BuildConfig.VERSION_NAME));
+                assertNotNull(find(frontWindow(), android.widget.TextView.class, "Обновлений нет"));
+            });
+        }
+    }
+
+    @Test
     public void settingsOpensEditableRulesAndLocalTemplateForm() {
         try (var activity = ActivityScenario.launch(MainActivity.class)) {
             activity.onActivity(
