@@ -1108,7 +1108,7 @@ public partial class MainWindow : Window
         var row=new W.Grid();
         row.ColumnDefinitions.Add(new W.ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
         row.ColumnDefinitions.Add(new W.ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
-        row.Children.Add(new W.TextBlock{Text=label,FontSize=12,Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center});
+        row.Children.Add(new W.TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center});
         var text=new W.TextBlock{Text=value,FontSize=12,FontFamily=new FontFamily("Consolas"),TextAlignment=TextAlignment.Right};
         W.Grid.SetColumn(text,1);row.Children.Add(text);
         parent.Children.Add(new W.Border{Child=row,BorderThickness=new Thickness(0,0,0,1),BorderBrush=new SolidColorBrush(Color.FromRgb(53,49,63)),Padding=new Thickness(0,12,0,12)});return text;
@@ -1130,7 +1130,8 @@ public partial class MainWindow : Window
         Row(DetailContent,"Обновления","VakaVPN "+version,"refresh","›",()=>{
             ShowDetail("updates","Обновления");
             DetailValue(DetailContent,"Установлена",version);
-            DetailValue(DetailContent,"Версия от панели",profile?.ClientRelease??"Нет данных");
+            latestVersion = DetailValue(DetailContent,"Последняя доступная версия","");
+            RefreshVersion();
         });
         Row(DetailContent,"Панель управления",new Uri(state.Address).Host,"link","›",OpenBackend);
         Row(DetailContent,"Автозапуск","Приложение и VPN","refresh","›",StartupSettings);
@@ -1169,13 +1170,27 @@ public partial class MainWindow : Window
         if(available==null)await CheckUpdates(true);else await ApplyUpdate();
     }
 
+    private W.TextBlock? latestVersion;
+    private Version? checkedVersion;
+    private void RefreshVersion()
+    {
+        if (latestVersion == null || detail != "updates") return;
+        var latest = new[] { checkedVersion, Updates.ParseTag(workspace?.ClientRelease),
+            Updates.ParseTag(profile?.ClientRelease), Updates.ParseTag(hintedTag) }.Max();
+        latestVersion.Text = latest?.ToString(3) ?? (checkingUpdate ? "Проверяем…" : "Не удалось узнать");
+    }
+
     private string? hintedTag;
     private DateTime hintRetry;
     private void ObserveRelease(string? tag)
     {
-        if (tag == null || !Updates.IsNewer(tag, typeof(MainWindow).Assembly.GetName().Version!)) return;
+        RefreshVersion();
+        if (tag == null || Updates.ParseTag(tag) < Updates.ParseTag(hintedTag) ||
+            Updates.ParseTag(tag) <= checkedVersion || !Updates.IsNewer(tag, typeof(MainWindow).Assembly.GetName().Version!)) return;
         bool coolingDown=hintedTag == tag && DateTime.UtcNow < hintRetry;
         hintedTag=tag;
+        RefreshVersion();
+        UpdateNote.Text = "Панель сообщает о версии " + tag;
         if(!installingUpdate && !checkingUpdate) InstallUpdateButton.Content="Обновить VakaVPN до "+tag;
         InstallUpdateButton.Visibility=Visibility.Visible;
         if(checkingUpdate || installingUpdate || available?.Asset.Version==tag[1..] || coolingDown)return;
@@ -1187,20 +1202,24 @@ public partial class MainWindow : Window
     {
         if (checkingUpdate || installingUpdate) return;
         checkingUpdate = true;
+        RefreshVersion();
         if(hintedTag!=null || manual) UpdateActivity("Проверяем GitHub…");
         nextUpdate = DateTime.UtcNow.AddHours(4);
         try {
             if (manual) UpdateNote.Text = "Проверяем GitHub…";
             VakaVPN.Updates.Cleanup();
-            available = await VakaVPN.Updates.Latest();
+            (checkedVersion, available) = await VakaVPN.Updates.Latest();
+            if (Updates.ParseTag(hintedTag) <= checkedVersion) hintedTag = null;
+            else available = null;
+            RefreshVersion();
             InstallUpdateButton.Visibility = Visible(available != null || hintedTag != null);
-            UpdateNote.Text = available != null ? "Обновление готово к загрузке." : hintedTag!=null ? "Панель сообщает о версии "+hintedTag : "Установлена последняя версия.";
+            UpdateNote.Text = available != null ? "Обновление готово к загрузке." : hintedTag!=null ? "Панель сообщает о версии "+hintedTag : "Обновлений нет.";
             if (available != null) {
                 InstallUpdateButton.Content = "Установить VakaVPN " + available.Asset.Version;
                 if (!busy && DateTime.UtcNow >= retryAutoInstall) await ApplyUpdate();
             }
-        } catch { if (manual) UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
-        finally { checkingUpdate = false; if(!installingUpdate) EndUpdateActivity(); VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
+        } catch { UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
+        finally { checkingUpdate = false; RefreshVersion(); if(!installingUpdate) EndUpdateActivity(); VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
     }
 
     private async void InstallUpdate(object s, RoutedEventArgs e) {

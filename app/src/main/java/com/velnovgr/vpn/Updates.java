@@ -34,6 +34,12 @@ final class Updates {
     }
 
     static Release latest(Connection http) throws IOException {
+        return check(http).update();
+    }
+
+    record Check(String tag, Release update) {}
+
+    static Check check(Connection http) throws IOException {
         try {
             HttpURLConnection c = http.open(API + "/releases/latest");
             try {
@@ -46,7 +52,7 @@ final class Updates {
                                         Panel.read(c.getInputStream(), 262144),
                                         StandardCharsets.UTF_8));
                 String tag = r.getString("tag_name");
-                if (!newer(tag)) return null;
+                if (!newer(tag)) return new Check(tag, null);
                 org.json.JSONArray assets = r.getJSONArray("assets");
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject asset = assets.getJSONObject(i);
@@ -54,7 +60,7 @@ final class Updates {
                         URI uri = URI.create(asset.getString("browser_download_url"));
                         if (!trusted(uri, "github.com"))
                             throw new SecurityException("Некорректный адрес APK");
-                        return new Release(tag, uri);
+                        return new Check(tag, new Release(tag, uri));
                     }
                 }
                 throw new FileNotFoundException("В релизе отсутствует APK");
@@ -77,9 +83,9 @@ final class Updates {
                 if (!target.toString().startsWith(prefix))
                     throw new IOException("Неизвестный адрес релиза GitHub");
                 String tag = target.toString().substring(prefix.length());
-                return newer(tag)
+                return new Check(tag, newer(tag)
                         ? new Release(tag, URI.create(WEB + "download/" + tag + "/" + APK))
-                        : null;
+                        : null);
             } finally {
                 c.disconnect();
             }
@@ -98,14 +104,27 @@ final class Updates {
 
     private static boolean newer(String tag) throws IOException {
         if (!tag.matches(TAG)) throw new IOException("Неизвестный формат версии на GitHub");
-        String[] installed = BuildConfig.VERSION_NAME.split("\\."),
+        return compare(tag, BuildConfig.VERSION_NAME) > 0;
+    }
+
+    static String latestTag(String... tags) {
+        String best = null;
+        for (String tag : tags)
+            if (tag != null && tag.matches(TAG)
+                    && (best == null || compare(tag, best.substring(1)) > 0))
+                best = tag;
+        return best;
+    }
+
+    private static int compare(String tag, String version) {
+        String[] installed = version.split("\\."),
                 candidate = tag.substring(1).split("\\.");
         for (int i = 0; i < 3; i++) {
             int cmp =
                     Integer.compare(Integer.parseInt(candidate[i]), Integer.parseInt(installed[i]));
-            if (cmp != 0) return cmp > 0;
+            if (cmp != 0) return cmp;
         }
-        return false;
+        return 0;
     }
 
     private static boolean trusted(URI uri, String host) {

@@ -67,6 +67,16 @@ public final class MainActivity extends Activity {
     private Button updateButton, updateBanner;
     private long stoppingSince;
     private TextView updateStatus;
+    private TextView latestVersion;
+    private String checkedTag;
+
+    private String latestTag() {
+        JSONObject view = workspace;
+        return Updates.latestTag(
+                checkedTag,
+                view == null ? null : view.optString("client_release"),
+                displayedProfile == null ? null : displayedProfile.optString("client_release"));
+    }
     private long nextPoll, displayedRevision, awaitingConnection;
     private JSONObject displayedProfile;
     private PresetPicker picker;
@@ -1585,18 +1595,12 @@ public final class MainActivity extends Activity {
                                         || displayedRevision != panel.revision
                                         || !displayedHealth.equals(BackendHealth.status(this)))
                                     draw();
-                                String version =
-                                        workspace == null
-                                                ? ""
-                                                : workspace.optString("client_release");
-                                Updates.Release hint = Updates.fromPanel(version);
-                                if (hint == null && displayedProfile != null)
-                                    hint =
-                                            Updates.fromPanel(
-                                                    displayedProfile.optString("client_release"));
-                                if (hint != null && !hint.equals(update)) {
+                                Updates.Release hint = Updates.fromPanel(latestTag());
+                                updateControls();
+                                if (hint != null && (update == null || !hint.tag().equals(update.tag()))) {
                                     update = hint;
                                     updateMessage = "Доступно обновление " + hint.tag();
+                                    updateControls();
                                     draw();
                                 }
                                 swipe.setRefreshing(false);
@@ -2899,12 +2903,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = column(0);
         label(body, "Обновления", 25, Color.WHITE, true);
         detailValue(body, "Установлена", BuildConfig.VERSION_NAME);
-        detailValue(
-                body,
-                "Версия от панели",
-                displayedProfile == null || displayedProfile.isNull("client_release")
-                        ? "Нет данных"
-                        : displayedProfile.optString("client_release"));
+        latestVersion = detailValue(body, "Последняя доступная версия", "");
         updateButton =
                 button(
                         body,
@@ -2929,6 +2928,7 @@ public final class MainActivity extends Activity {
                 ignored -> {
                     updateButton = null;
                     updateStatus = null;
+                    latestVersion = null;
                 });
         showPage(dialog, body, "Настройки", true, () -> checkUpdates(true));
     }
@@ -2978,9 +2978,25 @@ public final class MainActivity extends Activity {
                 }
             }
         if (updateButton == null) return;
+        String tag = latestTag();
+        latestVersion.setText(tag != null ? tag.substring(1)
+                : checkingUpdate ? "Проверяем…" : "Не удалось узнать");
         updateStatus.setText(updateMessage);
         updateStatus.setVisibility(
                 updateMessage.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    void showUpdateCheck(Updates.Check check) {
+        checkedTag = check.tag();
+        String tag = latestTag();
+        Updates.Release release = checkedTag.equals(tag) ? check.update() : Updates.fromPanel(tag);
+        boolean changed = !java.util.Objects.equals(update, release);
+        update = release;
+        updateMessage = release == null
+                ? "Обновлений нет"
+                : "Доступно обновление " + release.tag();
+        updateControls();
+        if (changed) draw();
     }
 
     private void checkUpdates(boolean manual) {
@@ -2991,22 +3007,16 @@ public final class MainActivity extends Activity {
         updateWorker.execute(
                 () -> {
                     try {
-                        Updates.Release release = Updates.latest(Updates::open);
+                        Updates.Check check = Updates.check(Updates::open);
                         runOnUiThread(
                                 () -> {
                                     if (isDestroyed()) return;
                                     checkingUpdate = false;
-                                    boolean changed = !java.util.Objects.equals(update, release);
-                                    update = release;
-                                    updateMessage =
-                                            release == null
-                                                    ? "Установлена последняя версия"
-                                                    : "Доступно обновление " + release.tag();
-                                    updateControls();
-                                    if (changed) draw();
-                                    if (release != null
+                                    showUpdateCheck(check);
+                                    if (check.update() != null
+                                            && check.update().equals(update)
                                             && getPackageManager().canRequestPackageInstalls())
-                                        AppUpdate.start(this, release);
+                                        AppUpdate.start(this, check.update());
                                     updateControls();
                                 });
                     } catch (Exception e) {

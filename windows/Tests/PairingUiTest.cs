@@ -375,6 +375,15 @@ internal static class PairingUiTest
                 !((StackPanel)window.FindName("DetailContent")).Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Выйти из аккаунта"))
                 throw new Exception("Missing settings section");
             var sections=(StackPanel)window.FindName("DetailContent");
+            Click(sections.Children.OfType<Button>().Single(b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "Обновления"));
+            typeof(MainWindow).GetField("checkedVersion", members)!.SetValue(window, new Version(0,1,39,0));
+            typeof(MainWindow).GetMethod("RefreshVersion", members)!.Invoke(window, null);
+            var versionRow = (Grid)((Border)sections.Children[1]).Child;
+            if (((TextBlock)versionRow.Children[0]).Text != "Последняя доступная версия" ||
+                ((TextBlock)versionRow.Children[1]).Text != "0.1.39")
+                throw new Exception("Missing checked version when panel hint is absent");
+            Click((Button)window.FindName("BackDetail"));
             Click((Button)sections.Children[5]);
             var launch=(CheckBox)sections.Children[0];
             var minimized=(CheckBox)sections.Children[1];

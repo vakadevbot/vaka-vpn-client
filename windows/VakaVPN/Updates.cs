@@ -17,12 +17,14 @@ internal static class Updates
     private static string Cache => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VakaVPN", "updates");
     private static Version Installed => typeof(Updates).Assembly.GetName().Version!;
 
-    internal static bool IsNewer(string? tag, Version installed)
+    internal static Version? ParseTag(string? tag)
     {
-        if (tag == null || !Regex.IsMatch(tag, @"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$") ||
-            !Version.TryParse(tag[1..], out var version)) return false;
-        return new Version(version.Major, version.Minor, version.Build, 0) > installed;
+        if (tag == null || !Regex.IsMatch(tag, @"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z") ||
+            !Version.TryParse(tag[1..], out var version)) return null;
+        return new Version(version.Major, version.Minor, version.Build, 0);
     }
+
+    internal static bool IsNewer(string? tag, Version installed) => ParseTag(tag) > installed;
 
     private static RSA PublicKey()
     {
@@ -44,7 +46,7 @@ internal static class Updates
         return file;
     }
 
-    internal static async Task<Release?> Latest()
+    internal static async Task<(Version Version, Release? Update)> Latest()
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, Panel.Repository + "/releases/latest");
         req.Headers.UserAgent.ParseAdd("VakaVPN-Windows/1");
@@ -53,7 +55,8 @@ internal static class Updates
         using var doc = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync());
         var root = doc.RootElement;
         string? tag = root.GetProperty("tag_name").GetString();
-        if (!IsNewer(tag, Installed)) return null;
+        var version = ParseTag(tag) ?? throw new InvalidDataException("Некорректная версия релиза.");
+        if (version <= Installed) return (version, null);
         var match = Regex.Match(root.GetProperty("body").GetString() ?? "", @"<!-- vakavpn-windows-v1:([a-zA-Z0-9+/=]+)\.([a-zA-Z0-9+/=]+) -->");
         if (!match.Success) throw new InvalidDataException("У релиза отсутствует подпись для Windows.");
         var proof = new UpdateProof(match.Groups[1].Value, match.Groups[2].Value);
@@ -64,7 +67,7 @@ internal static class Updates
         if (tag != "v" + asset.Version || asset.Size != item.GetProperty("size").GetInt64() ||
             url.Scheme != "https" || url.Host != "github.com" || url.UserInfo.Length != 0)
             throw new InvalidDataException("Обновление относится к другому релизу.");
-        return new Release(asset,proof,url);
+        return (version, new Release(asset,proof,url));
     }
 
     internal static void VerifyFile(string path, WindowsAsset expected)
