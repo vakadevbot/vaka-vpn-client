@@ -95,8 +95,8 @@ public partial class MainWindow : Window
             if (resetting) return;
             FeedbackTick();
             if (DateTime.UtcNow >= nextUpdate) await CheckUpdates(false);
-            if (available != null && !busy && !installingUpdate && DateTime.UtcNow >= retryAutoInstall)
-                await ApplyUpdate();
+            else if (available != null && !busy && !installingUpdate && !checkingUpdate && DateTime.UtcNow >= retryAutoInstall)
+                await CheckUpdates(false);
             if (DateTime.UtcNow >= nextCheck) await Refresh(); else if (!busy) Draw();
         };
         Draw();
@@ -1207,9 +1207,8 @@ public partial class MainWindow : Window
     }
     private void ChangeAddress(object s, RoutedEventArgs e) => SetAddress(Address.Text);
     private void DefaultAddress(object s, RoutedEventArgs e) => SetAddress(null);
-    private async void ManualUpdate(object s, RoutedEventArgs e){
-        if(available==null)await CheckUpdates(true);else await ApplyUpdate();
-    }
+    private async void ManualUpdate(object s, RoutedEventArgs e) => await CheckUpdates(true);
+    internal Func<Task<(Version Version, Release? Update)>> QueryRelease = Updates.Latest;
 
     private W.TextBlock? latestVersion;
     private Version? checkedVersion;
@@ -1234,40 +1233,52 @@ public partial class MainWindow : Window
         UpdateNote.Text = "Панель сообщает о версии " + tag;
         if(!installingUpdate && !checkingUpdate) InstallUpdateButton.Content="Обновить VakaVPN до "+tag;
         InstallUpdateButton.Visibility=Visibility.Visible;
+        if (available != null && Updates.ParseTag(tag) > Updates.ParseTag("v"+available.Asset.Version))
+            available = null;
         if(checkingUpdate || installingUpdate || available?.Asset.Version==tag[1..] || coolingDown)return;
         hintRetry = DateTime.UtcNow.AddMinutes(2);
         _ = CheckUpdates(false);
     }
 
-    private async Task CheckUpdates(bool manual)
+    private async Task CheckUpdates(bool manual, bool install = false)
     {
         if (checkingUpdate || installingUpdate) return;
         checkingUpdate = true;
         RefreshVersion();
-        if(hintedTag!=null || manual) UpdateActivity("Проверяем GitHub…");
+        VersionAction.IsEnabled = InstallUpdateButton.IsEnabled = false;
+        if(hintedTag!=null || manual || available!=null) UpdateActivity("Проверяем GitHub…");
         nextUpdate = DateTime.UtcNow.AddHours(4);
         try {
             if (manual) UpdateNote.Text = "Проверяем GitHub…";
             VakaVPN.Updates.Cleanup();
-            (checkedVersion, available) = await VakaVPN.Updates.Latest();
-            if (Updates.ParseTag(hintedTag) <= checkedVersion) hintedTag = null;
-            else available = null;
+            var found = await QueryRelease();
+            if (found.Version < checkedVersion || found.Version < Updates.ParseTag(hintedTag))
+                throw new InvalidDataException("Список релизов ещё не обновился.");
+            checkedVersion = found.Version;
+            available = found.Update;
+            hintedTag = null;
             RefreshVersion();
             InstallUpdateButton.Visibility = Visible(available != null || hintedTag != null);
-            UpdateNote.Text = available != null ? "Обновление готово к загрузке." : hintedTag!=null ? "Панель сообщает о версии "+hintedTag : "Обновлений нет.";
+            UpdateNote.Text = available != null ? "Обновление готово к загрузке." : "Обновлений нет.";
             if (available != null) {
                 InstallUpdateButton.Content = "Установить VakaVPN " + available.Asset.Version;
-                if (!busy && DateTime.UtcNow >= retryAutoInstall) await ApplyUpdate();
+                if (install || (!manual && !busy && DateTime.UtcNow >= retryAutoInstall))
+                    await ApplyUpdate();
+                else if (manual) retryAutoInstall = nextUpdate;
             }
-        } catch { UpdateNote.Text = "Не удалось получить подтверждённое обновление с GitHub."; }
-        finally { checkingUpdate = false; RefreshVersion(); if(!installingUpdate) EndUpdateActivity(); VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version; }
+        } catch {
+            // Keep the last signed offer visible for retry. Never install it on a failed check.
+            nextUpdate = retryAutoInstall = DateTime.UtcNow.AddMinutes(5);
+            UpdateNote.Text = "Не удалось подтвердить последнюю версию на GitHub. Повторите проверку.";
+            if (install) Message.Text = UpdateNote.Text;
+        } finally {
+            checkingUpdate = false;
+            RefreshVersion();
+            if (!installingUpdate) EndUpdateActivity();
+        }
     }
 
-    private async void InstallUpdate(object s, RoutedEventArgs e) {
-        if (available==null) await CheckUpdates(true);
-        if(available!=null && !installingUpdate) await ApplyUpdate();
-        else if(available==null) Message.Text="Не удалось получить подписанное обновление. Попробуйте ещё раз.";
-    }
+    private async void InstallUpdate(object s, RoutedEventArgs e) => await CheckUpdates(true, install:true);
     private void UpdateActivity(string caption,int? percent=null){
         InstallUpdateButton.Content=VersionAction.Content=caption;
         InstallUpdateButton.IsEnabled=VersionAction.IsEnabled=false;
@@ -1277,8 +1288,8 @@ public partial class MainWindow : Window
     private void EndUpdateActivity(){
         UpdateProgress.Visibility=Visibility.Collapsed;
         InstallUpdateButton.IsEnabled=VersionAction.IsEnabled=true;
-        if(available!=null || hintedTag!=null)InstallUpdateButton.Content="Установить VakaVPN "+(available?.Asset.Version??hintedTag);
-        VersionAction.Content=available==null?"Проверить обновления":"Обновиться до "+available.Asset.Version;
+        if(available!=null || hintedTag!=null)InstallUpdateButton.Content="Установить VakaVPN "+(hintedTag?.TrimStart('v')??available?.Asset.Version);
+        VersionAction.Content="Проверить обновления";
     }
     private async Task ApplyUpdate()
     {

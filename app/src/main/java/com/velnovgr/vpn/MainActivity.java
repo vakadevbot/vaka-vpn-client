@@ -65,7 +65,7 @@ public final class MainActivity extends Activity {
     private Updates.Release update;
     private String updateMessage = "";
     private boolean checkingUpdate;
-    private Button updateButton, updateBanner;
+    private Button updateButton, updateBanner, checkButton;
     private long stoppingSince;
     private TextView updateStatus;
     private TextView latestVersion;
@@ -74,7 +74,7 @@ public final class MainActivity extends Activity {
     private String latestTag() {
         JSONObject view = workspace;
         return Updates.latestTag(
-                checkedTag,
+                checkedTag, update == null ? null : update.tag(),
                 view == null ? null : view.optString("client_release"),
                 displayedProfile == null ? null : displayedProfile.optString("client_release"));
     }
@@ -3033,15 +3033,8 @@ public final class MainActivity extends Activity {
         label(body, "Обновления", 25, Color.WHITE, true);
         detailValue(body, "Установлена", BuildConfig.VERSION_NAME);
         latestVersion = detailValue(body, "Последняя доступная версия", "");
-        updateButton =
-                button(
-                        body,
-                        "Проверить обновления",
-                        true,
-                        () -> {
-                            if (update != null) installUpdate();
-                            else checkUpdates(true);
-                        });
+        updateButton = button(body, "Установить обновление", true, this::installUpdate);
+        checkButton = button(body, "Проверить обновления", false, () -> checkUpdates(true));
         if (!getPackageManager().canRequestPackageInstalls())
             compactAction(
                     body,
@@ -3056,6 +3049,7 @@ public final class MainActivity extends Activity {
         dialog.setOnDismissListener(
                 ignored -> {
                     updateButton = null;
+                    checkButton = null;
                     updateStatus = null;
                     latestVersion = null;
                 });
@@ -3085,6 +3079,12 @@ public final class MainActivity extends Activity {
         if (updateButton == null && updateBanner == null) return;
         boolean installing = AppUpdate.downloading || AppUpdate.pending(this);
         boolean confirm = installing && AppUpdate.awaitsConfirmation(this);
+        boolean older = confirm && AppUpdate.awaitingOlder(this, update);
+        if (checkButton != null) {
+            checkButton.setEnabled(!checkingUpdate && (!installing || confirm));
+            checkButton.setText(checkingUpdate ? "Проверяем GitHub…" : "Проверить обновления");
+            updateButton.setVisibility(update == null ? View.GONE : View.VISIBLE);
+        }
         String installText =
                 (downloading || finishing) && shownPercent >= 0
                         ? "Загрузка · " + shownPercent + "%"
@@ -3093,9 +3093,9 @@ public final class MainActivity extends Activity {
                                 : AppUpdate.status.isEmpty() ? "Установка…" : AppUpdate.status;
         for (Button b : new Button[] {updateBanner, updateButton})
             if (b != null) {
-                b.setEnabled(confirm || (!installing && !checkingUpdate));
-                if (installing || checkingUpdate) {
-                    b.setText(installing ? installText : "Проверяем GitHub…");
+                b.setEnabled(!checkingUpdate && (confirm || !installing));
+                if ((installing && !older) || checkingUpdate) {
+                    b.setText(checkingUpdate ? "Проверяем GitHub…" : installText);
                     if (!confirm) updateSpinner(b);
                     else b.setCompoundDrawables(null, null, null, null);
                 } else {
@@ -3116,9 +3116,9 @@ public final class MainActivity extends Activity {
     }
 
     void showUpdateCheck(Updates.Check check) {
-        checkedTag = check.tag();
+        checkedTag = Updates.latestTag(checkedTag, check.tag());
         String tag = latestTag();
-        Updates.Release release = checkedTag.equals(tag) ? check.update() : Updates.fromPanel(tag);
+        Updates.Release release = check.tag().equals(tag) ? check.update() : Updates.fromPanel(tag);
         boolean changed = !java.util.Objects.equals(update, release);
         update = release;
         updateMessage = release == null
@@ -3129,6 +3129,10 @@ public final class MainActivity extends Activity {
     }
 
     private void checkUpdates(boolean manual) {
+        checkUpdates(manual, false);
+    }
+
+    private void checkUpdates(boolean manual, boolean install) {
         if (checkingUpdate) return;
         checkingUpdate = true;
         updateMessage = "";
@@ -3142,7 +3146,9 @@ public final class MainActivity extends Activity {
                                     if (isDestroyed()) return;
                                     checkingUpdate = false;
                                     showUpdateCheck(check);
-                                    if (check.update() != null
+                                    if (install && update != null) {
+                                        AppUpdate.continueInstallation(this, update);
+                                    } else if (!manual && check.update() != null
                                             && check.update().equals(update)
                                             && getPackageManager().canRequestPackageInstalls())
                                         AppUpdate.start(this, check.update());
@@ -3171,8 +3177,7 @@ public final class MainActivity extends Activity {
                     11);
             return;
         }
-        AppUpdate.continueInstallation(this, update);
-        updateControls();
+        checkUpdates(true, true);
     }
 
     private final Runnable tick =

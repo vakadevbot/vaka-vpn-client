@@ -302,6 +302,7 @@ internal static class PairingUiTest
     {
         var window = new MainWindow();
         var pending = new TaskCompletionSource();
+        window.QueryRelease = () => Task.FromResult<(Version,Release?)>((new Version(0,1,39,0),null));
         _ = window.Run(() => pending.Task);
         try {
             window.Show();
@@ -393,6 +394,20 @@ internal static class PairingUiTest
             if (((TextBlock)versionRow.Children[0]).Text != "Последняя доступная версия" ||
                 ((TextBlock)versionRow.Children[1]).Text != "0.1.39")
                 throw new Exception("Missing checked version when panel hint is absent");
+            var check = (Button)window.FindName("VersionAction");
+            var install = (Button)window.FindName("InstallUpdateButton");
+            foreach (var (patch, expected) in new[] {(42,42), (43,43), (42,43)}) {
+                string tag = "0.1." + patch;
+                var release = new Release(new WindowsAsset("VakaVPN-Windows-x64",tag,Updates.AssetName,1,""),
+                    new UpdateProof("",""),new Uri("https://github.com/test"));
+                window.QueryRelease = () => Task.FromResult<(Version,Release?)>((new Version(0,1,patch,0),release));
+                Click(check);
+                if (!check.IsEnabled || !Equals(check.Content,"Проверить обновления") ||
+                        !install.IsVisible || !Equals(install.Content,"Установить VakaVPN 0.1." + expected))
+                    throw new Exception("Checking for newer builds must remain available alongside installation.");
+            }
+            if (((TextBlock)versionRow.Children[1]).Text != "0.1.43")
+                throw new Exception("Stale metadata replaced the newest release.");
             Click((Button)window.FindName("BackDetail"));
             Click((Button)sections.Children[5]);
             var launch=(CheckBox)sections.Children[0];

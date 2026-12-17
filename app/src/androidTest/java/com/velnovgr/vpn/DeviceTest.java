@@ -331,6 +331,12 @@ public class DeviceTest {
                 assertNotNull(key);
                 assertNotNull(find((View) key.getParent(), android.widget.TextView.class, BuildConfig.VERSION_NAME));
                 assertNotNull(find(frontWindow(), android.widget.TextView.class, "Обновлений нет"));
+                for (String tag : new String[] {"v99.1.42", "v99.1.43", "v99.1.42"}) {
+                    a.showUpdateCheck(new Updates.Check(tag, Updates.fromPanel(tag)));
+                    assertNotNull(find(frontWindow(), Button.class, "Провер"));
+                    assertNotNull(find((View) key.getParent(), android.widget.TextView.class, "99.1.4"));
+                }
+                assertNotNull(find((View) key.getParent(), android.widget.TextView.class, "99.1.43"));
             });
         }
     }
