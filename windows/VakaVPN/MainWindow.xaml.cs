@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private string? workspaceVersion;
     private string? selectionBinding;
     private bool selectionAccepted, loadingSelection;
+    private object? retrySelection;
     internal Func<Identity, string, object, Task> WriteSelection = Panel.WorkspaceAction;
     private Panel.ConnectionItem? connectionChoice;
     private bool keepSelectedTunnel, previousRunning;
@@ -627,6 +628,7 @@ public partial class MainWindow : Window
             workspace?.Connections?.Any(c => c.Id == connectionChoice.Id) == true ? connectionChoice.Id : null;
         bool cancelling = selectionCancellation?.IsCancellationRequested == true;
         DeviceLoading.Visibility = Visible(selectionBinding != null && pending == null);
+        DeviceStatus.Visibility = Visible(connectionChoice == null || !ImpulseCard.IsVisible);
         DeviceSpinner.Visibility = Visible(loadingSelection);
         DeviceSpinner.IsIndeterminate = loadingSelection;
         RetryDevice.Visibility = Visible(selectionAccepted && !loadingSelection);
@@ -738,7 +740,7 @@ public partial class MainWindow : Window
             if (profile?.Connection == connection.Id) {
                 if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
                 TunnelIntent(false);
-                Save(state with { Device = identity with { Envelope = null }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
+                Save(state with { Device = identity with { Envelope = null, ProfileCache = null }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
                 profile = null;
             }
             Remember(state.Device!, await Panel.GetWorkspace(state.Device!, CancellationToken.None));
@@ -758,6 +760,7 @@ public partial class MainWindow : Window
         if (active && new BindingDialog(this, next.Name).ShowDialog() != true) return;
         selectionBinding = device.Challenge;
         selectionAccepted = accepted;
+        retrySelection = null;
         BodyScroll.ScrollToTop();
         connectionChoice = next;
         previousRunning = active;
@@ -802,20 +805,30 @@ public partial class MainWindow : Window
             await Run(async () => {
                 if (state.Device?.Challenge != device.Challenge) return;
                 if (cancellation?.IsCancellationRequested == true) return;
-                if (choice != null && keepSelectedTunnel && Amnezia.IsActive(Amnezia.Status())) {
-                    DeviceStatus.Text="Временно отключаем VPN…";
-                    await Task.Run(()=>Amnezia.Request("--disconnect"));
-                    if(Amnezia.IsActive(Amnezia.Status())) throw new IOException("Не удалось отключить прежний VPN");
-                }
+                Envelope? confirmed = null;
+                selection ??= retrySelection;
                 if (selection != null) {
-                    await WriteSelection(device, choice == null ? "device" : "connection", selection);
+                    if (choice != null && WriteSelection == (Func<Identity,string,object,Task>)Panel.WorkspaceAction) {
+                        try { confirmed = await Panel.SelectProfile(device, choice.Id); }
+                        catch (TaskCanceledException) {
+                            retrySelection = selection;
+                            selectionAccepted = true;
+                            throw new IOException("Панель не подтвердила выбор за 8 секунд.");
+                        }
+                        catch (Panel.ProfileFailure) {
+                            retrySelection = selection;
+                            selectionAccepted = true; // Retry the atomic selection, not a GET for the old profile.
+                            throw;
+                        }
+                    } else await WriteSelection(device, choice == null ? "device" : "connection", selection);
+                    retrySelection = null;
                     selectionAccepted = true;
                     DeviceStatus.Text = choice == null ? "Устройство выбрано. Загружаем подключения…" : reading;
                 }
                 if (choice != null) {
                     cancellation!.Token.ThrowIfCancellationRequested();
                     entryApplyPaused = false;
-                    await SyncDevice(device, cancellation.Token, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
+                    await SyncDevice(device, cancellation.Token, confirmed, expectedConnection:choice.Id, keepVpnOn:keepSelectedTunnel);
                     if (profile?.Connection != choice.Id)
                         throw new InvalidDataException("Панель ещё не подтвердила профиль");
                     if (workspace != null) Remember(device, workspace with { Selected = choice.Id });
@@ -843,7 +856,7 @@ public partial class MainWindow : Window
                     Message.Text = "Переключение отменено";
                 }, wait:true);
             }
-            if (choice != null && keepSelectedTunnel && !selectionAccepted && !exiting && !resetting &&
+            if (choice != null && previousRunning && !selectionAccepted && !exiting && !resetting &&
                 selectionBinding == device.Challenge && state.Device?.Challenge == device.Challenge &&
                 profile != null && !Amnezia.IsActive(Amnezia.Status())) {
                 try { await Task.Run(()=>Amnezia.Request("--connect",selectedEntryIndex)); }
@@ -856,6 +869,7 @@ public partial class MainWindow : Window
                 nextCheck = DateTime.UtcNow.AddSeconds(5);
             } else {
                 selectionBinding = null;
+                retrySelection = null;
                 connectionChoice = null;
                 cancellation?.Dispose();
                 selectionCancellation = null;

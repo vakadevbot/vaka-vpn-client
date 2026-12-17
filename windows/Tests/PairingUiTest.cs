@@ -13,6 +13,10 @@ internal static class PairingUiTest
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             throw new InvalidOperationException("Run the pairing UI test in a disposable Actions job.");
+        const string raw = "{\"issued\":123,\"connection\":42}";
+        if (VakaVPN.Panel.ProfileHash(raw) != "69b12bb082649dbf8123adb5a9a0f7d493c40345c339ecdf1269acea3ecb76a1" ||
+            System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(VakaVPN.Panel.RestorePayload(raw, 456))) != raw.Replace("123","456"))
+            throw new Exception("Profile cache wire format mismatch");
         Exception? error = null;
         var thread = new Thread(() => {
             try { Exercise(paired); } catch (Exception e) { error = e; }

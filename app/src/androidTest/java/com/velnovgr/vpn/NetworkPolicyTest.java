@@ -20,6 +20,16 @@ import javax.net.ssl.SSLHandshakeException;
 @RunWith(AndroidJUnit4.class)
 public class NetworkPolicyTest {
     @Test
+    public void cachedProfileMatchesPanelWireFormat() throws Exception {
+        String raw = "{\"issued\":123,\"connection\":42}";
+        assertEquals("69b12bb082649dbf8123adb5a9a0f7d493c40345c339ecdf1269acea3ecb76a1", Panel.profileHash(raw));
+        var envelope = new org.json.JSONObject().put("issued", 456);
+        Panel.restorePayload(envelope, raw);
+        assertEquals(raw.replace("123", "456"), new String(android.util.Base64.decode(
+                envelope.getString("payload"), android.util.Base64.DEFAULT), StandardCharsets.UTF_8));
+    }
+
+    @Test
     public void serviceCacheTracksSelectionAndActiveTunnel() throws Exception {
         var first = new org.json.JSONObject().put("connection", 7);
         var next = new org.json.JSONObject().put("connection", 8);
