@@ -388,7 +388,7 @@ public partial class MainWindow : Window
         ServicesPage.Visibility=Visible(page==2 && !settingsOpen);
         if (page==2 && !settingsOpen) DrawServices();
 
-        Device.Text = "";
+        Device.Text = " · " + (profile?.ConnectionName ?? profile?.Device ?? "Подключение Windows");
         CatalogContext.Text=(profile?.ConnectionName??"") + (profile?.Device==null?"":" · "+profile.Device);
 
         bool on = status == ServiceControllerStatus.Running && (tunnelVerified || restoringSession) && !changingTunnel;
@@ -399,7 +399,7 @@ public partial class MainWindow : Window
         if (on) seconds.Start(); else seconds.Stop();
         Duration.Text="";
         DisplayElapsed();
-        Route.Text = profile?.ConnectionName ?? profile?.Device ?? "Подключение Windows";
+        Route.Text = profile?.Route is { Length: > 0 } route ? string.Join(" → ", route) : "По профилю кабинета";
         if (targetPreset != null) {
             Route.Text = targetRoute?.Route is { Length: > 0 } hops ? string.Join(" → ", hops) : targetPreset;
             ConnectionStatus.Text = "Переключаем на «" + targetPreset + "»…"; Duration.Text="";
@@ -1403,7 +1403,7 @@ public partial class MainWindow : Window
         var endpoint=PanelEndpoint(config);
         if(state.GuideStep==6)SetGuide(7);
         ShowDetail("route","Текущее подключение");
-        Row(DetailContent,profile.ConnectionName??profile.Device,profile.Route is { Length: > 0 } path ? string.Join(" → ",path) : Route.Text,"link","›",()=>OpenPage(1));
+        Row(DetailContent,profile.ConnectionName??profile.Device,Route.Text,"link","›",()=>OpenPage(1));
         foreach(var (label,value) in new[]{("Адрес входа",endpoint),("Адрес выхода",profile.ExitAddress),("Протокол",Amnezia.ProtocolName(profile.Protocol))}){
             DetailValue(DetailContent,label,string.IsNullOrEmpty(value)?"Нет данных":value);
         }
@@ -1434,7 +1434,6 @@ public partial class MainWindow : Window
         changingTunnel = true;
         stopping=up;
         Orbit.Update(true, false,up);
-        DrawImpulse(Amnezia.Status(), Settings.Visibility == Visibility.Visible);
         int selectedIndex=selectedEntryIndex;
         string endpoint=profile==null?"":EntryHost(Amnezia.ForEntry(profile.Config, selectedIndex>0 && selectedIndex<=profile.Relays.Length?profile.Relays[selectedIndex-1]:null));
         ClientJournal.Record("VPN · Запрошено переключение"+(endpoint.Length>0?" · Вход "+endpoint:""));

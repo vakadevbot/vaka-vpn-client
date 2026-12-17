@@ -312,6 +312,8 @@ internal static class PairingUiTest
             window.UpdateLayout();
             var warning = (Expander)window.FindName("Warning");
             var orbit = (OrbitDial)window.FindName("Orbit");
+            var diagram = (FrameworkElement)window.FindName("ImpulseCard");
+            if (diagram.IsVisible) throw new Exception("The VPN dial page must not show a route animation");
             if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
                 throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
             health.SetValue(window, "up"); draw.Invoke(window, null);
@@ -328,6 +330,7 @@ internal static class PairingUiTest
             var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,120)
                 {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent};
             content.RaiseEvent(wheel);
+            if(!diagram.IsVisible) throw new Exception("The connections page must show the current route");
             if(!wheel.Handled || !Equals(((Button)window.FindName("ConnectionsDot")).Content,"●"))
                 throw new Exception("Scrolling up must move right to connections");
             Click((Button)window.FindName("HomeDot"));
@@ -355,10 +358,6 @@ internal static class PairingUiTest
                 window.Width = width;
                 window.UpdateLayout();
                 var dial = (OrbitDial)window.FindName("Orbit");
-                var diagram = (FrameworkElement)window.FindName("HomeImpulse");
-                if (!diagram.IsVisible || diagram.TranslatePoint(new Point(0,diagram.ActualHeight),window).Y >
-                        dial.TranslatePoint(new Point(),window).Y)
-                    throw new Exception("Connection animation must sit above the VPN dial");
                 var bounds = dial.Action.TransformToAncestor(dial).TransformBounds(new Rect(dial.Action.RenderSize));
                 if (!dial.IsVisible || bounds.Width < 185 || Math.Abs(bounds.Width - bounds.Height) > 1
                     || !new Rect(dial.RenderSize).Contains(bounds))

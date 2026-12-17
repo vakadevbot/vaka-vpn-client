@@ -12,9 +12,7 @@ public partial class MainWindow
         bool visible=!settingsOpen && (page==1 || choosingConnection || loading && profile==null)
             && (loading || profile!=null);
         ImpulseCard.Visibility=Visible(visible);
-        bool home=!settingsOpen && !loading && !choosingConnection && page==0 && !catalogOpen && profile!=null;
-        HomeRoute.Visibility=Visible(home);
-        if(!visible && !home)return;
+        if(!visible)return;
         bool running=Amnezia.IsActive(service);
         Stage stage;
         string text;
@@ -42,12 +40,6 @@ public partial class MainWindow
         } else {
             stage=Stage.Opening;
             text="Запускаем VPN…";
-        }
-        if(home){
-            HomeStage.Text=text;
-            HomeStage.Foreground=stage==Stage.Error?ImpulseView.Red:stage==Stage.Online?ImpulseView.Green:ImpulseView.Gray;
-            HomeImpulse.Update(profile!.Connection,profile.Route,stage,!state.DisableImpulse);
-            return;
         }
         ImpulseTitle.Text=connectionChoice?.Name??profile?.ConnectionName??"VPN";
         ImpulseStatus.Text=text;

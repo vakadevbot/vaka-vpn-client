@@ -71,10 +71,6 @@
     </StackPanel>
     <Button x:Name="ManageConnections" Content="Мои подключения" Click="ShowWorkspace" Visibility="Collapsed"/>
     <StackPanel x:Name="Connection" Visibility="Collapsed" Margin="0,16,0,0">
-      <StackPanel x:Name="HomeRoute" Visibility="Collapsed" Margin="0,6,0,0">
-        <local:ImpulseView x:Name="HomeImpulse" Height="79"/>
-        <TextBlock x:Name="HomeStage" FontSize="14" TextWrapping="Wrap" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-      </StackPanel>
       <Grid x:Name="Hero"><local:OrbitDial x:Name="Orbit" Height="284" MaxWidth="284"/></Grid>
       <Button x:Name="RouteDetails" Click="ShowRoute" Style="{StaticResource Quiet}" ToolTip="Текущее подключение">
         <StackPanel HorizontalAlignment="Center">
