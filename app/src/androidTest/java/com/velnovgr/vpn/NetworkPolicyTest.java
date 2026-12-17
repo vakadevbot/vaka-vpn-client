@@ -20,6 +20,22 @@ import javax.net.ssl.SSLHandshakeException;
 @RunWith(AndroidJUnit4.class)
 public class NetworkPolicyTest {
     @Test
+    public void localSelectionRequiresBoundFreshProfile() throws Exception {
+        var data = new org.json.JSONObject().put("key", "pinned").put("challenge", "phone")
+                .put("profile", new org.json.JSONObject().put("connection", 12));
+        var entry = new org.json.JSONObject().put("connection", 42).put("version", 1)
+                .put("issued", 100000).put("challenge", "phone");
+        var cache = new org.json.JSONObject().put("42", entry.toString());
+        data.put("profileCache", cache);
+        assertEquals(42, Panel.cachedProfile(data, "phone", 42, 100010).getLong("connection"));
+        assertNull(Panel.cachedProfile(data, "phone", 42, 200000));
+        assertNull(Panel.cachedProfile(data, "other", 42, 100010));
+        assertNull(Panel.cachedProfile(data, "phone", 43, 100010));
+        cache.put("42", entry.put("connection", 13).toString());
+        assertNull(Panel.cachedProfile(data, "phone", 42, 100010));
+    }
+
+    @Test
     public void cachedProfileMatchesPanelWireFormat() throws Exception {
         String raw = "{\"issued\":123,\"connection\":42}";
         assertEquals("69b12bb082649dbf8123adb5a9a0f7d493c40345c339ecdf1269acea3ecb76a1", Panel.profileHash(raw));

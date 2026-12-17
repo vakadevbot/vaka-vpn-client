@@ -444,6 +444,11 @@ public partial class MainWindow : Window
     }
 
     private async Task Refresh(CancellationToken token) {
+        if (state.Device is { PendingSelection: > 0 } pending && pending.Origin == state.Address) {
+            nextCheck = DateTime.UtcNow.AddSeconds(15);
+            await SyncDevice(pending, token);
+            return;
+        }
         var before = health;
         nextCheck = DateTime.UtcNow.AddSeconds(state.Device is { Envelope: null } ? 5 : IsVisible ? 15 : 60);
         if (DateTime.UtcNow >= nextChannel) {
@@ -482,10 +487,10 @@ public partial class MainWindow : Window
         await SyncDevice(d, token);
     }
 
-    private async Task SyncDevice(Identity d, CancellationToken token, Envelope? confirmed = null,long? expectedConnection=null,bool keepVpnOn=false) {
+    private async Task SyncDevice(Identity d, CancellationToken token, Envelope? confirmed = null,long? expectedConnection=null,bool keepVpnOn=false, Identity? cached=null) {
         Identity? updated;
         try {
-            updated = confirmed == null ? await Panel.Sync(d, token) : Panel.AcceptProfile(d, profile, confirmed);
+            updated = cached ?? (confirmed == null ? await Panel.Sync(d, token) : Panel.AcceptProfile(d, profile, confirmed));
             catalogOnly = false;
         } catch(CatalogOnly) when(expectedConnection.HasValue){throw new InvalidDataException("Панель ещё не подтвердила выбранное подключение");
         } catch (CatalogOnly metadata) when (profile != null) {
@@ -526,6 +531,10 @@ public partial class MainWindow : Window
             if (start) TunnelIntent(true);
             try {
                 var next = profile!;
+                if (cached != null) {
+                    tunnelVerified = false;
+                    Draw();
+                }
                 await Task.Run(() => ApplyConfirmedRoute(next, start));
                 Save(state with { ApplyEntry = false });
                 entryApplyPaused = false;
@@ -740,7 +749,7 @@ public partial class MainWindow : Window
             if (profile?.Connection == connection.Id) {
                 if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
                 TunnelIntent(false);
-                Save(state with { Device = identity with { Envelope = null, ProfileCache = null }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
+                Save(state with { Device = identity with { Envelope = null, ProfileCache = null, ProfileSignatures = null, PendingSelection = 0 }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
                 profile = null;
             }
             Remember(state.Device!, await Panel.GetWorkspace(state.Device!, CancellationToken.None));
@@ -758,6 +767,22 @@ public partial class MainWindow : Window
         if (!connect && accepted && profile?.Connection == next.Id) { OpenPage(0); return; }
         bool active = Amnezia.IsActive(Amnezia.Status());
         if (active && new BindingDialog(this, next.Name).ShowDialog() != true) return;
+        if (device.Origin == state.Address && Panel.CachedSelection(device, next.Id,
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is {} cached) {
+            polling?.Cancel();
+            BodyScroll.ScrollToTop();
+            await Run(async () => {
+                if (state.Device != device) return;
+                entryApplyPaused = false;
+                selectedEntryIndex = 0;
+                choosingConnection = false;
+                await SyncDevice(device, CancellationToken.None, expectedConnection:next.Id,
+                    keepVpnOn:active || connect, cached:cached);
+                if (workspace != null) Remember(cached, workspace with { Selected = next.Id });
+            }, wait:true);
+            if (state.Device?.PendingSelection == next.Id) _ = Refresh();
+            return;
+        }
         selectionBinding = device.Challenge;
         selectionAccepted = accepted;
         retrySelection = null;
@@ -1397,9 +1422,7 @@ public partial class MainWindow : Window
     {
         if(switchOperation.HasValue){if(!undoing)UndoPreset(s,e);return;}
         bool start=!(targetOn || Amnezia.IsActive(Amnezia.Status()));
-        var request=SetTunnelEnabled(start);
-        if(start && page==0 && changingTunnel) OpenPage(1);
-        await request;
+        await SetTunnelEnabled(start);
     }
 
     private async Task SetTunnelEnabled(bool enabled)

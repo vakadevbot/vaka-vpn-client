@@ -1163,6 +1163,9 @@ public class DeviceTest {
                         assertNull(root.findViewById(R.id.check_connection));
                         Button dial = (Button) find(root, Button.class, "Подключить VPN");
                         assertTrue(dial.isShown() && dial.isEnabled() && dial.performClick());
+                        assertTrue(a.findViewById(R.id.orbit_dial).isShown());
+                        assertNull(find(a.getWindow().getDecorView(), ImpulseView.class, null));
+                        a.openPage(1);
                         assertNotNull(find(a.getWindow().getDecorView(), ImpulseView.class, null));
                     });
             long until = android.os.SystemClock.elapsedRealtime() + 180000;

@@ -104,6 +104,11 @@ var signedFull = new Envelope(env.Key, B64(full),
     B64(signer.SignData(full, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
 Require(Panel.AcceptProfile(bound,current,signedFull).Envelope == signedFull, "Inline route profile accepted");
 Reject(() => Panel.AcceptProfile(bound,current with { Issued=current.Issued+1 },signedFull));
+var localIdentity = Panel.AcceptProfile(bound,current,signedFull);
+Require(Panel.CachedSelection(localIdentity, 17, current.Issued+1)?.PendingSelection == 17, "Local selection");
+Require(Panel.CachedSelection(localIdentity, 17, current.Issued+90000) == null, "Reject stale profile");
+Require(Panel.CachedSelection(localIdentity, 18, current.Issued) == null, "Reject missing profile");
+Require(Panel.CachedSelection(localIdentity with { ProfileSignatures = new() { [17]=env.Signature } }, 17, current.Issued) == null, "Reject wrong signature");
 Require(Panel.Verify(bound, signedFull).CanSwitch, "Full profile can select presets");
 Reject(() => Panel.Verify(d with { Secret = new string('0',64) },env));
 Reject(() => Amnezia.Validate(conf.Replace("Address =", "PreUp =")));

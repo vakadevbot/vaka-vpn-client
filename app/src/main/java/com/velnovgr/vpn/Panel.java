@@ -512,6 +512,46 @@ final class Panel implements DeviceBindingApi {
         envelope.put("payload", Base64.encodeToString(fresh.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
     }
 
+    // Only verifyAndSave populates this authenticated, Keystore-encrypted cache.
+    // 0.1.42 also stored the exact verified JSON here, without the envelope.
+    static JSONObject cachedProfile(JSONObject data, String binding, long id, long now) throws Exception {
+        JSONObject cache = data.optJSONObject("profileCache");
+        JSONObject previous = data.optJSONObject("profile");
+        if (cache == null || previous == null || id <= 0 || !data.has("key")
+                || !binding.equals(data.optString("challenge"))) return null;
+        String raw = cache.optString(Long.toString(id));
+        if (raw.isEmpty()) return null;
+        JSONObject candidate = new JSONObject(raw);
+        long issued = candidate.optLong("issued");
+        if (candidate.optLong("connection") != id || candidate.optInt("version") != 1
+                || !binding.equals(candidate.optString("challenge"))
+                || issued < now - 86400 || issued > now + 60
+                || !previous.optString("traffic_access").equals(candidate.optString("traffic_access")))
+            return null;
+        return candidate;
+    }
+
+    synchronized boolean activateCached(String binding, long id) {
+        try {
+            JSONObject data = state();
+            if (!vault.origin().equals(data.optString("origin"))) return false;
+            JSONObject profile = cachedProfile(data, binding, id, System.currentTimeMillis() / 1000);
+            if (profile == null) return false;
+            configs(profile);
+            TrafficTunnel.migrate(context, data.getJSONObject("profile"));
+            data.remove("entryNotice");
+            vault.save(data.put("profile", profile).put("pendingSelection", id));
+            revision++;
+            return true;
+        } catch (Exception invalidCache) {
+            return false;
+        }
+    }
+
+    synchronized boolean pendingSelection() throws Exception {
+        return state().optLong("pendingSelection") > 0;
+    }
+
     boolean selectAndLoad(String binding, JSONObject args, java.util.function.BooleanSupplier cancelled)
             throws Exception {
         synchronized (profileRequests) {
@@ -524,6 +564,10 @@ final class Panel implements DeviceBindingApi {
             Reply r = feedback(binding, "connection", request);
             if (cancelled.getAsBoolean()) throw new java.io.InterruptedIOException();
             if (r.status() >= 500) throw profileError(r);
+            if ((r.status() == 401 || r.status() == 403 || r.status() == 404
+                    || r.status() == 409 || r.status() == 410)
+                    && data.optLong("pendingSelection") == id && forgetProfile(binding, id))
+                throw new Denied();
             checkAction(r);
             JSONObject result = new JSONObject(new String(r.body(), StandardCharsets.UTF_8));
             JSONObject envelope = result.optJSONObject("profile");
@@ -589,6 +633,7 @@ final class Panel implements DeviceBindingApi {
                 || current.optLong("connection") != id) return false;
         data.remove("profile");
         data.remove("profileCache");
+        data.remove("pendingSelection");
         data.remove("entryNotice");
         vault.save(data);
         revision++;
@@ -597,7 +642,12 @@ final class Panel implements DeviceBindingApi {
 
     JSONObject refresh() throws Exception {
         synchronized (profileRequests) {
-            return fetchProfile(0);
+            JSONObject data = state();
+            long pending = data.optLong("pendingSelection");
+            if (pending == 0) return fetchProfile(0);
+            if (selectAndLoad(data.getString("challenge"), new JSONObject().put("connection", pending),
+                    () -> false)) return state().getJSONObject("profile");
+            return fetchProfile(pending);
         }
     }
 
@@ -653,6 +703,7 @@ final class Panel implements DeviceBindingApi {
                         if (!data.has("profile")) throw new Pending();
                         data.remove("profile");
                         data.remove("profileCache");
+                        data.remove("pendingSelection");
                         data.remove("entryNotice");
                         vault.save(data);
                     } else vault.clear();
@@ -762,6 +813,9 @@ final class Panel implements DeviceBindingApi {
             cache.put(id, new String(payload, StandardCharsets.UTF_8));
             data.put("profileCache", cache);
         }
+        if (data.optLong("pendingSelection") != requested.optLong("pendingSelection"))
+            throw new ProfileStatus("Выбран другой профиль");
+        data.remove("pendingSelection");
         vault.save(data.put("profile", profile).put("key", key));
         if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
         return profile;
