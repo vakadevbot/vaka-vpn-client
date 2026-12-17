@@ -50,6 +50,7 @@ internal static class Updates
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, Panel.Repository + "/releases/latest");
         req.Headers.UserAgent.ParseAdd("VakaVPN-Windows/1");
+        req.Headers.CacheControl = new() { NoCache = true };
         using var r = await Http.SendAsync(req);
         r.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync());

@@ -37,8 +37,14 @@ public final class AppUpdate extends BroadcastReceiver {
         return c.getSharedPreferences(STORE, 0).getBoolean("awaiting", false) && pending(c);
     }
 
+    static boolean awaitingOlder(Context c, Updates.Release release) {
+        return release != null && awaitsConfirmation(c)
+                && !release.tag().equals(c.getSharedPreferences(STORE, 0).getString("target", null));
+    }
+
     static void continueInstallation(MainActivity activity, Updates.Release release) {
-        if (confirmation != null) {
+        String target = activity.getSharedPreferences(STORE, 0).getString("target", null);
+        if (confirmation != null && release.tag().equals(target)) {
             activity.startActivity(confirmation);
             return;
         }
@@ -58,6 +64,7 @@ public final class AppUpdate extends BroadcastReceiver {
                         error.getClass().getSimpleName() + ": " + error.getMessage());
                 return;
             }
+            confirmation = null;
             prefs.edit().remove("session").remove("awaiting").commit();
         }
         start(activity, release);
