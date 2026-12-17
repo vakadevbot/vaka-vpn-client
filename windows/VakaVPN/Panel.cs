@@ -47,7 +47,8 @@ internal sealed class CatalogOnly(Catalog catalog) : Exception
 }
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
-internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope, string? TrustedKey = null, Dictionary<long,string>? ProfileCache = null)
+internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope, string? TrustedKey = null, Dictionary<long,string>? ProfileCache = null,
+    Dictionary<long,string>? ProfileSignatures = null, long PendingSelection = 0)
 {
     internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
@@ -249,6 +250,24 @@ internal static class Panel
         return new(reason);
     }
 
+    internal sealed class SelectionDenied() : IOException("Панель отклонила выбор подключения.") { }
+
+    internal static Identity? CachedSelection(Identity device, long id, long now)
+    {
+        if (device.Envelope is not {} current || id <= 0 ||
+            device.ProfileCache?.GetValueOrDefault(id) is not {} raw ||
+            device.ProfileSignatures?.GetValueOrDefault(id) is not {} signature) return null;
+        var envelope = new Envelope(current.Key, Convert.ToBase64String(Encoding.UTF8.GetBytes(raw)), signature);
+        try {
+            var profile = Verify(device, envelope);
+            if (profile.Connection != id || profile.Issued < now - 86400 || profile.Issued > now + 60 ||
+                profile.TrafficAccess != Verify(device, current).TrafficAccess) return null;
+            return device with { Envelope = envelope, PendingSelection = id };
+        } catch (Exception e) when (e is CryptographicException or JsonException or InvalidDataException or FormatException) {
+            return null;
+        }
+    }
+
     internal static async Task<Envelope?> SelectProfile(Identity device, long connection)
     {
         string? raw = device.ProfileCache?.GetValueOrDefault(connection);
@@ -259,6 +278,8 @@ internal static class Panel
             connection, include_profile = true, cached_hash = raw == null ? null : ProfileHash(raw)
         }), Encoding.UTF8, "application/json");
         using var response = await Http.SendAsync(request);
+        if (device.PendingSelection == connection && (int)response.StatusCode is 401 or 403 or 404 or 409 or 410)
+            throw new SelectionDenied();
         if ((int)response.StatusCode >= 500) throw await Failure(response);
         using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
         var root = body.RootElement;
@@ -384,6 +405,20 @@ internal static class Panel
     {
         string nonce = Nonce(16);
         Profile? prior = d.Envelope == null ? null : Verify(d, d.Envelope);
+        if (d.PendingSelection > 0 && prior?.Connection == d.PendingSelection) {
+            try {
+                var confirmed = await SelectProfile(d, d.PendingSelection);
+                if (confirmed != null) {
+                    var updated = AcceptProfile(d, prior, confirmed);
+                    if (Verify(d, confirmed).Connection != d.PendingSelection)
+                        throw new InvalidDataException("Панель не подтвердила выбранное подключение.");
+                    return updated;
+                }
+            } catch (SelectionDenied) {
+                return d with { Envelope = null, TrustedKey = d.SigningKey, ProfileCache = null,
+                    ProfileSignatures = null, PendingSelection = 0 };
+            }
+        }
         string url = d.Origin + "/api/portal/mobile/profile?catalog=true&orbita=true&nonce=" + nonce;
         if (prior is { Connection: > 0 }) url += "&cached_connection=" + prior.Connection;
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -395,7 +430,7 @@ internal static class Panel
             string proof = $"vpn-panel-access/v1\n{d.Origin}\n{d.Challenge}\n{nonce}\n{(int)r.StatusCode}";
             if (r.Headers.TryGetValues("X-Panel-Access-Proof", out var values) &&
                 Signed(key, Encoding.UTF8.GetBytes(proof), values.Single()))
-                return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key, ProfileCache = null } : null;
+                return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key, ProfileCache = null, ProfileSignatures = null, PendingSelection = 0 } : null;
         }
         if (r.StatusCode == HttpStatusCode.InternalServerError)
             throw await Failure(r);
@@ -427,6 +462,9 @@ internal static class Panel
             while (cache.Count >= 8) cache.Remove(cache.Keys.First());
             cache[next.Connection] = Encoding.UTF8.GetString(Convert.FromBase64String(e.Payload));
         }
-        return d with { Envelope = e, ProfileCache = cache };
+        var signatures = new Dictionary<long,string>(d.ProfileSignatures ?? new());
+        foreach (long id in signatures.Keys.Except(cache.Keys).ToArray()) signatures.Remove(id);
+        if (next.Connection > 0) signatures[next.Connection] = e.Signature;
+        return d with { Envelope = e, ProfileCache = cache, ProfileSignatures = signatures, PendingSelection = 0 };
     }
 }

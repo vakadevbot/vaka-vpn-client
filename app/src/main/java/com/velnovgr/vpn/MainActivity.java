@@ -992,9 +992,32 @@ public final class MainActivity extends Activity {
         previousRunning = pause;
         connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter || pause);
 
+        if (deviceApi == panel && panel.activateCached(selectionBinding, connectionChoice.id())) {
+            ConnectionChoice cached = connectionChoice;
+            finishSelection(cached, selectionBinding);
+            nextPoll = 0;
+            refreshScreen(false);
+            return;
+        }
         selectionAccepted = connectionChoice.id() == view.optLong("selected");
         selectionStatus = "Сохраняем выбор…";
         loadSelection(selectionAccepted ? null : args);
+    }
+
+    private void finishSelection(ConnectionChoice choice, String binding) {
+        clearSelection();
+        choosingConnection = false;
+        if (page == 1 && displayedProfile == null) page = 0;
+        if (workspace != null && binding.equals(workspace.optString("challenge"))) {
+            try {
+                workspace.put("selected", choice.id());
+                nextPoll = SystemClock.elapsedRealtime() + 15_000;
+            } catch (org.json.JSONException ignored) { nextPoll = 0; }
+        } else nextPoll = 0;
+        if (TunnelService.running)
+            startService(new Intent(this, TunnelService.class).setAction("reload"));
+        draw();
+        if (choice.connectAfter() && !TunnelService.running) connectTunnel();
     }
 
     // After acknowledgement, retry only the read for this binding and selected connection.
@@ -1025,19 +1048,7 @@ public final class MainActivity extends Activity {
                     if (!loaded) selectedProfile.load(binding, choice.id());
                     runOnUiThread(() -> {
                         if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
-                        clearSelection();
-                        choosingConnection = false;
-                        if (page == 1 && displayedProfile == null) page = 0;
-                        if (workspace != null && binding.equals(workspace.optString("challenge"))) {
-                            try {
-                                workspace.put("selected", choice.id());
-                                nextPoll = SystemClock.elapsedRealtime() + 15_000;
-                            } catch (org.json.JSONException ignored) { nextPoll = 0; }
-                        } else nextPoll = 0;
-                        if (TunnelService.running)
-                            startService(new Intent(this, TunnelService.class).setAction("reload"));
-                        draw();
-                        if (choice.connectAfter() && !TunnelService.running) connectTunnel();
+                        finishSelection(choice, binding);
                     });
                     return;
                 }
@@ -1554,9 +1565,11 @@ public final class MainActivity extends Activity {
                     boolean failed = false, loadedWorkspace = false;
                     try {
                         if (bound) {
+                            JSONObject confirmed = panel.pendingSelection() ? panel.refresh() : null;
                             workspace = deviceApi.workspace();
                             loadedWorkspace = workspace != null;
                             JSONObject fresh =
+                                    confirmed != null ? confirmed :
                                     workspace != null && workspace.isNull("selected") && displayedProfile == null
                                             ? workspace
                                             : panel.refresh();
@@ -1576,6 +1589,7 @@ public final class MainActivity extends Activity {
                     } catch (Panel.Pending e) {
                         result = "Ожидаем подтверждения привязки";
                     } catch (Panel.Denied e) {
+                        if (TunnelService.running) TunnelService.requestStop(this);
                         failed = true;
                         result = "Доступ отозван";
                     } catch (Panel.CatalogRefreshed e) {
