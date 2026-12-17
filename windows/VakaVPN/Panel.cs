@@ -47,7 +47,7 @@ internal sealed class CatalogOnly(Catalog catalog) : Exception
 }
 internal sealed record Envelope(string Key, string Payload, string Signature);
 internal sealed record Channel(long Revision, string Origin);
-internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope, string? TrustedKey = null)
+internal sealed record Identity(string Name, long Created, string Secret, string Origin, Envelope? Envelope, string? TrustedKey = null, Dictionary<long,string>? ProfileCache = null)
 {
     internal string? SigningKey => Envelope?.Key ?? TrustedKey;
     internal string Challenge => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(Secret))).ToLowerInvariant();
@@ -223,6 +223,54 @@ internal static class Panel
         return end;
     }
 
+    private static readonly System.Text.RegularExpressions.Regex IssuedField = new(@"""issued"":[0-9]+");
+    internal static string ProfileHash(string raw) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(IssuedField.Replace(raw, "\"issued\":0", 1)))).ToLowerInvariant();
+
+    internal static string RestorePayload(string raw, long issued) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(IssuedField.Replace(raw, "\"issued\":" + issued, 1)));
+
+    internal sealed class ProfileFailure(string reason) : IOException(reason) { }
+
+    private static async Task<ProfileFailure> Failure(HttpResponseMessage response)
+    {
+        string reason = $"Панель не смогла собрать профиль VPN (HTTP {(int)response.StatusCode})";
+        try {
+            using var error = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+            if (error.RootElement.TryGetProperty("detail", out var item) && item.ValueKind == JsonValueKind.String &&
+                item.GetString() is { Length: <= 220 } detail) {
+                if (detail.StartsWith("Не удалось выдать профиль.")) return new(detail);
+                if (detail is "Нода подтверждает новый профиль" or "Ноды подтверждают изменение маршрута"
+                    or "Подключение недоступно для этого клиента" or "Конфигурация временно недоступна") reason = detail;
+            }
+        } catch (JsonException) {}
+        if (response.Headers.TryGetValues("X-Request-ID", out var ids) &&
+            ids.FirstOrDefault() is {Length: 32} id && id.All(Uri.IsHexDigit)) reason += " · ID " + id;
+        return new(reason);
+    }
+
+    internal static async Task<Envelope?> SelectProfile(Identity device, long connection)
+    {
+        string? raw = device.ProfileCache?.GetValueOrDefault(connection);
+        using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/connection");
+        request.Headers.Authorization = new("Bearer", device.Secret);
+        request.Headers.Add("Origin", device.Origin);
+        request.Content = new StringContent(JsonSerializer.Serialize(new {
+            connection, include_profile = true, cached_hash = raw == null ? null : ProfileHash(raw)
+        }), Encoding.UTF8, "application/json");
+        using var response = await Commands.SendAsync(request);
+        if ((int)response.StatusCode >= 500) throw await Failure(response);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+        var root = body.RootElement;
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidDataException(root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String
+                ? detail.GetString() : "Панель не подтвердила выбор подключения");
+        if (!root.TryGetProperty("profile", out var envelope)) return null;
+        string payload = envelope.TryGetProperty("payload", out var full) ? full.GetString()!
+            : RestorePayload(raw ?? throw new InvalidDataException(), envelope.GetProperty("issued").GetInt64());
+        return new(envelope.GetProperty("key").GetString()!, payload, envelope.GetProperty("signature").GetString()!);
+    }
+
     internal static async Task WorkspaceAction(Identity device, string path, object values)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, device.Origin + "/api/portal/mobile/" + path);
@@ -347,10 +395,10 @@ internal static class Panel
             string proof = $"vpn-panel-access/v1\n{d.Origin}\n{d.Challenge}\n{nonce}\n{(int)r.StatusCode}";
             if (r.Headers.TryGetValues("X-Panel-Access-Proof", out var values) &&
                 Signed(key, Encoding.UTF8.GetBytes(proof), values.Single()))
-                return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key } : null;
+                return r.StatusCode == HttpStatusCode.Gone ? d with { Envelope = null, TrustedKey = key, ProfileCache = null } : null;
         }
         if (r.StatusCode == HttpStatusCode.InternalServerError)
-            throw new IOException("Ошибка панели при выдаче профиля (HTTP 500).");
+            throw await Failure(r);
         if (r.StatusCode == HttpStatusCode.ServiceUnavailable) {
             using var problem = JsonDocument.Parse(await r.Content.ReadAsByteArrayAsync(token));
             if (prior != null && problem.RootElement.TryGetProperty("catalog", out var item) &&
@@ -360,7 +408,7 @@ internal static class Panel
                 reason is "Нода подтверждает новый профиль" or "Ноды подтверждают изменение маршрута"
                     or "Подключение недоступно для этого клиента" or "Конфигурация временно недоступна")
                 throw new IOException(reason + ".");
-            throw new IOException("Панель временно не может выдать профиль (HTTP 503).");
+            throw await Failure(r);
         }
         r.EnsureSuccessStatusCode();
         var e = JsonSerializer.Deserialize<Envelope>(await r.Content.ReadAsByteArrayAsync(), Vault.Json)
@@ -373,6 +421,12 @@ internal static class Panel
         var next = Verify(d, e);
         if (prior != null && next.Issued < prior.Issued)
             throw new InvalidDataException("Получен устаревший профиль.");
-        return d with { Envelope = e };
+        var cache = new Dictionary<long,string>(d.ProfileCache ?? new());
+        if (next.Connection > 0) {
+            cache.Remove(next.Connection);
+            while (cache.Count >= 8) cache.Remove(cache.Keys.First());
+            cache[next.Connection] = Encoding.UTF8.GetString(Convert.FromBase64String(e.Payload));
+        }
+        return d with { Envelope = e, ProfileCache = cache };
     }
 }

@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private ConnectionChoice connectionChoice;
     private String selectionBinding, selectionStatus;
     private boolean selectionAccepted;
+    private JSONObject retrySelection;
     private volatile boolean cancellingSelection;
     private long previousConnection;
     private boolean previousRunning;
@@ -971,6 +972,7 @@ public final class MainActivity extends Activity {
         selectionBinding = null;
         connectionChoice = null;
         selectionStatus = null;
+        retrySelection = null;
         selectionAccepted = false;
         workspaceBusy = false;
     }
@@ -991,7 +993,7 @@ public final class MainActivity extends Activity {
         previousConnection = displayedProfile == null ? view.optLong("selected") : displayedProfile.optLong("connection");
         previousRunning = pause;
         connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter || pause);
-        if (pause) TunnelService.requestStop(this);
+
         selectionAccepted = connectionChoice.id() == view.optLong("selected");
         selectionStatus = "Сохраняем выбор…";
         loadSelection(selectionAccepted ? null : args);
@@ -1007,19 +1009,22 @@ public final class MainActivity extends Activity {
         draw();
         worker.execute(() -> {
             try {
-                if (choice != null && choice.connectAfter()) TunnelService.awaitStopped();
+                boolean loaded = false;
                 if (selection != null) {
-                    deviceApi.workspaceAction(binding, choice == null ? "device" : "connection", selection);
+                    if (choice != null && deviceApi == panel)
+                        loaded = panel.selectAndLoad(binding, selection, () -> cancellingSelection);
+                    else deviceApi.workspaceAction(binding, choice == null ? "device" : "connection", selection);
                     runOnUiThread(() -> {
                         if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                         selectionAccepted = true;
+                        retrySelection = null;
                         selectionStatus = choice == null ? "Устройство выбрано. Загружаем подключения…" : loading;
                         draw();
                     });
                 }
                 if (choice != null) {
                     if (cancellingSelection) return;
-                    selectedProfile.load(binding, choice.id());
+                    if (!loaded) selectedProfile.load(binding, choice.id());
                     runOnUiThread(() -> {
                         if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                         clearSelection();
@@ -1049,7 +1054,9 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed() || cancellingSelection || choice != connectionChoice || !binding.equals(selectionBinding)) return;
                     workspaceBusy = false;
-                    if (selectionAccepted) {
+                    if (choice != null && selection != null && !selectionAccepted && e instanceof Panel.ProfileStatus)
+                        retrySelection = selection;
+                    if (selectionAccepted || retrySelection != null) {
                         selectionStatus = choice == null
                                 ? "Устройство выбрано. Не удалось загрузить подключения. Повторим автоматически."
                                 : (e instanceof Panel.ProfileStatus ? e.getMessage()
@@ -1063,9 +1070,9 @@ public final class MainActivity extends Activity {
                         nextPoll = 0;
                     }
                     draw();
-                    if (choice != null && choice.connectAfter() && !selectionAccepted && displayedProfile != null
+                    if (choice != null && previousRunning && !selectionAccepted && displayedProfile != null
                             && !TunnelService.running) connectTunnel();
-                    if (!selectionAccepted) message(e.getMessage() == null
+                    if (!selectionAccepted && retrySelection == null) message(e.getMessage() == null
                             ? "Не удалось сохранить выбор. Попробуйте ещё раз." : e.getMessage());
                 });
             }
@@ -1523,7 +1530,7 @@ public final class MainActivity extends Activity {
     private void refreshScreen(boolean manual) {
         if (selectionBinding != null) {
             if (manual) swipe.setRefreshing(false);
-            if (!workspaceBusy && selectionAccepted) loadSelection(null);
+            if (!workspaceBusy && (selectionAccepted || retrySelection != null)) loadSelection(retrySelection);
             return;
         }
         if (manual) {
@@ -2197,7 +2204,7 @@ public final class MainActivity extends Activity {
                     : workspaceBusy ? ImpulseView.Stage.OPENING : ImpulseView.Stage.ERROR;
             text = cancellingSelection ? "Отменяем переключение…"
                     : workspaceBusy ? "Запрашиваем профиль у панели…"
-                    : "Панель не выдала профиль. Новый туннель не запущен.";
+                    : selectionStatus;
         } else if (stoppingSince != 0 && now - stoppingSince < 450) {
             stage = ImpulseView.Stage.STOPPING;
             text = "Отключаем VPN…";

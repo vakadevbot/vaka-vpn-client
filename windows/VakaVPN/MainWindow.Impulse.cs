@@ -20,7 +20,7 @@ public partial class MainWindow
             bool cancel=selectionCancellation?.IsCancellationRequested==true;
             stage=cancel?Stage.Stopping:loadingSelection?Stage.Opening:Stage.Error;
             text=cancel?"Отменяем переключение…":loadingSelection?"Запрашиваем профиль у панели…"
-                :"Панель не выдала профиль. Новый туннель не запущен.";
+                :DeviceStatus.Text;
         } else if(stopping || service==ServiceControllerStatus.StopPending){
             stage=Stage.Stopping;
             text="Отключаем VPN…";

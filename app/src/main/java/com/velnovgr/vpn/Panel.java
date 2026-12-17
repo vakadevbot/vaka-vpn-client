@@ -193,7 +193,11 @@ final class Panel implements DeviceBindingApi {
         }
     }
 
-    record Reply(int status, byte[] body, String accessProof, String retryAfter) {}
+    record Reply(int status, byte[] body, String accessProof, String retryAfter, String requestId) {
+        Reply(int status, byte[] body, String proof, String retry) {
+            this(status, body, proof, retry, "");
+        }
+    }
 
     interface GetAttempt {
         Reply run(int attempt) throws IOException;
@@ -283,7 +287,7 @@ final class Panel implements DeviceBindingApi {
                                 status,
                                 body,
                                 c.getHeaderField("X-Panel-Access-Proof"),
-                                c.getHeaderField("Retry-After"));
+                                c.getHeaderField("Retry-After"), requestId);
                     } finally {
                         c.disconnect();
                         String resource = new java.net.URL(address).getPath();
@@ -316,7 +320,7 @@ final class Panel implements DeviceBindingApi {
         return request(
                 origin + "/api/portal/mobile/" + path,
                 data.getString("secret"),
-                8192,
+                "connection".equals(path) ? 262144 : 8192,
                 body.toString().getBytes(StandardCharsets.UTF_8),
                 origin);
     }
@@ -497,9 +501,59 @@ final class Panel implements DeviceBindingApi {
         return view;
     }
 
+    static String profileHash(String raw) throws Exception {
+        String stable = raw.replaceFirst("\"issued\":[0-9]+", "\"issued\":0");
+        return hex(MessageDigest.getInstance("SHA-256").digest(stable.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    static void restorePayload(JSONObject envelope, String raw) throws Exception {
+        if (envelope.has("payload")) return;
+        String fresh = raw.replaceFirst("\"issued\":[0-9]+", "\"issued\":" + envelope.getLong("issued"));
+        envelope.put("payload", Base64.encodeToString(fresh.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+    }
+
+    boolean selectAndLoad(String binding, JSONObject args, java.util.function.BooleanSupplier cancelled)
+            throws Exception {
+        synchronized (profileRequests) {
+            JSONObject data = state();
+            long id = args.getLong("connection");
+            JSONObject cache = data.optJSONObject("profileCache");
+            String raw = cache == null ? "" : cache.optString(Long.toString(id));
+            JSONObject request = new JSONObject().put("connection", id).put("include_profile", true);
+            if (!raw.isEmpty()) request.put("cached_hash", profileHash(raw));
+            Reply r = feedback(binding, "connection", request);
+            if (cancelled.getAsBoolean()) throw new java.io.InterruptedIOException();
+            if (r.status() >= 500) throw profileError(r);
+            checkAction(r);
+            JSONObject result = new JSONObject(new String(r.body(), StandardCharsets.UTF_8));
+            JSONObject envelope = result.optJSONObject("profile");
+            if (envelope == null) return false; // Older panel, GET after acknowledgement.
+            restorePayload(envelope, raw);
+            verifyAndSave(data, envelope, id);
+            return true;
+        }
+    }
+
+    private static ProfileStatus profileError(Reply r) {
+        String reason = "Панель не смогла собрать профиль VPN (HTTP " + r.status() + ")";
+        try {
+            String detail = new JSONObject(new String(r.body(), StandardCharsets.UTF_8)).optString("detail");
+            if (detail.startsWith("Не удалось выдать профиль.") && detail.length() <= 220)
+                return new ProfileStatus(detail);
+            if (detail.equals("Нода подтверждает новый профиль")
+                    || detail.equals("Ноды подтверждают изменение маршрута")
+                    || detail.equals("Конфигурация временно недоступна")
+                    || detail.equals("Подключение недоступно для этого клиента")) reason = detail;
+        } catch (Exception ignored) {}
+        return new ProfileStatus(reason + r.requestId());
+    }
+
     @Override
     public void workspaceAction(String binding, String action, JSONObject arguments) throws Exception {
-        Reply r = feedback(binding, action, arguments);
+        checkAction(feedback(binding, action, arguments));
+    }
+
+    private static void checkAction(Reply r) throws Exception {
         if (r.status() == 200) return;
         String reason = "Действие не выполнено (HTTP " + r.status() + ")";
         if (r.body() != null) {
@@ -534,6 +588,7 @@ final class Panel implements DeviceBindingApi {
                 || current == null
                 || current.optLong("connection") != id) return false;
         data.remove("profile");
+                        data.remove("profileCache");
         data.remove("entryNotice");
         vault.save(data);
         revision++;
@@ -597,6 +652,7 @@ final class Panel implements DeviceBindingApi {
                     if (status == 410) {
                         if (!data.has("profile")) throw new Pending();
                         data.remove("profile");
+                        data.remove("profileCache");
                         data.remove("entryNotice");
                         vault.save(data);
                     } else vault.clear();
@@ -627,7 +683,7 @@ final class Panel implements DeviceBindingApi {
                 }
             }
         }
-        if (status == 500) throw new ProfileStatus("Ошибка панели при выдаче профиля (HTTP 500)");
+        if (status >= 500) throw profileError(reply);
         if (status != 200)
             throw new ProfileStatus("Панель не выдала профиль (HTTP " + status + ")");
         JSONObject profile =
@@ -697,6 +753,15 @@ final class Panel implements DeviceBindingApi {
         if (old != null && !event.isEmpty() && !event.equals(old.optString("entryRevision")))
             data.put("entryNotice", profile.optString("entryMessage"));
         TrafficTunnel.migrate(context, old);
+        if (profile.optLong("connection") > 0) {
+            JSONObject cache = data.optJSONObject("profileCache");
+            if (cache == null) cache = new JSONObject();
+            String id = profile.getString("connection");
+            cache.remove(id);
+            while (cache.length() >= 8) cache.remove(cache.keys().next());
+            cache.put(id, new String(payload, StandardCharsets.UTF_8));
+            data.put("profileCache", cache);
+        }
         vault.save(data.put("profile", profile).put("key", key));
         if (old == null || !screenFields(old).equals(screenFields(profile))) revision++;
         return profile;
