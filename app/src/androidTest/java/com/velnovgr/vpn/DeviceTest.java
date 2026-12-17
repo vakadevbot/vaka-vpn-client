@@ -1092,6 +1092,11 @@ public class DeviceTest {
                 screen.onActivity(a -> item(frontWindow(), "Автозапуск").performClick());
                 screen.onActivity(
                         a -> {
+                            var motion = (android.widget.Switch) find(frontWindow(), android.widget.Switch.class, "Анимация подключения");
+                            assertTrue(motion.isChecked());
+                            motion.performClick();
+                            assertFalse(a.getSharedPreferences("interface", 0).getBoolean("impulse", true));
+                            motion.performClick();
                             find(frontWindow(), android.widget.Switch.class, "Запускать после")
                                     .performClick();
                             find(frontWindow(), android.widget.Switch.class, "Подключать последний")
@@ -1158,6 +1163,7 @@ public class DeviceTest {
                         assertNull(root.findViewById(R.id.check_connection));
                         Button dial = (Button) find(root, Button.class, "Подключить VPN");
                         assertTrue(dial.isShown() && dial.isEnabled() && dial.performClick());
+                        assertNotNull(find(a.getWindow().getDecorView(), ImpulseView.class, null));
                     });
             long until = android.os.SystemClock.elapsedRealtime() + 180000;
             boolean received = false;

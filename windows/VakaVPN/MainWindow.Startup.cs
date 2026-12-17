@@ -128,6 +128,9 @@ public partial class MainWindow
         var connect=new CheckBox { Content="Подключать последний VPN при запуске", IsChecked=state.AutoConnect, Style=(Style)FindResource("OrbitSwitch") };
         connect.Click += (_, _) => Save(state with {AutoConnect=connect.IsChecked==true});
         DetailContent.Children.Add(connect);
+        var motion=new CheckBox { Content="Анимация подключения", IsChecked=!state.DisableImpulse, Style=(Style)FindResource("OrbitSwitch") };
+        motion.Click += (_, _) => Save(state with {DisableImpulse=motion.IsChecked!=true});
+        DetailContent.Children.Add(motion);
         var exit=new Button { Content="Завершить работу приложения" };
         exit.Click += (_, _) => ExitClient();
         DetailContent.Children.Add(exit);

@@ -167,6 +167,7 @@ public final class TunnelService extends VpnService {
 
     static volatile long connectedSince, verifiedConnection, appliedConnection;
     static volatile boolean foregroundPolling;
+    static volatile String issue;
     static volatile String status = "Отключено";
     private static final ScheduledExecutorService worker =
             Executors.newSingleThreadScheduledExecutor();
@@ -270,6 +271,7 @@ public final class TunnelService extends VpnService {
             AppUpdate.enableVpn(this, true);
             activeService = this;
             running = true;
+            issue = null;
             status = "Подключаемся…";
             startForeground(1, notification(status));
             task = worker.scheduleWithFixedDelay(this::check, 0, 1, TimeUnit.SECONDS);
@@ -388,6 +390,7 @@ public final class TunnelService extends VpnService {
                     }
                 }
                 appliedPolicy = policyKey;
+                issue = null;
                 appliedConnection = profile.optLong("connection");
                 applied = configs.get(index);
                 activeEndpoint = Panel.endpointWithPort(applied);
@@ -397,6 +400,7 @@ public final class TunnelService extends VpnService {
                 show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");
             }
             if (hasInternet()) {
+                issue = null;
                 verifiedConnection = profile.optLong("connection");
                 verifiedRoute = currentRoute;
                 wasConnected = true;
@@ -420,6 +424,7 @@ public final class TunnelService extends VpnService {
                 }
                 verifiedConnection = 0;
                 verifiedRoute = "";
+                issue = "Нет ответа при проверке интернета через VPN. Повторяем подключение…";
                 show("Интернет недоступен · переподключаем VPN");
                 maybeReport(profile, wasConnected ? "internet_lost" : "no_internet");
                 // Keep the classifier and both default routes alive through a peer outage.
@@ -435,6 +440,7 @@ public final class TunnelService extends VpnService {
             }
         } catch (Exception failure) {
             if (stopping) return;
+            issue = "Не удалось запустить или проверить туннель. Повторяем попытку…";
             show("Ошибка подключения · повторяем попытку");
             try {
                 JSONObject profile = panel.state().optJSONObject("profile");

@@ -407,6 +407,7 @@ public partial class MainWindow : Window
 
         Orbit.Action.Content = switchOperation.HasValue ? "Отменить" : active || targetOn ? "Отключить VPN" : "Подключить VPN";
         Orbit.Action.IsEnabled = connectionChoice == null && (switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null && !CurrentUnavailable));
+        DrawImpulse(status,settingsOpen);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
         EntryChooser.Visibility=Visible(settingsOpen && detail=="route" && entries.Length>0);
@@ -592,7 +593,7 @@ public partial class MainWindow : Window
         border.Background = brush;
         var outline = new SolidColorBrush(Color.FromRgb(196,139,255));
         border.BorderBrush = outline;
-        if (!SystemParameters.ClientAreaAnimation) return;
+        if (state.DisableImpulse || !SystemParameters.ClientAreaAnimation) return;
         var motion = new DoubleAnimation(-.5, 1.5, TimeSpan.FromSeconds(1.85)) {
             RepeatBehavior = RepeatBehavior.Forever
         };
@@ -661,7 +662,7 @@ public partial class MainWindow : Window
         }
         foreach (var c in view.Connections ?? []) {
             bool selected=(connectionChoice == null ? view.Selected : previousConnection)==c.Id;
-            string path = c.Route is { Length: > 0 } ? string.Join(" → ", c.Route) : Amnezia.ProtocolName(c.Protocol);
+            string path = c.Route is { Length: > 0 } ? c.Route.Length>1 ? c.Route[0]+" → "+c.Route[^1] : c.Route[0] : Amnezia.ProtocolName(c.Protocol);
             bool selectable = SelectableHere(c);
             if (selectable && state.Device is {} identity && probeSchedule.Checked(identity.Challenge, c, DateTimeOffset.UtcNow) is {} checkedAt)
                 path += $" · Проверено {checkedAt.LocalDateTime:HH:mm}";
@@ -757,6 +758,7 @@ public partial class MainWindow : Window
         if (active && new BindingDialog(this, next.Name).ShowDialog() != true) return;
         selectionBinding = device.Challenge;
         selectionAccepted = accepted;
+        BodyScroll.ScrollToTop();
         connectionChoice = next;
         previousRunning = active;
         previousConnection = profile?.Connection ?? selectedWorkspace.Selected ?? 0;
@@ -1380,7 +1382,10 @@ public partial class MainWindow : Window
     private async void Toggle(object s, RoutedEventArgs e)
     {
         if(switchOperation.HasValue){if(!undoing)UndoPreset(s,e);return;}
-        await SetTunnelEnabled(!(targetOn || Amnezia.IsActive(Amnezia.Status())));
+        bool start=!(targetOn || Amnezia.IsActive(Amnezia.Status()));
+        var request=SetTunnelEnabled(start);
+        if(start && page==0 && changingTunnel) OpenPage(1);
+        await request;
     }
 
     private async Task SetTunnelEnabled(bool enabled)
