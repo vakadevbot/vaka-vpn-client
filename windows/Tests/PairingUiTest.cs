@@ -267,6 +267,9 @@ internal static class PairingUiTest
             var saving = new TaskCompletionSource();
             window.WriteSelection = (_, path, _) => path == "connection" ? saving.Task : throw new Exception(path);
             Click((Button)rows.Children[0]);
+            if (((FrameworkElement)window.FindName("ImpulseCard")).Visibility!=Visibility.Visible ||
+                ((TextBlock)window.FindName("ImpulseTitle")).Text!="Личное")
+                throw new Exception("Connection diagram must follow the pending selection");
             if (!spinner.IsIndeterminate || ((StackPanel)window.FindName("WorkspaceActions")).Visibility != Visibility.Visible || ((Button)window.FindName("CancelSelection")).Visibility != Visibility.Visible)
                 throw new Exception("Connection picker must immediately show the pending connection");
             if (rows.Children[0] is not Border { Background: LinearGradientBrush, Child: DockPanel pending }
@@ -389,6 +392,13 @@ internal static class PairingUiTest
             var minimized=(CheckBox)sections.Children[1];
             if(minimized.Content?.ToString()!="Запускать свёрнутым" || minimized.IsEnabled!=(launch.IsChecked==true) || minimized.IsChecked==true)
                 throw new Exception("Start minimized must be opt-in and depend on autostart");
+            var motion=sections.Children.OfType<CheckBox>().Single(b=>Equals(b.Content,"Анимация подключения"));
+            if(motion.IsChecked!=true) throw new Exception("Connection animation should default to on");
+            motion.IsChecked=false;
+            motion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Vault.Read().DisableImpulse) throw new Exception("Animation setting did not persist");
+            motion.IsChecked=true;
+            motion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var autoVpn=(CheckBox)sections.Children[2];
             if (launch.Content?.ToString()!="Запускать при входе в Windows" || autoVpn.Content?.ToString()!="Подключать последний VPN при запуске")
                 throw new Exception("Startup preferences missing");

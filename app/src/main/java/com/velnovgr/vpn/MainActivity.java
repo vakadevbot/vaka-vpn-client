@@ -393,6 +393,9 @@ public final class MainActivity extends Activity {
         tunnelTitle = null;
         status = null;
         connect = null;
+        impulse = null;
+        impulseAction = null;
+        impulseStatus = null;
         code = null;
         ScrollView scroll = new ScrollView(this);
         if (page == 1 && connectionScroll != null) {
@@ -512,7 +515,7 @@ public final class MainActivity extends Activity {
                 LinearLayout banner = column(10);
                 banner.setBackground(shape(CARD, 14));
                 root.addView(banner, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, -2));
-                label(banner, connectionChoice.name(), 15, ACCENT, true);
+                addImpulse(banner);
                 label(banner, selectionStatus, 14, MUTED, false)
                         .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 if (!workspaceBusy)
@@ -537,12 +540,16 @@ public final class MainActivity extends Activity {
                 card.setLayoutParams(lp);
                 card.setBackgroundColor(BG);
                 card.setPadding(0, 0, 0, 0);
+                if (connectionChoice == null || inline) addImpulse(card);
                 deviceWorkspace(visibleWorkspace);
             } else if (profile != null) {
                 lp.weight = 1;
                 card.setLayoutParams(lp);
                 card.setGravity(page == 0 ? Gravity.CENTER_VERTICAL : Gravity.TOP);
-                if (page == 1) label(card, "Список подключений пока недоступен", 18, MUTED, false);
+                if (page == 1) {
+                    if (connectionChoice == null) addImpulse(card);
+                    label(card, "Список подключений пока недоступен", 18, MUTED, false);
+                }
                 else connectionScreen(profile, visibleWorkspace, data, saved);
             } else if (data.has("challenge")) {
                 orbitHeader();
@@ -691,7 +698,8 @@ public final class MainActivity extends Activity {
             cancel.setBackground(shape(0x99291a3d, 12));
             cancel.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         }
-        SwitchGlow.attach(row, dp(14), dp(1), glowStarted);
+        if (motionEnabled()) SwitchGlow.attach(row, dp(14), dp(1), glowStarted);
+        else row.setBackground(shape(0xff432561,14));
     }
 
     private void deviceWorkspace(JSONObject view) throws Exception {
@@ -753,6 +761,9 @@ public final class MainActivity extends Activity {
                     ? previousConnection : displayedProfile != null
                             ? displayedProfile.optLong("connection", view.optLong("selected")) : view.optLong("selected"));
             String path = PresetPicker.route(item);
+            JSONArray hops = item.optJSONArray("route");
+            if (hops != null && hops.length() > 2)
+                path = hops.optString(0) + " → " + hops.optString(hops.length()-1);
             String subtitle =
                     bound
                             ? (path.isEmpty() ? Panel.protocolName(item.optString("protocol")) : path)
@@ -976,6 +987,7 @@ public final class MainActivity extends Activity {
         cancelBackgroundProbe();
         selectionBinding = view.optString("challenge");
         boolean pause = TunnelService.running;
+        if (connectionScroll != null) connectionScroll.scrollTo(0,0);
         previousConnection = displayedProfile == null ? view.optLong("selected") : displayedProfile.optLong("connection");
         previousRunning = pause;
         connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter || pause);
@@ -2139,6 +2151,92 @@ public final class MainActivity extends Activity {
                 || value.matches(".*http [45][0-9]{2}.*");
     }
 
+    private ImpulseView impulse;
+    private TextView impulseStatus;
+    private Button impulseAction;
+    private long stageSince;
+    private String stageKey = "";
+
+    private boolean motionEnabled() {
+        return getSharedPreferences("interface", MODE_PRIVATE).getBoolean("impulse", true);
+    }
+
+    private void addImpulse(LinearLayout parent) {
+        boolean loading = connectionChoice != null;
+        if (!loading && displayedProfile == null) return;
+        LinearLayout box = column(12);
+        box.setBackground(shape(CARD, 18));
+        parent.addView(box, new LinearLayout.LayoutParams(-1,-2));
+        String title = loading ? connectionChoice.name()
+                : displayedProfile.optString("connectionName", "VPN");
+        label(box, title, 17, Color.WHITE, true);
+        JSONArray route = loading ? null : displayedProfile.optJSONArray("route");
+        int count = route == null ? 0 : route.length();
+        impulse = new ImpulseView(this, displayedProfile == null ? "Телефон"
+                : displayedProfile.optString("device","Телефон"),
+                loading ? "Панель" : count == 0 ? "VPN" : route.optString(0),
+                count < 2 ? null : route.optString(count-1), motionEnabled());
+        box.addView(impulse,-1,dp(79));
+        impulseStatus = label(box,"",14,MUTED,false);
+        impulseStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (!loading) impulseAction = button(box,"Подключить VPN",false,this::toggle);
+        updateImpulse();
+    }
+
+    private void updateImpulse() {
+        if (impulse == null) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean running = TunnelService.running;
+        if (running) startRequestedUntil = 0;
+        boolean requested = awaitingConsent || startRequestedUntil > now;
+        boolean loading = connectionChoice != null;
+        ImpulseView.Stage stage;
+        String text;
+        if (loading) {
+            stage = cancellingSelection ? ImpulseView.Stage.STOPPING
+                    : workspaceBusy ? ImpulseView.Stage.OPENING : ImpulseView.Stage.ERROR;
+            text = cancellingSelection ? "Отменяем переключение…"
+                    : workspaceBusy ? "Запрашиваем профиль у панели…"
+                    : "Панель не выдала профиль. Новый туннель не запущен.";
+        } else if (stoppingSince != 0 && now - stoppingSince < 450) {
+            stage = ImpulseView.Stage.STOPPING;
+            text = "Отключаем VPN…";
+        } else if (!running && !requested) {
+            stage = ImpulseView.Stage.OFF;
+            text = currentUnavailable() ? "Подключение недоступно" : "VPN выключен";
+        } else if (running && TunnelService.connectedSince > 0
+                && TunnelService.verifiedConnection == displayedProfile.optLong("connection")
+                && TunnelService.routeKey(displayedProfile).equals(TunnelService.verifiedRoute)) {
+            stage = ImpulseView.Stage.ONLINE;
+            text = "VPN подключён · Интернет доступен";
+        } else if (running && TunnelService.issue != null) {
+            stage = ImpulseView.Stage.ERROR;
+            text = TunnelService.issue;
+        } else if (running && TunnelService.appliedConnection == displayedProfile.optLong("connection")
+                && !TunnelService.activeEndpoint.isEmpty()) {
+            stage = ImpulseView.Stage.CHECKING;
+            text = "Проверяем доступ в интернет через VPN…";
+        } else {
+            stage = ImpulseView.Stage.OPENING;
+            text = awaitingConsent ? "Ожидаем разрешения на VPN…" : "Запускаем VPN…";
+        }
+        String key = stage.name() + (loading ? connectionChoice.id() : displayedProfile.optLong("connection"));
+        if (!key.equals(stageKey)) {
+            stageKey = key;
+            stageSince = now;
+        }
+        impulse.update(stage, stageSince);
+        if (!text.contentEquals(impulseStatus.getText())) impulseStatus.setText(text);
+        impulseStatus.setTextColor(stage == ImpulseView.Stage.ERROR ? 0xffff97a8
+                : stage == ImpulseView.Stage.ONLINE ? 0xff70ebc2 : MUTED);
+        if (impulseAction != null) {
+            impulseAction.setEnabled(!requested && stage != ImpulseView.Stage.STOPPING
+                    && (running || !currentUnavailable()));
+            impulseAction.setText(stage == ImpulseView.Stage.ONLINE ? "Отключить VPN"
+                    : running ? "Отменить подключение" : "Подключить VPN");
+        }
+    }
+
     private void toggle() {
         if (switchOperation != null && !undoing && displayedProfile != null) {
             changePreset(
@@ -2158,7 +2256,10 @@ public final class MainActivity extends Activity {
             ui.postDelayed(this::showStatus, 450);
             return;
         }
-        if (!currentUnavailable()) connectTunnel();
+        if (!currentUnavailable()) {
+            connectTunnel();
+            if (page == 0 && (awaitingConsent || TunnelService.running || startRequestedUntil > SystemClock.elapsedRealtime())) openPage(1);
+        }
     }
 
     private static JSONObject connectionIn(JSONObject view, long id) {
@@ -2374,6 +2475,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showStatus() {
+        updateImpulse();
         if (connect != null) {
             if (TunnelService.running) startRequestedUntil = 0;
             boolean requested =
@@ -2879,6 +2981,11 @@ public final class MainActivity extends Activity {
                         body,
                         "Подключать последний VPN при запуске",
                         ClientStartup.autoConnect(this));
+        Switch motion = switchRow(body, "Анимация подключения", motionEnabled());
+        motion.setOnCheckedChangeListener((b, enabled) -> {
+            getSharedPreferences("interface", MODE_PRIVATE).edit().putBoolean("impulse", enabled).apply();
+            if (page == 1) draw();
+        });
         startupConnect = connect;
         connect.setOnClickListener(
                 v -> {
