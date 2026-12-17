@@ -211,7 +211,7 @@ final class Panel implements DeviceBindingApi {
                 Reply reply = request.run(attempt);
                 int status = reply.status();
                 if (attempt == 2
-                        || status == 503 && hasCatalog(reply)
+                        || status == 503 && hasProfileDetail(reply)
                         || !(status == 408 || status == 429 || status >= 500 && status <= 599))
                     return reply;
                 if (reply.retryAfter() != null) {
@@ -229,12 +229,12 @@ final class Panel implements DeviceBindingApi {
         }
     }
 
-    private static boolean hasCatalog(Reply reply) {
+    private static boolean hasProfileDetail(Reply reply) {
         if (reply.body() == null) return false;
         try {
-            return new JSONObject(new String(reply.body(), StandardCharsets.UTF_8))
-                            .optJSONObject("catalog")
-                    != null;
+            JSONObject problem = new JSONObject(new String(reply.body(), StandardCharsets.UTF_8));
+            return problem.optJSONObject("catalog") != null
+                    || problem.optString("detail").startsWith("Не удалось выдать профиль.");
         } catch (org.json.JSONException ignored) {
             return false;
         }
@@ -267,7 +267,7 @@ final class Panel implements DeviceBindingApi {
                             c.setRequestProperty("Origin", origin);
                             c.setRequestProperty("Content-Type", "application/json");
                             c.setDoOutput(true);
-                            c.setReadTimeout(90_000);
+                            c.setReadTimeout(address.endsWith("/mobile/connection") ? 8_000 : 90_000);
                             c.setFixedLengthStreamingMode(payload.length);
                             try (var out = c.getOutputStream()) {
                                 out.write(payload);
@@ -588,7 +588,7 @@ final class Panel implements DeviceBindingApi {
                 || current == null
                 || current.optLong("connection") != id) return false;
         data.remove("profile");
-                        data.remove("profileCache");
+        data.remove("profileCache");
         data.remove("entryNotice");
         vault.save(data);
         revision++;

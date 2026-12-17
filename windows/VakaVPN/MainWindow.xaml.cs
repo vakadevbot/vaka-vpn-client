@@ -628,6 +628,7 @@ public partial class MainWindow : Window
             workspace?.Connections?.Any(c => c.Id == connectionChoice.Id) == true ? connectionChoice.Id : null;
         bool cancelling = selectionCancellation?.IsCancellationRequested == true;
         DeviceLoading.Visibility = Visible(selectionBinding != null && pending == null);
+        DeviceStatus.Visibility = Visible(connectionChoice == null || !ImpulseCard.IsVisible);
         DeviceSpinner.Visibility = Visible(loadingSelection);
         DeviceSpinner.IsIndeterminate = loadingSelection;
         RetryDevice.Visibility = Visible(selectionAccepted && !loadingSelection);
@@ -809,6 +810,11 @@ public partial class MainWindow : Window
                 if (selection != null) {
                     if (choice != null && WriteSelection == (Func<Identity,string,object,Task>)Panel.WorkspaceAction) {
                         try { confirmed = await Panel.SelectProfile(device, choice.Id); }
+                        catch (TaskCanceledException) {
+                            retrySelection = selection;
+                            selectionAccepted = true;
+                            throw new IOException("Панель не подтвердила выбор за 8 секунд.");
+                        }
                         catch (Panel.ProfileFailure) {
                             retrySelection = selection;
                             selectionAccepted = true; // Retry the atomic selection, not a GET for the old profile.

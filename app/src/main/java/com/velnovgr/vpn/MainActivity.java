@@ -517,8 +517,6 @@ public final class MainActivity extends Activity {
                 banner.setBackground(shape(CARD, 14));
                 root.addView(banner, root.indexOfChild(card), new LinearLayout.LayoutParams(-1, -2));
                 addImpulse(banner);
-                label(banner, selectionStatus, 14, MUTED, false)
-                        .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 if (!workspaceBusy)
                     button(banner, "Повторить загрузку", false, () -> refreshScreen(true));
                 if (!cancellingSelection)
@@ -1030,7 +1028,12 @@ public final class MainActivity extends Activity {
                         clearSelection();
                         choosingConnection = false;
                         if (page == 1 && displayedProfile == null) page = 0;
-                        nextPoll = 0;
+                        if (workspace != null && binding.equals(workspace.optString("challenge"))) {
+                            try {
+                                workspace.put("selected", choice.id());
+                                nextPoll = SystemClock.elapsedRealtime() + 15_000;
+                            } catch (org.json.JSONException ignored) { nextPoll = 0; }
+                        } else nextPoll = 0;
                         if (TunnelService.running)
                             startService(new Intent(this, TunnelService.class).setAction("reload"));
                         draw();

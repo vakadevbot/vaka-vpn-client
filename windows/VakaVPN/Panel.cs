@@ -258,7 +258,7 @@ internal static class Panel
         request.Content = new StringContent(JsonSerializer.Serialize(new {
             connection, include_profile = true, cached_hash = raw == null ? null : ProfileHash(raw)
         }), Encoding.UTF8, "application/json");
-        using var response = await Commands.SendAsync(request);
+        using var response = await Http.SendAsync(request);
         if ((int)response.StatusCode >= 500) throw await Failure(response);
         using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
         var root = body.RootElement;
