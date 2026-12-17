@@ -355,6 +355,10 @@ internal static class PairingUiTest
                 window.Width = width;
                 window.UpdateLayout();
                 var dial = (OrbitDial)window.FindName("Orbit");
+                var diagram = (FrameworkElement)window.FindName("HomeImpulse");
+                if (!diagram.IsVisible || diagram.TranslatePoint(new Point(0,diagram.ActualHeight),window).Y >
+                        dial.TranslatePoint(new Point(),window).Y)
+                    throw new Exception("Connection animation must sit above the VPN dial");
                 var bounds = dial.Action.TransformToAncestor(dial).TransformBounds(new Rect(dial.Action.RenderSize));
                 if (!dial.IsVisible || bounds.Width < 185 || Math.Abs(bounds.Width - bounds.Height) > 1
                     || !new Rect(dial.RenderSize).Contains(bounds))

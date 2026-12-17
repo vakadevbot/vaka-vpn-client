@@ -1171,13 +1171,14 @@ public final class MainActivity extends Activity {
         LinearLayout home = column(0);
         card.addView(home);
         home.setVisibility(page == 0 && !catalogOpen ? View.VISIBLE : View.GONE);
+        if (page == 0 && !catalogOpen && connectionChoice == null) addImpulse(home);
         orbit = new OrbitDial(this, this::toggle);
         orbit.setId(R.id.orbit_dial);
         home.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
         connect = orbit.button;
         LinearLayout details = column(10);
         home.addView(details);
-        routeValue = label(details, routeText(profile), 22, Color.WHITE, true);
+        routeValue = label(details, profile.optString("connectionName", routeText(profile)), 22, Color.WHITE, true);
         routeValue.setGravity(Gravity.CENTER);
         tunnelTitle = label(details, "", 15, ACCENT, false);
         tunnelTitle.setGravity(Gravity.CENTER);
@@ -2188,12 +2189,13 @@ public final class MainActivity extends Activity {
     private void addImpulse(LinearLayout parent) {
         boolean loading = connectionChoice != null;
         if (!loading && displayedProfile == null) return;
-        LinearLayout box = column(12);
-        box.setBackground(shape(CARD, 18));
+        boolean onDial = page == 0 && !loading && !choosingConnection;
+        LinearLayout box = column(onDial ? 0 : 12);
+        if (!onDial) box.setBackground(shape(CARD, 18));
         parent.addView(box, new LinearLayout.LayoutParams(-1,-2));
         String title = loading ? connectionChoice.name()
                 : displayedProfile.optString("connectionName", "VPN");
-        label(box, title, 17, Color.WHITE, true);
+        if (!onDial) label(box, title, 17, Color.WHITE, true);
         JSONArray route = loading ? null : displayedProfile.optJSONArray("route");
         int count = route == null ? 0 : route.length();
         impulse = new ImpulseView(this, displayedProfile == null ? "Телефон"
@@ -2203,7 +2205,8 @@ public final class MainActivity extends Activity {
         box.addView(impulse,-1,dp(79));
         impulseStatus = label(box,"",14,MUTED,false);
         impulseStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        if (!loading) impulseAction = button(box,"Подключить VPN",false,this::toggle);
+        if (onDial) impulseStatus.setGravity(Gravity.CENTER);
+        if (!loading && !onDial) impulseAction = button(box,"Подключить VPN",false,this::toggle);
         updateImpulse();
     }
 
@@ -2282,7 +2285,7 @@ public final class MainActivity extends Activity {
         }
         if (!currentUnavailable()) {
             connectTunnel();
-            if (page == 0 && (awaitingConsent || TunnelService.running || startRequestedUntil > SystemClock.elapsedRealtime())) openPage(1);
+            showStatus();
         }
     }
 
@@ -2578,12 +2581,10 @@ public final class MainActivity extends Activity {
                 status.setText(
                         "Подключён · "
                                 + android.text.format.DateUtils.formatElapsedTime(seconds)
-                                + " · "
-                                + name
                                 + (TunnelService.speed.isEmpty()
                                         ? ""
                                         : "\n" + TunnelService.speed));
-            } else status.setText((stopping ? "Отключаемся…" : stateText) + " · " + name);
+            } else status.setText(stopping ? "Отключаемся…" : stateText);
             boolean unavailable = !active && !changing && currentUnavailable();
             if (unavailable) status.setText("Подключение недоступно");
             connect.setEnabled(connectionChoice == null && !stopping && !unavailable);
