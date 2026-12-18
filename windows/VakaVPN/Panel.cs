@@ -176,6 +176,11 @@ internal static class Panel
         [property: JsonPropertyName("can_create_connection")] bool CanCreateConnection, [property:JsonPropertyName("client_release")] string? ClientRelease=null,
         [property:JsonPropertyName("can_delete_connection")] bool CanDeleteConnection=false, CheckService[]? Services=null, ReviewItem[]? Reviews=null, ReviewItem[]? Decisions=null);
 
+    internal static Workspace WithoutConnection(Workspace view, long id) => view with {
+        Connections = view.Connections?.Where(c => c.Id != id).ToArray(),
+        Selected = view.Selected == id ? null : view.Selected
+    };
+
     internal static async Task<Workspace?> GetWorkspace(Identity device, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, device.Origin + "/api/portal/mobile/workspace?orbita=true&versions=" + string.Join(",", Amnezia.Versions));

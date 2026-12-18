@@ -20,6 +20,16 @@ import javax.net.ssl.SSLHandshakeException;
 @RunWith(AndroidJUnit4.class)
 public class NetworkPolicyTest {
     @Test
+    public void acknowledgedRemovalDoesNotRequireWorkspaceRefresh() throws Exception {
+        var before = new org.json.JSONObject("{\"selected\":4,\"connections\":[{\"id\":3},{\"id\":4}]}");
+        var next = Panel.withoutConnection(before, 4);
+        assertTrue(next.isNull("selected"));
+        assertEquals(1, next.getJSONArray("connections").length());
+        assertEquals(3, next.getJSONArray("connections").getJSONObject(0).getLong("id"));
+        assertEquals(4, Panel.withoutConnection(before, 3).getLong("selected"));
+    }
+
+    @Test
     public void localSelectionRequiresBoundFreshProfile() throws Exception {
         var data = new org.json.JSONObject().put("key", "pinned").put("challenge", "phone")
                 .put("profile", new org.json.JSONObject().put("connection", 12));

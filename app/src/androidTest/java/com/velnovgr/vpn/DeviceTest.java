@@ -666,6 +666,7 @@ public class DeviceTest {
                                                             .put(
                                                                     new JSONObject()
                                                                             .put("id", "fr")
+                                                                            .put("provider", "timeweb")
                                                                             .put(
                                                                                     "name",
                                                                                     "🇫🇷 Франция")));
@@ -676,6 +677,11 @@ public class DeviceTest {
                             assertFalse(
                                     find(dialog, Button.class, "Создать подключение").isEnabled());
                             android.widget.EditText filter = (android.widget.EditText) item(dialog, "Поиск · Страна");
+                            find(dialog, Button.class, "Провайдер").performClick();
+                            View provider = find(dialog, Button.class, "timeweb");
+                            assertNotNull(provider);
+                            assertFalse(provider.getParent().getParent() instanceof android.widget.ScrollView);
+                            provider.performClick();
                             View france = item(dialog, "🇫🇷 Франция");
                             filter.setText("нет совпадений");
                             assertEquals(View.GONE, france.getVisibility());

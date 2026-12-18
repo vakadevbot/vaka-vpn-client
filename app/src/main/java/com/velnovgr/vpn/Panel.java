@@ -625,6 +625,27 @@ final class Panel implements DeviceBindingApi {
             throw new IOException("Не удалось завершить сеанс");
     }
 
+    static JSONObject withoutConnection(JSONObject view, long id) throws Exception {
+        JSONObject next = new JSONObject(view.toString());
+        var items = next.getJSONArray("connections");
+        for (int i = items.length() - 1; i >= 0; i--) {
+            if (items.getJSONObject(i).getLong("id") == id) items.remove(i);
+        }
+        if (next.optLong("selected") == id) next.put("selected", JSONObject.NULL);
+        return next;
+    }
+
+    synchronized boolean acceptRemoval(JSONObject next, long id) throws Exception {
+        JSONObject data = state();
+        String binding = next.getString("challenge");
+        if (!binding.equals(data.optString("challenge"))) return false;
+        vault.remember(data, next, null);
+        if (forgetProfile(binding, id)) return true;
+        JSONObject cache = data.optJSONObject("profileCache");
+        if (cache != null && cache.remove(Long.toString(id)) != null) vault.save(data);
+        return false;
+    }
+
     synchronized boolean forgetProfile(String binding, long id) throws Exception {
         JSONObject data = state();
         JSONObject current = data.optJSONObject("profile");
@@ -632,7 +653,8 @@ final class Panel implements DeviceBindingApi {
                 || current == null
                 || current.optLong("connection") != id) return false;
         data.remove("profile");
-        data.remove("profileCache");
+        JSONObject cache = data.optJSONObject("profileCache");
+        if (cache != null) cache.remove(Long.toString(id));
         data.remove("pendingSelection");
         data.remove("entryNotice");
         vault.save(data);
