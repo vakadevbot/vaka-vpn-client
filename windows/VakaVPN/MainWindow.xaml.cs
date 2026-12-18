@@ -745,16 +745,26 @@ public partial class MainWindow : Window
         polling?.Cancel();
         await Run(async () => {
             if (state.Device?.Challenge != identity.Challenge || workspace?.Device != view.Device) return;
-            await Panel.WorkspaceAction(identity, $"connections/{connection.Id}/remove", new {});
-            if (profile?.Connection == connection.Id) {
-                if (Amnezia.Status() != null) await Task.Run(() => Amnezia.Request("--forget"));
+            await WriteSelection(identity, $"connections/{connection.Id}/remove", new {});
+            if (state.Device is not {} current || current.Challenge != identity.Challenge || workspace == null || workspace.Device != view.Device) return;
+            var cache = new Dictionary<long,string>(current.ProfileCache ?? new());
+            var signatures = new Dictionary<long,string>(current.ProfileSignatures ?? new());
+            cache.Remove(connection.Id);
+            signatures.Remove(connection.Id);
+            var next = current with { ProfileCache = cache, ProfileSignatures = signatures };
+            bool active = profile?.Connection == connection.Id;
+            if (active) {
                 TunnelIntent(false);
-                Save(state with { Device = identity with { Envelope = null, ProfileCache = null, ProfileSignatures = null, PendingSelection = 0 }, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
+                next = next with { Envelope = null, TrustedKey = current.SigningKey, PendingSelection = 0 };
+                Save(state with { Device = next, ApplyEntry = false, EntryNotice = null, ResumeAfterUpdate = null });
                 profile = null;
-            }
-            Remember(state.Device!, await Panel.GetWorkspace(state.Device!, CancellationToken.None));
+            } else Save(state with { Device = next });
+            Remember(next, Panel.WithoutConnection(workspace, connection.Id));
             OpenPage(1);
             Message.Text = "Подключение удалено";
+            if (active) await Task.Run(() => {
+                if (Amnezia.Status() != null) Amnezia.Request("--forget");
+            });
         }, wait: true);
     }
 
@@ -969,7 +979,7 @@ public partial class MainWindow : Window
                     var query=new W.TextBox { ToolTip="Поиск · "+title };
                     options.Children.Add(query);
                     var list=new W.StackPanel();
-                    options.Children.Add(new W.ScrollViewer {Content=list,MaxHeight=156});
+                    options.Children.Add(list);
                     foreach(var value in values.Prepend("")) {
                         var button=new W.Button {Content=value.Length==0?"Все":value};
                         button.Click+=(_,_)=>{
@@ -978,8 +988,26 @@ public partial class MainWindow : Window
                             options.Children.Clear(); options.Tag=null; offset=0; ShowPage();
                         };
                         list.Children.Add(button);
-                        query.TextChanged+=(_,_)=>button.Visibility=Visible(button.Content.ToString()!.Contains(query.Text.Trim(),StringComparison.OrdinalIgnoreCase));
                     }
+                    int first=0;
+                    var back=new W.Button {Content="Назад · "+title};
+                    var more=new W.Button {Content="Ещё · "+title};
+                    options.Children.Add(back);
+                    options.Children.Add(more);
+                    void FilterOptions() {
+                        int count=0;
+                        foreach(W.Button option in list.Children) {
+                            bool match=option.Content.ToString()!.Contains(query.Text.Trim(),StringComparison.OrdinalIgnoreCase);
+                            option.Visibility=Visible(match && count>=first && count<first+5);
+                            if(match) count++;
+                        }
+                        back.Visibility=Visible(first>0);
+                        more.Visibility=Visible(count>first+5);
+                    }
+                    query.TextChanged+=(_,_)=>{first=0;FilterOptions();};
+                    back.Click+=(_,_)=>{first-=5;FilterOptions();};
+                    more.Click+=(_,_)=>{first+=5;FilterOptions();};
+                    FilterOptions();
                 };
             }
             Category("Страна", v=>v.Country);

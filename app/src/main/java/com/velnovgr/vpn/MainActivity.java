@@ -885,10 +885,7 @@ public final class MainActivity extends Activity {
                                     "Удалить навсегда",
                                     () -> {
                                         sheet.dismiss();
-                                        applyWorkspace(
-                                                view,
-                                                "connections/" + item.optLong("id") + "/remove",
-                                                new JSONObject());
+                                        removeConnection(view, item.optLong("id"));
                                     }));
         }
         showPage(sheet, box, "Подключения");
@@ -1094,6 +1091,39 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void removeConnection(JSONObject view, long id) {
+        if (workspaceBusy || selectionBinding != null) return;
+        workspaceBusy = true;
+        draw();
+        worker.execute(() -> {
+            try {
+                String binding = view.getString("challenge");
+                JSONObject next = Panel.withoutConnection(view, id);
+                deviceApi.workspaceAction(binding, "connections/" + id + "/remove", new JSONObject());
+                // The server has committed cleanup. No second round trip before rendering.
+                if (panel.acceptRemoval(next, id)) {
+                    AppUpdate.enableVpn(this, false);
+                    startService(new Intent(this, TunnelService.class).setAction("stop"));
+                }
+                runOnUiThread(() -> {
+                    workspaceBusy = false;
+                    if (isDestroyed()) return;
+                    if (workspace == null || (binding.equals(workspace.optString("challenge"))
+                            && workspace.optLong("device") == view.optLong("device"))) workspace = next;
+                    draw();
+                    message("Подключение удалено");
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    workspaceBusy = false;
+                    if (isDestroyed()) return;
+                    draw();
+                    message(e.getMessage() == null ? "Удаление не подтверждено" : e.getMessage());
+                });
+            }
+        });
+    }
+
     private void applyWorkspace(JSONObject view, String action, JSONObject args) {
         if (workspaceBusy) return;
         workspaceBusy = true;
@@ -1104,18 +1134,6 @@ public final class MainActivity extends Activity {
                     try {
                         String binding = view.getString("challenge");
                         panel.workspaceAction(binding, action, args);
-                        if (action.endsWith("/remove")
-                                && displayedProfile != null
-                                && action.equals(
-                                        "connections/"
-                                                + displayedProfile.optLong("connection")
-                                                + "/remove")
-                                && panel.forgetProfile(
-                                        binding, displayedProfile.optLong("connection"))) {
-                            AppUpdate.enableVpn(this, false);
-                            startService(
-                                    new Intent(this, TunnelService.class).setAction("stop"));
-                        }
                         workspace = panel.workspace();
                     } catch (Exception e) {
                         error =

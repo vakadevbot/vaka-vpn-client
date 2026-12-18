@@ -171,13 +171,20 @@ internal static class PairingUiTest
                 throw new Exception("Unavailable connection must still be removable");
             Click((Button)window.FindName("BackDetail"));
 
-            var country = new RouteParameter("country","Страна",[new ParameterValue("fr","🇫🇷 Франция")]);
+            var previousView = (VakaVPN.Panel.Workspace)catalog.GetValue(window)!;
+            var afterDelete = VakaVPN.Panel.WithoutConnection(previousView with {Selected=4},4);
+            if (afterDelete.Selected != null || afterDelete.Connections?.Single().Id != 3)
+                throw new Exception("Acknowledged removal left stale workspace data");
+            var country = new RouteParameter("country","Страна",[new ParameterValue("fr","🇫🇷 Франция","timeweb")]);
             catalog.SetValue(window, view with { Device = 1, Devices = null, CanCreateConnection = true, Routes = [new VakaVPN.Panel.RouteItem("fixed","Фиксированный VPN",[country])] });
             draw.Invoke(window, null);
             Click((Button)window.FindName("CreateProfile"));
             var submitNew=(Button)window.FindName("SubmitNew");
             if(submitNew.IsEnabled) throw new Exception("Route requires a country before creation");
             var routeRows=((StackPanel)window.FindName("AvailableRouteRows")).Children;
+            Click(routeRows.OfType<WrapPanel>().Single().Children.OfType<Button>().Single());
+            var providerMenu=routeRows.OfType<StackPanel>().Single(p=>Equals(p.Tag,"Провайдер"));
+            Click(providerMenu.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(b=>Equals(b.Content,"timeweb")));
             var filterCountry=routeRows.OfType<TextBox>().Single(b=>b.ToolTip?.ToString()=="Поиск · Страна");
             var france=routeRows.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b)=="🇫🇷 Франция");
             filterCountry.Text="нет совпадений";

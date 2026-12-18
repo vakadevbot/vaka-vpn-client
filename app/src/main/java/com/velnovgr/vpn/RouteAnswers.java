@@ -94,11 +94,9 @@ final class RouteAnswers {
                         options.removeAllViews();
                         if (key.equals(options.getTag())) { options.setTag(null); return; }
                         options.setTag(key);
-                        var scroll = new android.widget.ScrollView(host);
-                        options.addView(scroll, -1, host.dp(174));
-                        LinearLayout menu = new LinearLayout(host);
-                        menu.setOrientation(LinearLayout.VERTICAL);
-                        scroll.addView(menu);
+                        // The form already scrolls. Page whole rows instead of nesting a
+                        // fixed-height ScrollView that cuts off the last provider.
+                        LinearLayout menu = options;
                         var query = host.field(menu, "Поиск · " + title, "");
                         ArrayList<android.widget.Button> buttons = new ArrayList<>();
                         choices.add("");
@@ -112,15 +110,39 @@ final class RouteAnswers {
                                 offset = 0;
                                 show();
                             }));
-                        query.addTextChangedListener(new android.text.TextWatcher() {
+                        class FilterPage implements android.text.TextWatcher {
+                            int start;
+                            View back, more;
+                            void refresh() {
+                                String search = query.getText().toString().trim().toLowerCase(Locale.ROOT);
+                                int count = 0;
+                                for (var button : buttons) {
+                                    boolean hit = button.getText().toString().toLowerCase(Locale.ROOT).contains(search);
+                                    button.setVisibility(hit && count >= start && count < start + 5
+                                            ? View.VISIBLE : View.GONE);
+                                    if (hit) count++;
+                                }
+                                back.setVisibility(start > 0 ? View.VISIBLE : View.GONE);
+                                more.setVisibility(count > start + 5 ? View.VISIBLE : View.GONE);
+                            }
                             public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
                             public void afterTextChanged(android.text.Editable s) {}
                             public void onTextChanged(CharSequence s,int a,int b,int c) {
-                                for (var button : buttons)
-                                    button.setVisibility(button.getText().toString().toLowerCase(Locale.ROOT)
-                                        .contains(s.toString().trim().toLowerCase(Locale.ROOT)) ? View.VISIBLE : View.GONE);
+                                start = 0;
+                                refresh();
                             }
+                        }
+                        FilterPage page = new FilterPage();
+                        page.back = host.button(menu, "Назад · " + title, false, () -> {
+                            page.start -= 5;
+                            page.refresh();
                         });
+                        page.more = host.button(menu, "Ещё · " + title, false, () -> {
+                            page.start += 5;
+                            page.refresh();
+                        });
+                        query.addTextChangedListener(page);
+                        page.refresh();
                     });
                 }
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
