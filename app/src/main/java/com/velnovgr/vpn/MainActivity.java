@@ -112,7 +112,7 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(BG);
         BackendHealth.schedule(this);
         draw();
-        checkUpdates(false);
+        checkUpdates(UpdateTrigger.STARTUP);
         if (Build.VERSION.SDK_INT >= 33
                 && !getPreferences(MODE_PRIVATE).getBoolean("askedAlerts", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("askedAlerts", true).apply();
@@ -413,7 +413,10 @@ public final class MainActivity extends Activity {
         swipe.setProgressBackgroundColorSchemeColor(CARD);
         swipe.setColorSchemeColors(ACCENT);
         swipe.addView(scroll);
-        swipe.setOnRefreshListener(() -> refreshScreen(true));
+        swipe.setOnRefreshListener(() -> {
+            checkOnRefresh.run();
+            refreshScreen(true);
+        });
         swipe.setRefreshing(manualRefresh);
         screen.addView(swipe);
         wash = new View(this);
@@ -2713,6 +2716,7 @@ public final class MainActivity extends Activity {
                         () -> {
                             if (loading.getVisibility() == View.VISIBLE) return;
                             loading.setVisibility(View.VISIBLE);
+                            checkOnRefresh.run();
                             worker.execute(
                                     () -> {
                                         String error = null;
@@ -2742,6 +2746,11 @@ public final class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         shell.addView(header, -1, -2);
         shell.addView(loading, -1, dp(2));
+        if (updateButton == null || updateButton.getParent() != body) {
+            Button offer = button(shell, "", false, this::installUpdate);
+            offer.setTag("releaseOffer");
+            offer.setVisibility(View.GONE);
+        }
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.orbita_mark);
         header.addView(mark, dp(24), dp(24));
@@ -2791,6 +2800,7 @@ public final class MainActivity extends Activity {
         win.setStatusBarColor(BG);
         win.setNavigationBarColor(BG);
         win.setLayout(-1, -1);
+        updateControls();
         enterPage(inner, 1);
     }
 
@@ -3052,7 +3062,7 @@ public final class MainActivity extends Activity {
         detailValue(body, "Установлена", BuildConfig.VERSION_NAME);
         latestVersion = detailValue(body, "Последняя доступная версия", "");
         updateButton = button(body, "Установить обновление", true, this::installUpdate);
-        checkButton = button(body, "Проверить обновления", false, () -> checkUpdates(true));
+        checkButton = button(body, "Проверить обновления", false, () -> checkUpdates(UpdateTrigger.CHECK));
         if (!getPackageManager().canRequestPackageInstalls())
             compactAction(
                     body,
@@ -3071,7 +3081,7 @@ public final class MainActivity extends Activity {
                     updateStatus = null;
                     latestVersion = null;
                 });
-        showPage(dialog, body, "Настройки", true, () -> checkUpdates(true));
+        showPage(dialog, body, "Настройки");
     }
 
     private void updateSpinner(Button button) {
@@ -3094,7 +3104,17 @@ public final class MainActivity extends Activity {
             shownPercent++;
         boolean finishing = shownPercent >= 0 && shownPercent < AppUpdate.progress && AppUpdate.progress == 100;
         if (resumed && (downloading || finishing)) ui.postDelayed(paintDownload, 17);
-        if (updateButton == null && updateBanner == null) return;
+        var buttons = new java.util.ArrayList<Button>();
+        if (updateBanner != null) buttons.add(updateBanner);
+        if (updateButton != null) buttons.add(updateButton);
+        for (Dialog page : openDetails) {
+            if (!page.isShowing()) continue;
+            Button offer = page.getWindow().getDecorView().findViewWithTag("releaseOffer");
+            if (offer == null) continue;
+            offer.setVisibility(update == null ? View.GONE : View.VISIBLE);
+            if (update != null) buttons.add(offer);
+        }
+        if (buttons.isEmpty()) return;
         boolean installing = AppUpdate.downloading || AppUpdate.pending(this);
         boolean confirm = installing && AppUpdate.awaitsConfirmation(this);
         boolean older = confirm && AppUpdate.awaitingOlder(this, update);
@@ -3109,7 +3129,7 @@ public final class MainActivity extends Activity {
                         : confirm
                                 ? "Подтвердите установку"
                                 : AppUpdate.status.isEmpty() ? "Установка…" : AppUpdate.status;
-        for (Button b : new Button[] {updateBanner, updateButton})
+        for (Button b : buttons)
             if (b != null) {
                 b.setEnabled(!checkingUpdate && (confirm || !installing));
                 if ((installing && !older) || checkingUpdate) {
@@ -3146,11 +3166,12 @@ public final class MainActivity extends Activity {
         if (changed) draw();
     }
 
-    private void checkUpdates(boolean manual) {
-        checkUpdates(manual, false);
-    }
+    // A data refresh should offer a release without launching the installer or interrupting a form.
+    private enum UpdateTrigger { STARTUP, REFRESH, CHECK, INSTALL }
+    Runnable checkOnRefresh = () -> checkUpdates(UpdateTrigger.REFRESH);
 
-    private void checkUpdates(boolean manual, boolean install) {
+    private void checkUpdates(UpdateTrigger trigger) {
+        boolean install = trigger == UpdateTrigger.INSTALL;
         if (checkingUpdate) return;
         checkingUpdate = true;
         updateMessage = "";
@@ -3166,7 +3187,7 @@ public final class MainActivity extends Activity {
                                     showUpdateCheck(check);
                                     if (install && update != null) {
                                         AppUpdate.continueInstallation(this, update);
-                                    } else if (!manual && check.update() != null
+                                    } else if (trigger == UpdateTrigger.STARTUP && check.update() != null
                                             && check.update().equals(update)
                                             && getPackageManager().canRequestPackageInstalls())
                                         AppUpdate.start(this, check.update());
@@ -3178,7 +3199,7 @@ public final class MainActivity extends Activity {
                                     if (isDestroyed()) return;
                                     checkingUpdate = false;
                                     updateMessage = Updates.error(e);
-                                    if (manual) message(updateMessage);
+                                    if (install || trigger == UpdateTrigger.CHECK) message(updateMessage);
                                     updateControls();
                                 });
                     }
@@ -3195,7 +3216,7 @@ public final class MainActivity extends Activity {
                     11);
             return;
         }
-        checkUpdates(true, true);
+        checkUpdates(UpdateTrigger.INSTALL);
     }
 
     private final Runnable tick =

@@ -408,7 +408,8 @@ internal static class PairingUiTest
                 var release = new Release(new WindowsAsset("VakaVPN-Windows-x64",tag,Updates.AssetName,1,""),
                     new UpdateProof("",""),new Uri("https://github.com/test"));
                 window.QueryRelease = () => Task.FromResult<(Version,Release?)>((new Version(0,1,patch,0),release));
-                Click(check);
+                if (patch == 43) Click((Button)window.FindName("HomeRefresh"));
+                else Click(check);
                 if (!check.IsEnabled || !Equals(check.Content,"Проверить обновления") ||
                         !install.IsVisible || !Equals(install.Content,"Установить VakaVPN 0.1." + expected))
                     throw new Exception("Checking for newer builds must remain available alongside installation.");
