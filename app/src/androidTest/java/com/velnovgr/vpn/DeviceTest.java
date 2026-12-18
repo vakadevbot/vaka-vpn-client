@@ -1222,6 +1222,18 @@ public class DeviceTest {
                 }
             }
             assertTrue("No response from the private peer through standby", received);
+            var stopping = MainActivity.class.getDeclaredField("stoppingSince");
+            stopping.setAccessible(true);
+            screen.onActivity(a -> {
+                try {
+                    // Simulate a leftover animation timestamp from an earlier disconnect.
+                    stopping.setLong(a, 1L);
+                } catch (IllegalAccessException e) { throw new AssertionError(e); }
+                View card = find(a.getWindow().getDecorView(), ImpulseView.class, null);
+                View stop = find((View) card.getParent(), Button.class, "Отключить VPN");
+                assertTrue(stop.isShown() && stop.isEnabled() && stop.performClick());
+                assertFalse(TunnelService.running);
+            });
         } finally {
             stopTunnel(ctx);
             panel.vault.clear();

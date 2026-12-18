@@ -408,8 +408,7 @@ internal static class PairingUiTest
                 var release = new Release(new WindowsAsset("VakaVPN-Windows-x64",tag,Updates.AssetName,1,""),
                     new UpdateProof("",""),new Uri("https://github.com/test"));
                 window.QueryRelease = () => Task.FromResult<(Version,Release?)>((new Version(0,1,patch,0),release));
-                if (patch == 43) Click((Button)window.FindName("HomeRefresh"));
-                else Click(check);
+                Click(check);
                 if (!check.IsEnabled || !Equals(check.Content,"Проверить обновления") ||
                         !install.IsVisible || !Equals(install.Content,"Установить VakaVPN 0.1." + expected))
                     throw new Exception("Checking for newer builds must remain available alongside installation.");
@@ -468,6 +467,13 @@ internal static class PairingUiTest
                 throw new Exception("Route choice and cancellation must remain available during switching");
             cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (cancel.IsEnabled || !list.IsEnabled) throw new Exception("A new route must be selectable while undoing");
+            bool queried = false;
+            window.QueryRelease = () => {
+                queried = true;
+                return Task.FromResult<(Version,Release?)>((new Version(0,1,43,0),null));
+            };
+            Click((Button)window.FindName("HomeRefresh"));
+            if (!queried) throw new Exception("Home refresh must check for releases even during a route change");
         } finally { pending.SetResult(); window.ExitClient(); }
     }
 

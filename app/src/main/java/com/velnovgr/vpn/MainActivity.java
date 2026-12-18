@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
     private JSONObject retrySelection;
     private volatile boolean cancellingSelection;
     private long previousConnection;
-    private boolean previousRunning;
+    private boolean previousRunning, stoppedDuringSelection;
     private LinearLayout root, card;
     private TextView status, code;
     private Button connect;
@@ -960,7 +960,7 @@ public final class MainActivity extends Activity {
                 nextPoll = 0;
                 draw();
                 if (warning != null) message(warning);
-                if (resume && !TunnelService.running && displayedProfile != null
+                if (resume && !stoppedDuringSelection && !TunnelService.running && displayedProfile != null
                         && displayedProfile.optLong("connection") == previous) connectTunnel();
             });
         });
@@ -991,6 +991,7 @@ public final class MainActivity extends Activity {
         if (connectionScroll != null) connectionScroll.scrollTo(0,0);
         previousConnection = displayedProfile == null ? view.optLong("selected") : displayedProfile.optLong("connection");
         previousRunning = pause;
+        stoppedDuringSelection = false;
         connectionChoice = new ConnectionChoice(args.optLong("connection"), name, connectAfter || pause);
 
         if (deviceApi == panel && panel.activateCached(selectionBinding, connectionChoice.id())) {
@@ -1018,7 +1019,7 @@ public final class MainActivity extends Activity {
         if (TunnelService.running)
             startService(new Intent(this, TunnelService.class).setAction("reload"));
         draw();
-        if (choice.connectAfter() && !TunnelService.running) connectTunnel();
+        if (!stoppedDuringSelection && choice.connectAfter() && !TunnelService.running) connectTunnel();
     }
 
     // After acknowledgement, retry only the read for this binding and selected connection.
@@ -1085,7 +1086,7 @@ public final class MainActivity extends Activity {
                         nextPoll = 0;
                     }
                     draw();
-                    if (choice != null && previousRunning && !selectionAccepted && displayedProfile != null
+                    if (choice != null && !stoppedDuringSelection && previousRunning && !selectionAccepted && displayedProfile != null
                             && !TunnelService.running) connectTunnel();
                     if (!selectionAccepted && retrySelection == null) message(e.getMessage() == null
                             ? "Не удалось сохранить выбор. Попробуйте ещё раз." : e.getMessage());
@@ -2225,7 +2226,7 @@ public final class MainActivity extends Activity {
         box.addView(impulse,-1,dp(79));
         impulseStatus = label(box,"",14,MUTED,false);
         impulseStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        if (!loading) impulseAction = button(box,"Подключить VPN",false,this::toggle);
+        impulseAction = button(box,"Подключить VPN",false,this::toggle);
         updateImpulse();
     }
 
@@ -2276,14 +2277,28 @@ public final class MainActivity extends Activity {
         impulseStatus.setTextColor(stage == ImpulseView.Stage.ERROR ? 0xffff97a8
                 : stage == ImpulseView.Stage.ONLINE ? 0xff70ebc2 : MUTED);
         if (impulseAction != null) {
-            impulseAction.setEnabled(!requested && stage != ImpulseView.Stage.STOPPING
-                    && (running || !currentUnavailable()));
-            impulseAction.setText(stage == ImpulseView.Stage.ONLINE ? "Отключить VPN"
-                    : running ? "Отменить подключение" : "Подключить VPN");
+            impulseAction.setVisibility(!loading || running ? View.VISIBLE : View.GONE);
+            impulseAction.setEnabled(running || (!loading && !requested
+                    && stage != ImpulseView.Stage.STOPPING && !currentUnavailable()));
+            impulseAction.setText(running ? "Отключить VPN" : "Подключить VPN");
         }
     }
 
+
     private void toggle() {
+        // A live tunnel always takes precedence over pending navigation and animations.
+        if (TunnelService.running) {
+            stoppedDuringSelection = true;
+            ++switchSequence;
+            switchOperation = null;
+            switching = undoing = awaitingConsent = false;
+            awaitingConnection = startRequestedUntil = 0;
+            stoppingSince = SystemClock.elapsedRealtime();
+            TunnelService.requestStop(this);
+            showStatus();
+            ui.postDelayed(this::showStatus, 450);
+            return;
+        }
         if (switchOperation != null && !undoing && displayedProfile != null) {
             changePreset(
                     displayedProfile.optString("challenge"),
@@ -2294,14 +2309,6 @@ public final class MainActivity extends Activity {
         if (awaitingConsent
                 || (!TunnelService.running
                         && startRequestedUntil > android.os.SystemClock.elapsedRealtime())) return;
-        if (TunnelService.running) {
-            if (stoppingSince != 0) return;
-            stoppingSince = SystemClock.elapsedRealtime();
-            showStatus();
-            TunnelService.requestStop(this);
-            ui.postDelayed(this::showStatus, 450);
-            return;
-        }
         if (!currentUnavailable()) connectTunnel();
     }
 
@@ -2518,6 +2525,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showStatus() {
+        boolean stopping = stoppingSince != 0 && !TunnelService.running
+                && SystemClock.elapsedRealtime() - stoppingSince < 450;
+        if (!stopping) stoppingSince = 0;
         updateImpulse();
         if (connect != null) {
             if (TunnelService.running) startRequestedUntil = 0;
@@ -2554,10 +2564,6 @@ public final class MainActivity extends Activity {
                                 : targetRoute.isEmpty() ? targetName : targetRoute);
                 routeCaption.setText(targetName);
             }
-            boolean stopping =
-                    stoppingSince != 0
-                            && SystemClock.elapsedRealtime() - stoppingSince < 420;
-            if (!stopping) stoppingSince = 0;
             boolean changing = switching || waiting;
             if (routeLabel != null)
                 routeLabel.setText(changing ? "Выбранный маршрут" : "Текущее подключение");
@@ -2605,11 +2611,11 @@ public final class MainActivity extends Activity {
             } else status.setText((stopping ? "Отключаемся…" : stateText) + " · " + name);
             boolean unavailable = !active && !changing && currentUnavailable();
             if (unavailable) status.setText("Подключение недоступно");
-            connect.setEnabled(connectionChoice == null && !stopping && !unavailable);
+            connect.setEnabled(TunnelService.running || (connectionChoice == null && !stopping && !unavailable));
             connect.setText(
                     stopping
                             ? "Отключаем…"
-                            : changing && switchOperation != null
+                            : changing && switchOperation != null && !TunnelService.running
                                     ? "Отменить"
                                     : TunnelService.running
                                             ? "Отключить VPN"
