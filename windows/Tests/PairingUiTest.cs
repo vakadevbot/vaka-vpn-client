@@ -467,6 +467,13 @@ internal static class PairingUiTest
                 throw new Exception("Route choice and cancellation must remain available during switching");
             cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (cancel.IsEnabled || !list.IsEnabled) throw new Exception("A new route must be selectable while undoing");
+            bool queried = false;
+            window.QueryRelease = () => {
+                queried = true;
+                return Task.FromResult<(Version,Release?)>((new Version(0,1,43,0),null));
+            };
+            Click((Button)window.FindName("HomeRefresh"));
+            if (!queried) throw new Exception("Home refresh must check for releases even during a route change");
         } finally { pending.SetResult(); window.ExitClient(); }
     }
 

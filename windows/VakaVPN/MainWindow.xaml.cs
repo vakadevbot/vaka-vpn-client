@@ -221,7 +221,9 @@ public partial class MainWindow : Window
         DrawCatalog();
     }
 
-    private async void RefreshCatalog(object sender, RoutedEventArgs args) => await ManualCatalog();
+    private async void RefreshCatalog(object sender, RoutedEventArgs args) => await RefreshWithUpdates();
+
+    private Task RefreshWithUpdates() => Task.WhenAll(CheckUpdates(true), ManualCatalog());
 
     private async Task ManualCatalog()
     {
@@ -1093,7 +1095,7 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(refreshRules,"Обновить шаблоны");
         refreshRules.Click+=async (_,_)=>{
             refreshRules.IsEnabled=false;
-            try{await ManualCatalog();if(profile!=null && health=="up") editor.UpdateTemplates(profile.TrafficPresets??[],profile.PersonalTemplates??[]);}
+            try{await RefreshWithUpdates();if(profile!=null && health=="up") editor.UpdateTemplates(profile.TrafficPresets??[],profile.PersonalTemplates??[]);}
             finally{refreshRules.IsEnabled=true;}
         };
         DetailAction.Children.Add(refreshRules);

@@ -321,6 +321,34 @@ public class DeviceTest {
     }
 
     @Test
+    public void settingsSwipeOffersReleaseInOpenPage() {
+        try (var activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(a -> item(a.getWindow().getDecorView(), "Настройки").performClick());
+            activity.onActivity(a -> {
+                View page = find(frontWindow(), RefreshPage.class, null);
+                assertNotNull(page);
+                var calls = new java.util.concurrent.atomic.AtomicInteger();
+                a.checkOnRefresh = () -> {
+                    calls.incrementAndGet();
+                    String tag = "v99.1.45";
+                    a.showUpdateCheck(new Updates.Check(tag, Updates.fromPanel(tag)));
+                };
+                long now = android.os.SystemClock.uptimeMillis();
+                for (int action : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                    var event = android.view.MotionEvent.obtain(now, now + action * 200, action,
+                            a.dp(4), a.dp(16 + action * 110), 0);
+                    page.dispatchTouchEvent(event);
+                    event.recycle();
+                }
+                assertEquals(1, calls.get());
+                Button offer = frontWindow().findViewWithTag("releaseOffer");
+                assertTrue(offer.isShown());
+                assertNotNull(item(frontWindow(), "Обновления"));
+            });
+        }
+    }
+
+    @Test
     public void updatesShowCheckedVersionWithoutPanelHint() {
         try (var activity = ActivityScenario.launch(MainActivity.class)) {
             activity.onActivity(a -> item(a.getWindow().getDecorView(), "Настройки").performClick());
@@ -1194,6 +1222,18 @@ public class DeviceTest {
                 }
             }
             assertTrue("No response from the private peer through standby", received);
+            var stopping = MainActivity.class.getDeclaredField("stoppingSince");
+            stopping.setAccessible(true);
+            screen.onActivity(a -> {
+                try {
+                    // Simulate a leftover animation timestamp from an earlier disconnect.
+                    stopping.setLong(a, 1L);
+                } catch (IllegalAccessException e) { throw new AssertionError(e); }
+                View card = find(a.getWindow().getDecorView(), ImpulseView.class, null);
+                View stop = find((View) card.getParent(), Button.class, "Отключить VPN");
+                assertTrue(stop.isShown() && stop.isEnabled() && stop.performClick());
+                assertFalse(TunnelService.running);
+            });
         } finally {
             stopTunnel(ctx);
             panel.vault.clear();
