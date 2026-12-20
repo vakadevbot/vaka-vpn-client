@@ -1203,7 +1203,7 @@ public class DeviceTest {
                         assertNull(root.findViewById(R.id.check_connection));
                         Button dial = (Button) find(root, Button.class, "Подключить VPN");
                         a.renderNetwork(true, false);
-                        View offline = find(root, TextView.class, "Нет интернета даже без VPN");
+                        View offline = find(root, android.widget.TextView.class, "Нет интернета даже без VPN");
                         assertTrue(offline.isShown() && dial.isEnabled());
                         a.renderNetwork(false, true);
                         assertTrue(find(root, Button.class, "Проверить без VPN").isShown());
