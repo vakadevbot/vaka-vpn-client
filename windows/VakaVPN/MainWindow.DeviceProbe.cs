@@ -24,6 +24,9 @@ public partial class MainWindow
         if (!probeSchedule.ChangeNetwork(DeviceProbeSchedule.CurrentNetwork())) return false;
         activeProbe?.Cancel();
         workspaceVersion = null;
+        directFailed = false;
+        nextDirect = DateTime.MinValue;
+        networkEpoch++;
         return true;
     }
 
@@ -50,15 +53,17 @@ public partial class MainWindow
         }
     }
 
-    private async Task PauseAndProbe(Panel.ConnectionItem connection)
+    private async Task PauseAndProbe(Panel.ConnectionItem? connection)
     {
         if (changingTunnel || resetting || installingUpdate || selectionBinding != null ||
             profile is not {} original || state.Device is not {} device || switchOperation.HasValue) return;
-        if (NoticeDialog.PauseForProbe(this, connection.Name).ShowDialog() != true) return;
+        int generation = intentGeneration;
+        string name = connection?.Name ?? "Доступ в интернет без VPN";
+        if (NoticeDialog.PauseForProbe(this, name).ShowDialog() != true) return;
         polling?.Cancel();
         string? report = null;
         await Run(async () => {
-            if (exiting || resetting || changingTunnel || selectionBinding != null ||
+            if (generation != intentGeneration || manualOff || exiting || resetting || changingTunnel || selectionBinding != null ||
                 state.Device?.Challenge != device.Challenge || profile?.Connection != original.Connection ||
                 !Amnezia.IsActive(Amnezia.Status())) return;
             int index = Amnezia.PreparedEntryIndex(original) ?? selectedEntryIndex;
@@ -67,10 +72,16 @@ public partial class MainWindow
             try {
                 await Task.Run(() => Amnezia.Request("--disconnect"));
                 if (Amnezia.IsActive(Amnezia.Status())) return;
-                await ProbeConnection(connection, pausedResult: text => report = text);
+                if (connection != null) await ProbeConnection(connection, pausedResult: text => report = text);
+                else {
+                    Message.Text = "Проверяем интернет без VPN…";
+                    report = await TunnelInternet.DirectAvailable()
+                        ? "Без VPN интернет работает. Проверьте другой маршрут."
+                        : "Нет интернета даже без VPN. Проверьте подключение к сети.";
+                }
             } finally {
                 try {
-                    if (!manualOff && !exiting && !resetting && state.Device?.Challenge == device.Challenge &&
+                    if (generation == intentGeneration && !manualOff && !exiting && !resetting && state.Device?.Challenge == device.Challenge &&
                         profile?.Connection == original.Connection && !Amnezia.IsActive(Amnezia.Status())) {
                         Message.Text = "Восстанавливаем VPN…";
                         TunnelIntent(true);
@@ -84,7 +95,8 @@ public partial class MainWindow
                 }
             }
         }, wait: true);
-        if (report != null && IsVisible) NoticeDialog.ForProbe(this, connection.Name, report, false).ShowDialog();
+        if (connection == null && !manualOff && report != null) { directReport = report; Message.Text = ""; }
+        else if (connection != null && report != null && IsVisible) NoticeDialog.ForProbe(this, name, report, false).ShowDialog();
     }
 
     private async Task ProbeConnection(Panel.ConnectionItem connection, bool automatic = false,

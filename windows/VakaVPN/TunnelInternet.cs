@@ -30,6 +30,20 @@ internal static class TunnelInternet
                 }catch{sock.Dispose();throw;}
             }
         }){Timeout=TimeSpan.FromSeconds(3)};
+        return await Check(client,token);
+    }
+
+    internal static async Task<bool> DirectAvailable()
+    {
+        // Use the system route. Never force traffic onto a physical adapter.
+        using var client = new HttpClient(new HttpClientHandler {
+            AllowAutoRedirect = false, UseCookies = false
+        }) { Timeout = TimeSpan.FromSeconds(3) };
+        return await Check(client, CancellationToken.None);
+    }
+
+    private static async Task<bool> Check(HttpClient client, CancellationToken token)
+    {
         foreach(var url in new[]{"https://connectivitycheck.gstatic.com/generate_204","https://cp.cloudflare.com/generate_204"}){
             try {using var r=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token);
                 if(r.StatusCode==HttpStatusCode.NoContent)return true;}

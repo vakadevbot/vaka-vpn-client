@@ -343,6 +343,16 @@ internal static class PairingUiTest
             var warning = (Expander)window.FindName("Warning");
             var orbit = (OrbitDial)window.FindName("Orbit");
             var diagram = (FrameworkElement)window.FindName("ImpulseCard");
+            var renderNetwork = typeof(MainWindow).GetMethod("RenderNetwork", members)!;
+            var networkTitle = (TextBlock)window.FindName("NetworkTitle");
+            renderNetwork.Invoke(window, [true, false]);
+            if (!networkTitle.IsVisible || networkTitle.Text != "Нет интернета даже без VPN" || !orbit.Action.IsEnabled)
+                throw new Exception("Offline warning should keep the dial available");
+            renderNetwork.Invoke(window, [false, true]);
+            if (!Equals(((Button)window.FindName("NetworkCheck")).Content, "Проверить без VPN"))
+                throw new Exception("Tunnel outage needs a separate manual check");
+            renderNetwork.Invoke(window, [false, false]);
+            if (networkTitle.IsVisible) throw new Exception("Stale network warning");
             if (diagram.IsVisible) throw new Exception("The VPN dial page must not show a route animation");
             if (!warning.IsVisible || warning.IsExpanded || warning.ActualHeight > 48 || !orbit.IsVisible || !orbit.Action.IsEnabled)
                 throw new Exception("Offline panel must leave the saved VPN accessible below a compact status");
