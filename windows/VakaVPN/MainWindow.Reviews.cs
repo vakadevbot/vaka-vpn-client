@@ -29,8 +29,9 @@ public partial class MainWindow
                         OpenPage(1);
                         var connection=view.Connections?.FirstOrDefault(c=>c.Id==request.Connection && c.Selectable);
                         if(connection==null)return;
+                        int beforeStop = stopVersion;
                         await ChooseConnection(view,connection);
-                        if(profile?.Connection==connection.Id && !Amnezia.IsActive(Amnezia.Status()))await SetTunnelEnabled(true);
+                        if(beforeStop == stopVersion && profile?.Connection==connection.Id && !Amnezia.IsActive(Amnezia.Status()))await SetTunnelEnabled(true);
                     }));
                 }
                 await Panel.WorkspaceAction(identity,path+"seen",new {});

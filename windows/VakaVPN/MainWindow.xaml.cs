@@ -159,7 +159,7 @@ public partial class MainWindow : Window
         Save(next);
         try {
             if (Amnezia.IsActive(Amnezia.Status()) && !state.ApplyEntry)
-                await Task.Run(() => ApplyConfirmedRoute(current, false));
+                await StartServiceIfWanted(() => ApplyConfirmedRoute(current, false));
         } catch {
             Save(state with { Traffic = previous, CustomTraffic = previousCustom, TrafficSource = previousSource });
             throw;
@@ -273,6 +273,7 @@ public partial class MainWindow : Window
 
         if (state.Device is not {} device || profile is not { CanSwitch: true } current) return;
         polling?.Cancel();
+        if (selected != null && !stopping) manualOff = false;
         var operationId = switchOperation ??= Guid.NewGuid();
         long sequence = ++switchSequence;
         awaitingPresetConnection = null;
@@ -408,8 +409,10 @@ public partial class MainWindow : Window
         }
         DrawCatalog();
 
-        Orbit.Action.Content = switchOperation.HasValue ? "Отменить" : active || targetOn ? "Отключить VPN" : "Подключить VPN";
-        Orbit.Action.IsEnabled = connectionChoice == null && (switchOperation.HasValue ? !undoing : !changingTunnel && (active || profile != null && !CurrentUnavailable));
+        bool disconnect = CanDisconnect(status);
+        Orbit.Action.Content = disconnect ? "Отключить VPN" : switchOperation.HasValue ? "Отменить" : "Подключить VPN";
+        Orbit.Action.IsEnabled = disconnect || (connectionChoice == null &&
+            (switchOperation.HasValue ? !undoing : profile != null && !CurrentUnavailable));
         DrawImpulse(status,settingsOpen);
         ResetBinding.Visibility = Visible(state.Device != null);
         var entries = profile?.Relays ?? [];
@@ -526,7 +529,7 @@ public partial class MainWindow : Window
         bool selected = awaitingPresetConnection != null && awaitingPresetConnection == profile?.Connection &&
             updated?.Envelope != null && !catalogOnly && (undoing ||
                 (targetRoute != null && profile!.Presets?.Any(p => p.Active && p.Id == targetRoute.Id) == true));
-        bool start = selected && !undoing || keepVpnOn && expectedConnection.HasValue && profile?.Connection==expectedConnection && updated?.Envelope!=null;
+        bool start = !manualOff && (selected && !undoing || keepVpnOn && expectedConnection.HasValue && profile?.Connection==expectedConnection && updated?.Envelope!=null);
         long sequence = switchSequence;
         if (start || state.ApplyEntry && !entryApplyPaused) {
             entryApplyPaused = true;
@@ -537,11 +540,11 @@ public partial class MainWindow : Window
                     tunnelVerified = false;
                     Draw();
                 }
-                await Task.Run(() => ApplyConfirmedRoute(next, start));
+                await StartServiceIfWanted(() => ApplyConfirmedRoute(next, start));
                 Save(state with { ApplyEntry = false });
                 entryApplyPaused = false;
             } catch {
-                if (start && sequence == switchSequence && selected) {
+                if (!manualOff && start && sequence == switchSequence && selected) {
                     awaitingPresetConnection = null;
                     switchOperation = null;
                     targetRoute = null; targetPreset = null;
@@ -779,6 +782,7 @@ public partial class MainWindow : Window
         if (!connect && accepted && profile?.Connection == next.Id) { OpenPage(0); return; }
         bool active = Amnezia.IsActive(Amnezia.Status());
         if (active && new BindingDialog(this, next.Name).ShowDialog() != true) return;
+        if (connect && !stopping) manualOff = false;
         if (device.Origin == state.Address && Panel.CachedSelection(device, next.Id,
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is {} cached) {
             polling?.Cancel();
@@ -896,7 +900,7 @@ public partial class MainWindow : Window
             if (choice != null && previousRunning && !selectionAccepted && !exiting && !resetting &&
                 selectionBinding == device.Challenge && state.Device?.Challenge == device.Challenge &&
                 profile != null && !Amnezia.IsActive(Amnezia.Status())) {
-                try { await Task.Run(()=>Amnezia.Request("--connect",selectedEntryIndex)); }
+                try { await StartServiceIfWanted(()=>Amnezia.Request("--connect",selectedEntryIndex)); }
                 catch(Exception e) { Message.Text="Не удалось восстановить VPN: "+e.Message; }
             }
             loadingSelection = false;
@@ -1126,7 +1130,7 @@ public partial class MainWindow : Window
                 var source=state.TrafficSource;
                 var policy=kill ? (old ?? new TrafficPolicy()) with { KillSwitch=editor.Result.KillSwitch } : editor.Result;
                 Vault.Save(state=state with{Traffic=policy, CustomTraffic=!kill || state.OwnsTraffic, TrafficSource=kill ? source : Saved.Source(policy,profile)});
-                try{if(active)await Task.Run(()=>Amnezia.Request("--connect",index));}
+                try{if(active)await StartServiceIfWanted(()=>Amnezia.Request("--connect",index));}
                 catch{Vault.Save(state=state with{Traffic=old,CustomTraffic=custom,TrafficSource=source});editor.Restore(old??new TrafficPolicy());throw;}
                 success=true;
             },true);
@@ -1329,7 +1333,7 @@ public partial class MainWindow : Window
         try {
             Message.Text = "Скачиваем и проверяем обновление…";
             await VakaVPN.Updates.Begin(available,new Progress<int>(p=>{if(installingUpdate)UpdateActivity($"Загрузка · {p}%",p);}), () => !IsVisible);
-            Save(state with {ResumeAfterUpdate=ResumeMarker(stopping, Amnezia.Status())});
+            Save(state with {ResumeAfterUpdate=ResumeMarker(stopping || manualOff, Amnezia.Status())});
             ExitClient();
         } catch(Exception error) {
             var reason=VakaVPN.Updates.RecordFailure(error,"Подготовка обновления",available?.Asset.Version??"?",typeof(MainWindow).Assembly.GetName().Version!.ToString(3),state);
@@ -1459,37 +1463,93 @@ public partial class MainWindow : Window
         Duration.Text = " · "+(elapsed.TotalHours>=1 ? (int)elapsed.TotalHours+elapsed.ToString(@"\:mm\:ss") : elapsed.ToString(@"mm\:ss"));
     }
 
+    private volatile bool manualOff;
+    private volatile int stopVersion;
+
+    private bool CanDisconnect(ServiceControllerStatus? status) =>
+        stopping || targetOn || changingTunnel || Amnezia.IsActive(status);
+
+    // All starts (including route changes and probe recovery) must respect a later stop.
+    private Task StartServiceIfWanted(Action start)
+    {
+        int version = stopVersion;
+        return Task.Run(() => {
+            if (manualOff || version != stopVersion || exiting) return;
+            try { start(); }
+            finally {
+                // A service start or UAC prompt may already have been in flight.
+                if (manualOff && Amnezia.IsActive(Amnezia.Status())) Amnezia.Request("--disconnect");
+            }
+        });
+    }
+
+    private async Task DisconnectNow()
+    {
+        if (stopping) return;
+        stopping = manualOff = true;
+        stopVersion++;
+        keepSelectedTunnel = previousRunning = false;
+        switchSequence++;
+        switchOperation = null;
+        undoing = false;
+        awaitingPresetConnection = null;
+        targetRoute = null;
+        targetPreset = null;
+        changingTunnel = false;
+        // Never queue a local stop behind panel I/O, installation or a profile switch.
+        var stop = Task.Run(() => {
+            if (Amnezia.IsActive(Amnezia.Status())) Amnezia.Request("--disconnect");
+        });
+        try {
+            TunnelIntent(false);
+            activeProbe?.Cancel();
+            polling?.Cancel();
+            if (state.ResumeAfterUpdate != null) Save(state with {ResumeAfterUpdate=null});
+            Draw();
+        } catch (Exception ex) {
+            ClientJournal.Record("VPN · Не удалось сохранить состояние отключения: " + ex.Message);
+        }
+        try {
+            await stop;
+            if (!exiting) Message.Text = "";
+        } catch (Exception ex) {
+            if (!exiting) Message.Text = "Не удалось отключить VPN. " + ex.Message;
+        } finally {
+            stopping = false;
+            if (!exiting) Draw();
+        }
+    }
+
     private async void Toggle(object s, RoutedEventArgs e)
     {
+        if (CanDisconnect(Amnezia.Status())) { await DisconnectNow(); return; }
         if(switchOperation.HasValue){if(!undoing)UndoPreset(s,e);return;}
-        bool start=!(targetOn || Amnezia.IsActive(Amnezia.Status()));
-        await SetTunnelEnabled(start);
+        await SetTunnelEnabled(true);
     }
 
     private async Task SetTunnelEnabled(bool enabled)
     {
-        bool up = targetOn || Amnezia.IsActive(Amnezia.Status());
-        if (changingTunnel || enabled == up || enabled && CurrentUnavailable) return;
+        if (!enabled) { await DisconnectNow(); return; }
+        if (CanDisconnect(Amnezia.Status()) || CurrentUnavailable || installingUpdate || exiting) return;
+        int version = stopVersion;
+        manualOff=false;
         activeProbe?.Cancel();
         polling?.Cancel();
         changingTunnel = true;
-        stopping=up;
-        Orbit.Update(true, false,up);
+        Orbit.Update(true, false, false);
         int selectedIndex=selectedEntryIndex;
         string endpoint=profile==null?"":EntryHost(Amnezia.ForEntry(profile.Config, selectedIndex>0 && selectedIndex<=profile.Relays.Length?profile.Relays[selectedIndex-1]:null));
         ClientJournal.Record("VPN · Запрошено переключение"+(endpoint.Length>0?" · Вход "+endpoint:""));
-        await Dispatcher.Yield(DispatcherPriority.Render);
-        if(up && state.ResumeAfterUpdate!=null) Save(state with {ResumeAfterUpdate=null});
-        TunnelIntent(!up);
+        TunnelIntent(true);
         int index = selectedEntryIndex;
         Draw();
         try {
             await Run(async () => {
-                if (Amnezia.IsActive(Amnezia.Status()) != up) return;
-                try { await Task.Run(() => Amnezia.Request(up ? "--disconnect" : "--connect", index)); }
-                catch(Win32Exception ex) when(ex.NativeErrorCode==1223){TunnelIntent(up);throw;}
+                if (version != stopVersion || exiting || Amnezia.IsActive(Amnezia.Status())) return;
+                try { await StartServiceIfWanted(() => Amnezia.Request("--connect", index)); }
+                catch(Win32Exception ex) when(ex.NativeErrorCode==1223){if (version == stopVersion) TunnelIntent(false);throw;}
                 catch {
-                    if(!up && profile is {} failed && state.Device is {} d){
+                    if(version == stopVersion && profile is {} failed && state.Device is {} d){
                         ClientFeedback.Enqueue(d,"diagnostics",new {connection=failed.Connection,context=failed.DiagnosticContext,@event=Guid.NewGuid(),platform="windows",version=typeof(MainWindow).Assembly.GetName().Version!.ToString(3),reason="tunnel_start",attempts=1,seconds=0,occurred=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
                         if(Amnezia.PreparedEntryIndex(failed)==null)TunnelIntent(false);
                     }
@@ -1498,10 +1558,8 @@ public partial class MainWindow : Window
             }, wait: true);
         }
         finally {
-            if(stopping && SystemParameters.ClientAreaAnimation)await Task.Delay(320);
-            stopping=false;
-            changingTunnel = false;
-            Draw();
+            if (version == stopVersion) changingTunnel = false;
+            if (!exiting) Draw();
 
         }
     }

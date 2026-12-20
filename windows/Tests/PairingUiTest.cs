@@ -51,7 +51,9 @@ internal static class PairingUiTest
         var frame=new DispatcherFrame();
         var deadline=DateTime.UtcNow.AddSeconds(12);
         var dial=(OrbitDial)window.FindName("Orbit");
-        bool Ready() => Amnezia.Status()==expected && dial.Action.IsEnabled;
+        var changing = typeof(MainWindow).GetField("changingTunnel",System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        bool Ready() => Amnezia.Status()==expected && dial.Action.IsEnabled && !(bool)changing.GetValue(window)! &&
+            (expected!=ServiceControllerStatus.Stopped || Equals(dial.Action.Content,"Подключить VPN"));
         var timer=new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_,_)=>{
             if (Ready() || DateTime.UtcNow>=deadline) frame.Continue=false;
         },window.Dispatcher);
@@ -70,11 +72,31 @@ internal static class PairingUiTest
                 var window=new MainWindow();
                 if (((TextBlock)window.FindName("ConnectionStatus")).Text!="Подключён")
                     throw new Exception("A running prepared tunnel must appear connected before network checks");
+                var pending = new TaskCompletionSource();
+                var held = window.Run(() => pending.Task);
                 ClickTrayAction(window,"Отключить VPN");
+                WaitForTunnel(window,ServiceControllerStatus.Stopped);
+                if (held.IsCompleted) throw new Exception("Stop must not wait for the busy panel operation");
+                pending.SetResult();
+                window.Dispatcher.Invoke(() => {}, DispatcherPriority.Background);
+                if (!held.IsCompleted) throw new Exception("Test panel operation did not release");
+                ClickTrayAction(window,"Подключить VPN");
+                WaitForTunnel(window,ServiceControllerStatus.Running);
+                Click((Button)window.FindName("ConnectionsDot"));
+                var impulse = (Button)window.FindName("ImpulseAction");
+                if (!impulse.IsEnabled || !Equals(impulse.Content, "Отключить VPN"))
+                    throw new Exception("Connections page must allow local disconnect");
+                Click(impulse);
                 WaitForTunnel(window,ServiceControllerStatus.Stopped);
                 ClickTrayAction(window,"Подключить VPN");
                 WaitForTunnel(window,ServiceControllerStatus.Running);
+                var blocker = new TaskCompletionSource();
+                _ = window.Run(() => blocker.Task);
+                bool closed = false;
+                window.Closed += (_,_) => closed = true;
                 ClickTrayAction(window,"Выйти из приложения");
+                if (!closed) throw new Exception("Exit was blocked by panel work");
+                blocker.SetResult();
                 if (Amnezia.Status()!=ServiceControllerStatus.Running)
                     throw new Exception("Exiting the client from the tray stopped the tunnel");
                 Amnezia.SwitchPrepared(false);

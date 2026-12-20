@@ -46,9 +46,8 @@ public partial class MainWindow
         ImpulseStatus.Foreground=stage==Stage.Error?ImpulseView.Red:stage==Stage.Online?ImpulseView.Green:ImpulseView.Gray;
         Impulse.Update(connectionChoice?.Id??profile!.Connection,loading?new[]{"Панель"}:profile?.Route,
             stage,!state.DisableImpulse);
-        ImpulseAction.Visibility=Visible(!loading);
+        ImpulseAction.Visibility=Visible(!loading || CanDisconnect(service));
         ImpulseAction.IsEnabled=Orbit.Action.IsEnabled;
-        ImpulseAction.Content=stage==Stage.Online?"Отключить VPN":
-            running || targetOn?"Отменить подключение":"Подключить VPN";
+        ImpulseAction.Content=Orbit.Action.Content;
     }
 }

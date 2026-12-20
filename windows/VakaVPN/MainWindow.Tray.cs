@@ -14,9 +14,9 @@ public partial class MainWindow
     private (bool Disconnect, bool Enabled) TrayTunnelAction()
     {
         var status = Amnezia.Status();
-        bool disconnect = targetOn || Amnezia.IsActive(status);
+        bool disconnect = CanDisconnect(status);
         bool changing = status is ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
-        return (disconnect, TrayActionsAvailable && !changing && (disconnect || profile != null && !CurrentUnavailable));
+        return (disconnect, disconnect || (TrayActionsAvailable && !changing && profile != null && !CurrentUnavailable));
     }
 
     private Forms.ContextMenuStrip CreateTrayMenu()
@@ -37,9 +37,7 @@ public partial class MainWindow
             if (TrayActionsAvailable) SettingsMenu();
         });
         menu.Items.Add(new Forms.ToolStripSeparator());
-        var exit = menu.Items.Add("Выйти из приложения", null, (_, _) => {
-            if (TrayActionsAvailable) ExitClient();
-        });
+        menu.Items.Add("Выйти из приложения", null, (_, _) => ExitClient());
 
         bool offeredDisconnect = false;
         menu.Opening += (_, _) => {
@@ -47,7 +45,7 @@ public partial class MainWindow
             offeredDisconnect = action.Disconnect;
             tunnel.Text = offeredDisconnect ? "Отключить VPN" : "Подключить VPN";
             tunnel.Enabled = action.Enabled;
-            settings.Enabled = exit.Enabled = TrayActionsAvailable;
+            settings.Enabled = TrayActionsAvailable;
         };
         tunnel.Click += async (_, _) => {
             var action = TrayTunnelAction();
