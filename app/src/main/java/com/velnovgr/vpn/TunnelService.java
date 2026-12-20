@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class TunnelService extends VpnService {
     private static final String CHANNEL = "tunnel";
-    static volatile boolean running, splitEngine;
+    static volatile boolean running, splitEngine, internetFailed;
     private static volatile TunnelService activeService;
     private static volatile Thread probeThread;
 
@@ -57,6 +57,12 @@ public final class TunnelService extends VpnService {
             long until = SystemClock.elapsedRealtime() + 5000;
             while (!stopping && panel.physicalNetwork() == 0 && SystemClock.elapsedRealtime() < until)
                 Thread.sleep(100);
+            if (id == 0 && !stopping && !engineActive() && panel.network(true) == null) {
+                boolean online = checkInternet(null);
+                return new Panel.ProbeResult(online
+                        ? "Без VPN интернет работает. Попробуйте другое подключение."
+                        : "Нет интернета даже без VPN. Проверьте подключение к сети.", null);
+            }
             if (stopping || panel.physicalNetwork() == 0 || engineActive())
                 return new Panel.ProbeResult("Не удалось перейти на обычную сеть.", null);
             probeThread = Thread.currentThread();
@@ -287,6 +293,11 @@ public final class TunnelService extends VpnService {
         if (traffic != null) return traffic.available();
         Network vpn = panel.network(true);
         if (vpn == null || !engineActive()) return false;
+        return checkInternet(vpn);
+    }
+
+    // A null network deliberately follows the system route, never bypassing a VPN.
+    static boolean checkInternet(Network vpn) {
         for (String probe : CHECKS) {
             HttpURLConnection c = null;
             try {
@@ -357,6 +368,7 @@ public final class TunnelService extends VpnService {
             List<String> configs = Panel.configs(profile);
             String currentRoute = routeKey(profile);
             if (!currentRoute.equals(checkedRoute)) {
+                internetFailed = false;
                 checkedRoute = currentRoute;
                 verifiedRoute = "";
                 attempts = 0;
@@ -400,6 +412,7 @@ public final class TunnelService extends VpnService {
                 show(index == 0 ? "Проверяем основной вход…" : "Проверяем резервный вход…");
             }
             if (hasInternet()) {
+                internetFailed = false;
                 issue = null;
                 verifiedConnection = profile.optLong("connection");
                 verifiedRoute = currentRoute;
@@ -424,6 +437,7 @@ public final class TunnelService extends VpnService {
                 }
                 verifiedConnection = 0;
                 verifiedRoute = "";
+                internetFailed = true;
                 issue = "Нет ответа при проверке интернета через VPN. Повторяем подключение…";
                 show("Интернет недоступен · переподключаем VPN");
                 maybeReport(profile, wasConnected ? "internet_lost" : "no_internet");
@@ -509,6 +523,7 @@ public final class TunnelService extends VpnService {
         connectedSince = 0;
         verifiedConnection = 0;
         if (activeService == this) activeService = null;
+        internetFailed = false;
         running = false;
         speed = "";
         status = "Отключено";

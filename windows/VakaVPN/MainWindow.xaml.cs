@@ -65,6 +65,7 @@ public partial class MainWindow : Window
             }
         };
         seconds.Tick += (_, _) => DisplayElapsed();
+        networkClock.Tick += (_, _) => NetworkTick();
         if (state.Device is { Envelope: not null } d) profile = Panel.Verify(d, d.Envelope);
 
         if (profile != null && state.OwnsTraffic && state.TrafficSource == null && state.Traffic is {} priorRules)
@@ -81,7 +82,7 @@ public partial class MainWindow : Window
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += NetworkChanged;
         Closed += (_, _) => {
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= NetworkChanged;
-            activeProbe?.Cancel(); timer.Stop(); seconds.Stop(); tray.Dispose();
+            activeProbe?.Cancel(); networkClock.Stop(); timer.Stop(); seconds.Stop(); tray.Dispose();
         };
         Loaded += async (_, _) => {
             if (started) return;
@@ -89,7 +90,7 @@ public partial class MainWindow : Window
             if (background) Hide();
             await StartSavedTunnel(afterUpdate);
             FeedbackTick();
-            timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
+            networkClock.Start(); timer.Start(); await Task.WhenAll(Refresh(),CheckUpdates(false)); };
         Activated += (_, _) => { enteringServices=true; if (IsLoaded && !busy) nextCheck = DateTime.MinValue; };
         timer.Tick += async (_, _) => {
             if (resetting) return;

@@ -1202,6 +1202,13 @@ public class DeviceTest {
                                         <= 48 * ctx.getResources().getDisplayMetrics().density);
                         assertNull(root.findViewById(R.id.check_connection));
                         Button dial = (Button) find(root, Button.class, "Подключить VPN");
+                        a.renderNetwork(true, false);
+                        View offline = find(root, android.widget.TextView.class, "Нет интернета даже без VPN");
+                        assertTrue(offline.isShown() && dial.isEnabled());
+                        a.renderNetwork(false, true);
+                        assertTrue(find(root, Button.class, "Проверить без VPN").isShown());
+                        a.renderNetwork(false, false);
+                        assertFalse(offline.isShown());
                         assertTrue(dial.isShown() && dial.isEnabled() && dial.performClick());
                         assertTrue(a.findViewById(R.id.orbit_dial).isShown());
                         assertNull(find(a.getWindow().getDecorView(), ImpulseView.class, null));

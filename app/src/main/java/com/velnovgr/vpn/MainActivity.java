@@ -1194,6 +1194,12 @@ public final class MainActivity extends Activity {
         LinearLayout home = column(0);
         card.addView(home);
         home.setVisibility(page == 0 && !catalogOpen ? View.VISIBLE : View.GONE);
+        networkCard = column(14);
+        home.addView(networkCard);
+        networkTitle = label(networkCard, "", 17, ACCENT, true);
+        networkBody = label(networkCard, "", 14, Color.WHITE, false);
+        networkButton = button(networkCard, "", false, this::checkNetworkNow);
+        networkCard.setVisibility(View.GONE);
         orbit = new OrbitDial(this, this::toggle);
         orbit.setId(R.id.orbit_dial);
         home.addView(orbit, new LinearLayout.LayoutParams(-1, dp(284)));
@@ -2524,6 +2530,94 @@ public final class MainActivity extends Activity {
         if (request == 11 && getPackageManager().canRequestPackageInstalls()) installUpdate();
     }
 
+    private final ExecutorService networkWorker = Executors.newSingleThreadExecutor();
+    private LinearLayout networkCard;
+    private Button networkButton;
+    private TextView networkTitle, networkBody;
+    private boolean directFailed, directBusy, checkingPaused;
+    private long nextDirect, directNetwork = -1, networkEpoch;
+    private String pausedResult;
+
+    private void networkTick(boolean active) {
+        if (networkCard == null || isDestroyed()) return;
+        if (active) {
+            directFailed = false;
+            nextDirect = 0;
+            networkEpoch++;
+            if (TunnelService.connectedSince > 0) pausedResult = null;
+        } else {
+            pausedResult = null;
+            long network = panel.physicalNetwork();
+            if (directNetwork != network) {
+                directNetwork = network;
+                directFailed = false;
+                nextDirect = 0;
+                networkEpoch++;
+            }
+            if (resumed && page == 0 && !catalogOpen && !directBusy
+                    && SystemClock.elapsedRealtime() >= nextDirect && panel.network(true) == null) {
+                directBusy = true;
+                long epoch = networkEpoch;
+                networkWorker.execute(() -> {
+                    boolean online = TunnelService.checkInternet(null);
+                    ui.post(() -> {
+                        directBusy = false;
+                        if (isDestroyed() || !resumed || TunnelService.running || epoch != networkEpoch
+                                || network != panel.physicalNetwork() || panel.network(true) != null) return;
+                        directFailed = !online;
+                        nextDirect = SystemClock.elapsedRealtime() + 15000;
+                        showStatus();
+                    });
+                });
+            }
+        }
+        renderNetwork(directFailed, TunnelService.running && TunnelService.internetFailed);
+    }
+
+    void renderNetwork(boolean offline, boolean tunnel) {
+        boolean result = pausedResult != null;
+        networkCard.setVisibility(offline || tunnel || checkingPaused || result ? View.VISIBLE : View.GONE);
+        if (networkCard.getVisibility() == View.GONE) return;
+        int color = offline ? 0xffffbf6e : ACCENT;
+        networkCard.setBackground(shape(offline ? 0xff28201c : 0xff26202f, 16));
+        networkTitle.setTextColor(color);
+        networkTitle.setText(offline ? "Нет интернета даже без VPN"
+                : checkingPaused ? "Проверяем сеть…" : result ? "Результат проверки" : "Через VPN нет интернета");
+        networkBody.setText(offline ? "Проверьте подключение к сети или смените сеть."
+                : checkingPaused ? "После проверки VPN восстановится автоматически."
+                : result ? pausedResult : "Чтобы проверить саму сеть, нужно временно отключить VPN.");
+        networkButton.setTextColor(color);
+        networkButton.setEnabled(!checkingPaused && !directBusy);
+        long seconds = Math.max(0, (nextDirect - SystemClock.elapsedRealtime() + 999) / 1000);
+        networkButton.setText(offline ? directBusy ? "Проверяем…" : "Проверить снова · повтор через " + seconds + " с"
+                : checkingPaused ? "Проверяем…" : "Проверить без VPN");
+    }
+
+    private void checkNetworkNow() {
+        if (directFailed) {
+            nextDirect = 0;
+            showStatus();
+            return;
+        }
+        if (!TunnelService.running || checkingPaused || probingConnection) return;
+        if (displayedProfile == null) return;
+        String binding = displayedProfile.optString("challenge");
+        long sequence = switchSequence;
+        confirmAction("Отключить VPN на время проверки?",
+                "Трафик временно может идти без VPN. После проверки восстановим подключение.",
+                "Отключить и проверить", () -> {
+                    if (checkingPaused || probingConnection || !TunnelService.running || sequence != switchSequence) return;
+                    checkingPaused = true;
+                    showStatus();
+                    TunnelService.checkWithPause(binding, 0, ignored -> {}, report -> ui.post(() -> {
+                        checkingPaused = false;
+                        if (isDestroyed()) return;
+                        if (TunnelService.running && sequence == switchSequence) pausedResult = report.text();
+                        showStatus();
+                    }));
+                });
+    }
+
     private void showStatus() {
         boolean stopping = stoppingSince != 0 && !TunnelService.running
                 && SystemClock.elapsedRealtime() - stoppingSince < 450;
@@ -2535,6 +2629,7 @@ public final class MainActivity extends Activity {
                     awaitingConsent
                             || startRequestedUntil > android.os.SystemClock.elapsedRealtime();
             boolean active = TunnelService.running || requested;
+            networkTick(active || switching || stopping);
             long since = TunnelService.connectedSince;
             if (since > 0
                     && displayedProfile != null
@@ -3306,6 +3401,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closeDetails();
+        networkWorker.shutdownNow();
         probeWorker.shutdownNow();
         routeWorker.shutdownNow();
         worker.shutdownNow();
