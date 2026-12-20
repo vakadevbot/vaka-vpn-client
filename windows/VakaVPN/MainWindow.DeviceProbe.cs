@@ -70,11 +70,11 @@ public partial class MainWindow
                 await ProbeConnection(connection, pausedResult: text => report = text);
             } finally {
                 try {
-                    if (!exiting && !resetting && state.Device?.Challenge == device.Challenge &&
+                    if (!manualOff && !exiting && !resetting && state.Device?.Challenge == device.Challenge &&
                         profile?.Connection == original.Connection && !Amnezia.IsActive(Amnezia.Status())) {
                         Message.Text = "Восстанавливаем VPN…";
                         TunnelIntent(true);
-                        await Task.Run(() => Amnezia.Request("--connect", index));
+                        await StartServiceIfWanted(() => Amnezia.Request("--connect", index));
                     }
                 } catch (Exception e) {
                     report = (report ?? "Проверка прервана.") + "\n\nНе удалось восстановить VPN: " + e.Message;

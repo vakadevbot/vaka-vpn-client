@@ -44,8 +44,12 @@ public partial class MainWindow
 
     internal void ExitClient()
     {
+        if (exiting) return;
         exiting=true;
+        polling?.Cancel();
+        // Owned dialogs and background work must not keep the tray application alive.
         Close();
+        if (Application.Current is App app && !Dispatcher.HasShutdownStarted) app.Shutdown();
     }
 
     private bool SessionMatches(Profile current) =>
@@ -79,10 +83,11 @@ public partial class MainWindow
             if (!Amnezia.IsActive(Amnezia.Status())) {
                 int entry=Amnezia.PreparedEntryIndex(profile) ?? selectedEntryIndex;
                 await Run(async () => {
+                    if (manualOff || exiting) return;
                     changingTunnel=true;
                     try {
                         TunnelIntent(true); Draw();
-                        await Task.Run(()=>Amnezia.Request("--connect",entry));
+                        await StartServiceIfWanted(()=>Amnezia.Request("--connect",entry));
                     } catch { TunnelIntent(false); throw; }
                     finally { changingTunnel=false; }
                 }, wait:true);

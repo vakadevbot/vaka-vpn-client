@@ -85,10 +85,10 @@ public partial class MainWindow
     private void TunnelIntent(bool on)
     {
         restoringSession=false;
-        if (state.Session != null) Save(state with {Session=null});
         desiredInitialized=true;targetOn=on;intentGeneration++;nextProbe=DateTime.MinValue;
         failures=0;attempts=on?1:0;sinceFailure=DateTime.UtcNow;failureReported=false;
         pendingFailure=null;tunnelVerified=false;meter.Reset();Rate.Visibility=Visibility.Collapsed;
+        if (state.Session != null) Save(state with {Session=null});
     }
 
     private async Task Probe(Identity d,Profile current,int generation)
@@ -130,7 +130,7 @@ public partial class MainWindow
                     if(targetOn && generation==intentGeneration){
                         attempts++;
                         await Task.Run(()=>Amnezia.SwitchPrepared(false));
-                        if(targetOn && generation==intentGeneration)await Task.Run(()=>Amnezia.SwitchPrepared(true));
+                        if(targetOn && generation==intentGeneration)await StartServiceIfWanted(()=>Amnezia.SwitchPrepared(true));
                         ClientJournal.Record("Повторная попытка подключения VPN");
                     }
                 }finally{operation.Release();}

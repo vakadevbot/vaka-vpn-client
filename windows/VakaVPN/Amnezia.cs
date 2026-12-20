@@ -191,23 +191,35 @@ internal static partial class Amnezia
         if (start) {
             if (service.Status != ServiceControllerStatus.StartPending) service.Start();
         } else if (service.Status != ServiceControllerStatus.StopPending) {
-            service.Stop(false);
+            // SCM cannot accept a stop control while the driver is still starting.
+            var deadline = Environment.TickCount64 + 20000;
+            while (service.Status == ServiceControllerStatus.StartPending) {
+                if (Environment.TickCount64 >= deadline)
+                    throw new IOException("Служба VPN ещё запускается. Повторите отключение.");
+                Thread.Sleep(100);
+                service.Refresh();
+            }
+            if (service.Status is not (ServiceControllerStatus.Stopped or ServiceControllerStatus.StopPending))
+                service.Stop(false);
         }
         service.WaitForStatus(target, TimeSpan.FromSeconds(20));
     }
 
     internal static void Request(string action, int index = 0)
     {
-        var state=Vault.Read();
-        if(action=="--disconnect" && IsActive(ServiceStatus(TrafficService))){SwitchPrepared(false);return;}
-        if(action=="--connect" && UsesTraffic(state) && state.Device?.Envelope is {} envelope) {
+        if (action == "--disconnect" && IsActive(ServiceStatus(TrafficService))) {
+            SwitchPrepared(false);
+            if (!IsActive(ServiceStatus(ServiceName))) return;
+        }
+        var state = action == "--connect" ? Vault.Read() : null;
+        if(state != null && UsesTraffic(state) && state.Device?.Envelope is {} envelope) {
             var profile=Panel.Verify(state.Device,envelope);
             if(TrafficDescription==RequestedFingerprint(profile.Protocol,SignedConfiguration(index),state.Traffic) && !IsActive(ServiceStatus(ServiceName))){
                 SwitchPrepared(true);return;
             }
         }
         string? prepared = PreparedProfile;
-        if (action == "--connect" && !UsesTraffic(state) && !IsActive(ServiceStatus(TrafficService)) && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
+        if (state != null && !UsesTraffic(state) && !IsActive(ServiceStatus(TrafficService)) && EngineInstalled && prepared == Fingerprint(SignedConfiguration(index))) {
             SwitchPrepared(true);
             return;
         }
